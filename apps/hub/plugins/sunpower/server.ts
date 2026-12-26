@@ -1,4 +1,5 @@
 import { definePlugin, z } from "../../server/sdk.js";
+import { createSolarTools } from "./mcp-tools.js";
 import { SolarMonitor } from "./monitor.js";
 
 const POLL_INTERVAL_MS = 5 * 60_000;
@@ -12,6 +13,7 @@ export default definePlugin({
 
     return {
       routes: (app) => app.get("/status", (c) => c.json(monitor.getStatus())),
+      tools: createSolarTools(monitor),
     };
   },
 });
