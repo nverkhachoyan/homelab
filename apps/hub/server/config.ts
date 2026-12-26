@@ -10,6 +10,21 @@ const tokenEntrySchema = z.strictObject({
   scopes: z.array(z.enum(AUTH_SCOPES)).min(1),
 });
 
+const pushSchema = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("ntfy"),
+    url: z.url(),
+    token: z.string().min(1).optional(),
+    title: z.string().default("Homelab Hub"),
+  }),
+  z.strictObject({
+    type: z.literal("webhook"),
+    url: z.url(),
+    token: z.string().min(1).optional(),
+    headers: z.record(z.string(), z.string()).optional(),
+  }),
+]);
+
 const configSchema = z
   .strictObject({
     title: z.string().default("Homelab Hub"),
@@ -31,6 +46,7 @@ const configSchema = z
       })
       .optional(),
     cloudflareAccess: z.strictObject({ teamDomain: z.string(), audience: z.string() }).optional(),
+    push: pushSchema.optional(),
   })
   .refine(
     (config) => Boolean(config.apiToken || (config.tokens && Object.keys(config.tokens).length)),
