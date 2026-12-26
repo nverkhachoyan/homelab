@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseHealth } from "./health.js";
+import { type HealthResponse, parseHealth, RouterHealth } from "./health.js";
 
 const wan = {
   subsystem: "wan",
@@ -43,4 +43,58 @@ test("reports an outage and tolerates missing values", () => {
 
 test("rejects unexpected responses", () => {
   assert.throws(() => parseHealth({}), /unexpected response/);
+});
+
+const settings = {
+  url: "https://router.test",
+  apiKey: "key",
+  site: "default",
+  certificateName: "unifi.local",
+};
+const log = { info() {}, warn() {}, error() {} };
+
+function fakeRouter() {
+  const router = { up: true, internet: "ok", requests: 0 };
+  const health = new RouterHealth(settings, log, async (): Promise<HealthResponse> => {
+    router.requests++;
+    if (!router.up) throw new Error("timed out");
+    return { data: [wan, { ...internet, status: router.internet }] };
+  });
+  return { router, health };
+}
+
+test("shares one router request between polls and status requests", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"] });
+  const { router, health } = fakeRouter();
+  await Promise.all([health.poll(), health.getStatus(), health.getStatus()]);
+  await health.getStatus();
+  assert.equal(router.requests, 1);
+  t.mock.timers.tick(10_000);
+  await health.poll();
+  assert.equal(router.requests, 2);
+});
+
+test("alerts on outages and clears them on recovery", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"] });
+  const { router, health } = fakeRouter();
+  const poll = () => {
+    t.mock.timers.tick(30_000);
+    return health.poll();
+  };
+  assert.deepEqual(health.getAlerts(), []);
+  await poll();
+  assert.deepEqual(health.getAlerts(), []);
+
+  router.internet = "error";
+  await poll();
+  assert.deepEqual(health.getAlerts(), ["The internet connection is down."]);
+
+  router.up = false;
+  assert.deepEqual(await poll(), { online: false, error: "timed out" });
+  assert.deepEqual(health.getAlerts(), ["The UniFi router is unreachable."]);
+
+  router.up = true;
+  router.internet = "ok";
+  await health.getStatus();
+  assert.deepEqual(health.getAlerts(), []);
 });

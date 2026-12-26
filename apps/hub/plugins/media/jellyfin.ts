@@ -1,6 +1,7 @@
-import { errorMessage } from "../../server/sdk.js";
+import { createCachedFetcher, errorMessage } from "../../server/sdk.js";
 import type { JellyfinSession, JellyfinStatus } from "./types.js";
 
+const CACHE_TTL_MS = 10_000;
 const TIMEOUT_MS = 5_000;
 
 interface ItemCounts {
@@ -61,9 +62,24 @@ export function parseSession(session: RawSession): JellyfinSession | null {
 }
 
 export class Jellyfin {
+  private readonly status = createCachedFetcher({
+    ttlMs: CACHE_TTL_MS,
+    load: () => this.fetchStatus(),
+    shouldCache: (status) => status.online,
+  });
+
   constructor(private readonly settings: JellyfinSettings) {}
 
-  async getStatus(): Promise<JellyfinStatus> {
+  getStatus(): Promise<JellyfinStatus> {
+    return this.status.get();
+  }
+
+  async scanLibrary(): Promise<void> {
+    await this.request("/Library/Refresh", "POST");
+    this.status.invalidate();
+  }
+
+  private async fetchStatus(): Promise<JellyfinStatus> {
     try {
       const [counts, sessions] = await Promise.all([
         this.get<ItemCounts>("/Items/Counts"),
@@ -86,10 +102,6 @@ export class Jellyfin {
         error: errorMessage(err),
       };
     }
-  }
-
-  async scanLibrary(): Promise<void> {
-    await this.request("/Library/Refresh", "POST");
   }
 
   private async get<T>(path: string): Promise<T> {

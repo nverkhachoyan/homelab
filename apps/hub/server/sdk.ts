@@ -1,4 +1,5 @@
 export { z } from "zod";
+export { type CachedFetcher, createCachedFetcher } from "./cache.js";
 export { errorMessage } from "./errors.js";
 export type { EventBus } from "./events.js";
 export { readBody } from "./http.js";
