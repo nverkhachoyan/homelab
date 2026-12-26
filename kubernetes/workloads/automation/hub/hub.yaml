@@ -31,6 +31,18 @@ plugins:
       url: http://jellyfin-service.media.svc.cluster.local:8096
       apiKey: ${JELLYFIN_API_KEY}
     realDebridToken: ${REALDEBRID_API_TOKEN}
+    jellyseerr:
+      url: http://jellyseerr-service.media.svc.cluster.local:5055
+      apiKey: ${JELLYSEERR_API_KEY}
+    radarr:
+      url: http://radarr-service.media.svc.cluster.local:7878
+      apiKey: ${RADARR_API_KEY}
+    sonarr:
+      url: http://sonarr-service.media.svc.cluster.local:8989
+      apiKey: ${SONARR_API_KEY}
+    decypharr:
+      url: http://decypharr.media.svc.cluster.local:8282
+      mountPath: /mnt/debrid/rd
 
   homekit-thermostat:
     name: Honeywell T5/T6
@@ -68,3 +80,14 @@ plugins:
     datastore: main
     tokenId: hub@pbs!hub
     tokenSecret: ${BACKUP_TOKEN}
+
+  proxmox-ve:
+    url: https://192.168.1.11:8006
+    certificateName: zeus.lan
+    tokenId: hub@pve!hub
+    tokenSecret: ${PVE_HUB_TOKEN}
+
+  nut-ups:
+    name: Zeus UPS
+    host: 192.168.1.11
+    upsName: cyberpower

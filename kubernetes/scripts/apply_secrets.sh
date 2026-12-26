@@ -29,6 +29,9 @@ apply_secret() {
 require_env CLOUDFLARE_TUNNEL_TOKEN
 require_env REALDEBRID_API_TOKEN
 require_env JELLYFIN_KEY
+require_env JELLYSEERR_KEY
+require_env RADARR_KEY
+require_env SONARR_KEY
 require_env NOTION_API_TOKEN
 require_env NOTIFY_API_TOKEN
 require_env MQTT_FRIGATE_PASSWORD
@@ -36,6 +39,7 @@ require_env MQTT_HUB_PASSWORD
 require_env UNIFI_API_KEY
 require_env SOLAR_PASSWORD
 require_env BACKUP_TOKEN
+require_env PVE_HUB_TOKEN
 
 kubectl create namespace automation --dry-run=client -o yaml | kubectl apply -f -
 kubectl create namespace cloudflared --dry-run=client -o yaml | kubectl apply -f -
@@ -52,10 +56,14 @@ apply_secret automation automation-secrets \
   --from-file=mqtt_hub_password=<(printf '%s' "$MQTT_HUB_PASSWORD") \
   --from-file=notify_api_token=<(printf '%s' "$NOTIFY_API_TOKEN") \
   --from-file=jellyfin_api_key=<(printf '%s' "$JELLYFIN_KEY") \
+  --from-file=jellyseerr_api_key=<(printf '%s' "$JELLYSEERR_KEY") \
+  --from-file=radarr_api_key=<(printf '%s' "$RADARR_KEY") \
+  --from-file=sonarr_api_key=<(printf '%s' "$SONARR_KEY") \
   --from-file=realdebrid_api_token=<(printf '%s' "$REALDEBRID_API_TOKEN") \
   --from-file=notion_api_token=<(printf '%s' "$NOTION_API_TOKEN") \
   --from-file=unifi_api_key=<(printf '%s' "$UNIFI_API_KEY") \
   --from-file=solar_password=<(printf '%s' "$SOLAR_PASSWORD") \
-  --from-file=backup_token=<(printf '%s' "$BACKUP_TOKEN")
+  --from-file=backup_token=<(printf '%s' "$BACKUP_TOKEN") \
+  --from-file=pve_hub_token=<(printf '%s' "$PVE_HUB_TOKEN")
 
 echo "Secrets applied."

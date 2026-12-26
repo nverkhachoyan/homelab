@@ -47,6 +47,21 @@ spec:
                 secretKeyRef:
                   name: automation-secrets
                   key: jellyfin_api_key
+            - name: JELLYSEERR_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: automation-secrets
+                  key: jellyseerr_api_key
+            - name: RADARR_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: automation-secrets
+                  key: radarr_api_key
+            - name: SONARR_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: automation-secrets
+                  key: sonarr_api_key
             - name: REALDEBRID_API_TOKEN
               valueFrom:
                 secretKeyRef:
@@ -77,7 +92,12 @@ spec:
                 secretKeyRef:
                   name: automation-secrets
                   key: backup_token
-            # Self-signed certificates of the router, solar monitor and backup server.
+            - name: PVE_HUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: automation-secrets
+                  key: pve_hub_token
+            # Self-signed certificates of the router, solar monitor, backup server, and PVE cluster.
             - name: NODE_EXTRA_CA_CERTS
               value: /etc/hub/device-certs.pem
           resources:
@@ -113,6 +133,10 @@ spec:
             - name: config
               mountPath: /etc/hub
               readOnly: true
+            - name: debrid
+              mountPath: /mnt/debrid
+              mountPropagation: HostToContainer
+              readOnly: true
       volumes:
         - name: data
           persistentVolumeClaim:
@@ -122,3 +146,7 @@ spec:
         - name: config
           configMap:
             name: hub-config
+        - name: debrid
+          hostPath:
+            path: /mnt/debrid
+            type: DirectoryOrCreate
