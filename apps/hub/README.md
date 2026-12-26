@@ -35,8 +35,12 @@ docker run -p 8080:8080 --env-file secrets.env \
 
 Set `dataDir: /data` there. The data folder must be writable by user 1000.
 
-Every request needs `Authorization: Bearer <apiToken>` or a Cloudflare Access sign-in. For local
-work, `DEV_BYPASS_AUTH=true pnpm start` turns that off, and `pnpm dev:web` serves the dashboard with
+Every request (except `/healthz`) needs `Authorization: Bearer <token>` or a Cloudflare Access
+sign-in. Configure either a single full-access `apiToken` or named scoped `tokens` (`notify` for
+`/speak` and `/announce`, `mcp` for `/mcp` and all MCP tools including speech tools, `read` for
+`GET /api/*` and the dashboard, `admin` for everything; Cloudflare Access sessions have full
+access). For local work, `DEV_BYPASS_AUTH=true pnpm start` turns auth off (and uses a dev-safe MQTT
+`clientId`, also overridable via `MQTT_CLIENT_ID`), and `pnpm dev:web` serves the dashboard with
 live reload.
 
 ## Settings

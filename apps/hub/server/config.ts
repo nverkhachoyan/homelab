@@ -2,25 +2,39 @@ import fs from "node:fs";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 
-const configSchema = z.strictObject({
-  title: z.string().default("Homelab Hub"),
-  port: z.number().default(8080),
-  dataDir: z.string().default("/data"),
-  apiToken: z.string().min(1),
-  quietHours: z
-    .string()
-    .regex(/^(\d{1,2}-\d{1,2})?$/, 'must look like "22-8", or be empty')
-    .default(""),
-  links: z.array(z.strictObject({ label: z.string(), url: z.url() })).default([]),
-  mqtt: z
-    .strictObject({
-      url: z.string(),
-      username: z.string().optional(),
-      password: z.string().optional(),
-    })
-    .optional(),
-  cloudflareAccess: z.strictObject({ teamDomain: z.string(), audience: z.string() }).optional(),
+export const AUTH_SCOPES = ["notify", "mcp", "read", "admin"] as const;
+export type AuthScope = (typeof AUTH_SCOPES)[number];
+
+const tokenEntrySchema = z.strictObject({
+  token: z.string().min(1),
+  scopes: z.array(z.enum(AUTH_SCOPES)).min(1),
 });
+
+const configSchema = z
+  .strictObject({
+    title: z.string().default("Homelab Hub"),
+    port: z.number().default(8080),
+    dataDir: z.string().default("/data"),
+    apiToken: z.string().min(1).optional(),
+    tokens: z.record(z.string().min(1), tokenEntrySchema).optional(),
+    quietHours: z
+      .string()
+      .regex(/^(\d{1,2}-\d{1,2})?$/, 'must look like "22-8", or be empty')
+      .default(""),
+    links: z.array(z.strictObject({ label: z.string(), url: z.url() })).default([]),
+    mqtt: z
+      .strictObject({
+        url: z.string(),
+        username: z.string().optional(),
+        password: z.string().optional(),
+      })
+      .optional(),
+    cloudflareAccess: z.strictObject({ teamDomain: z.string(), audience: z.string() }).optional(),
+  })
+  .refine(
+    (config) => Boolean(config.apiToken || (config.tokens && Object.keys(config.tokens).length)),
+    { message: "configure apiToken or at least one token under tokens" },
+  );
 
 export type HubConfig = z.output<typeof configSchema>;
 

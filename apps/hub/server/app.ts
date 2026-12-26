@@ -1,10 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { z } from "zod";
-import { createAuthenticator } from "./auth.js";
-import type { HubConfig } from "./config.js";
+import { createAuthenticator, hasScope } from "./auth.js";
+import type { AuthScope, HubConfig } from "./config.js";
 import { errorResponse, readBody } from "./http.js";
 import { createMcpRoutes } from "./mcp/routes.js";
 import { createSpeechTools } from "./mcp/speech-tools.js";
@@ -19,12 +19,27 @@ const notifySchema = z.object({
   device: z.string().optional(),
 });
 
+interface AppVariables {
+  userEmail?: string;
+  scopes: readonly AuthScope[];
+}
+
 interface AppOptions {
   config: HubConfig;
   host: PluginHost;
   notifier: Notifier;
   isMqttConnected(): boolean | null;
   webDir: string;
+}
+
+function requireScope(scope: AuthScope): MiddlewareHandler<{ Variables: AppVariables }> {
+  return async (c, next) => {
+    if (!hasScope(c.get("scopes"), scope)) {
+      console.warn(`[http] rejected insufficient scope for ${c.req.method} ${c.req.path}`);
+      return c.json({ error: "forbidden" }, 403);
+    }
+    return next();
+  };
 }
 
 function collectAlerts(host: PluginHost): HubAlert[] {
@@ -35,7 +50,7 @@ function collectAlerts(host: PluginHost): HubAlert[] {
 }
 
 export function createApp({ config, host, notifier, isMqttConnected, webDir }: AppOptions) {
-  const app = new Hono<{ Variables: { userEmail?: string } }>();
+  const app = new Hono<{ Variables: AppVariables }>();
   const authenticate = createAuthenticator(config);
   const startedAtMs = Date.now();
   const { title, links, quietHours } = config;
@@ -50,6 +65,17 @@ export function createApp({ config, host, notifier, isMqttConnected, webDir }: A
       return c.json({ error: "unauthorized" }, 401);
     }
     c.set("userEmail", auth.email);
+    c.set("scopes", auth.scopes ?? []);
+    return next();
+  });
+
+  app.use("/api/*", async (c, next) => {
+    const required: AuthScope =
+      c.req.method === "GET" || c.req.method === "HEAD" ? "read" : "admin";
+    if (!hasScope(c.get("scopes"), required)) {
+      console.warn(`[http] rejected insufficient scope for ${c.req.method} ${c.req.path}`);
+      return c.json({ error: "forbidden" }, 403);
+    }
     return next();
   });
 
@@ -70,12 +96,13 @@ export function createApp({ config, host, notifier, isMqttConnected, webDir }: A
   app.get("/api/notifications", (c) => c.json({ notifications: notifier.getLog() }));
 
   for (const mode of ["speak", "announce"] satisfies NotifyMode[]) {
-    app.post(`/${mode}`, async (c) => {
+    app.post(`/${mode}`, requireScope("notify"), async (c) => {
       const request = await readBody(c, notifySchema);
       return c.json(await notifier.send({ ...request, mode, source: "http" }));
     });
   }
 
+  app.use("/mcp", requireScope("mcp"));
   const speechTools = notifier.speaker ? createSpeechTools(quietHours, notifier) : [];
   const pluginTools = host.plugins.flatMap(({ parts }) => parts.tools ?? []);
   app.route("/", createMcpRoutes([...speechTools, ...pluginTools]));
@@ -90,6 +117,7 @@ export function createApp({ config, host, notifier, isMqttConnected, webDir }: A
 
   const indexFile = path.join(webDir, "index.html");
   if (fs.existsSync(indexFile)) {
+    app.use("/*", requireScope("read"));
     app.use("/*", serveStatic({ root: path.relative(process.cwd(), webDir) || "." }));
     app.get("*", (c) => c.html(fs.readFileSync(indexFile, "utf8")));
   }

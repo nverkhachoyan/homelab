@@ -31,6 +31,7 @@ interface SetupOptions {
   quietHours?: string;
   mqttConnected?: boolean | null;
   webDir?: string;
+  authYaml?: string;
 }
 
 async function setup({
@@ -39,9 +40,10 @@ async function setup({
   quietHours = "",
   mqttConnected = null,
   webDir = "/nonexistent",
+  authYaml = "apiToken: secret",
 }: SetupOptions = {}) {
   const { hub: config } = parseConfig(`
-apiToken: secret
+${authYaml}
 title: Test Hub
 quietHours: "${quietHours}"
 links:
@@ -413,4 +415,82 @@ test("serves the web app for unknown paths", async (t) => {
   assert.equal(await (await request("/app.js")).text(), "export {};");
   assert.equal((await request("/api/nope")).status, 404);
   assert.equal((await app.request("/some/spa/route")).status, 401);
+});
+
+test("enforces token scopes across notify, mcp, read, and admin routes", async (t) => {
+  const webDir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-scopes-"));
+  t.after(() => fs.rmSync(webDir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(webDir, "index.html"), "<!doctype html><title>Hub</title>");
+
+  const controllable: PluginParts = {
+    routes(app) {
+      app.get("/state", (c) => c.json({ on: true }));
+      app.post("/toggle", (c) => c.json({ on: false }));
+    },
+  };
+
+  const { app } = await setup({
+    webDir,
+    plugins: { lamp: controllable },
+    authYaml: `
+tokens:
+  notifyOnly:
+    token: tok-notify
+    scopes: [notify]
+  mcpOnly:
+    token: tok-mcp
+    scopes: [mcp]
+  readOnly:
+    token: tok-read
+    scopes: [read]
+  adminUser:
+    token: tok-admin
+    scopes: [admin]
+`,
+  });
+
+  const send = (token: string, method: string, url: string, body?: unknown) =>
+    app.request(url, {
+      method,
+      headers: { authorization: `Bearer ${token}` },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+
+  // notify-only: allowed on /speak and /announce, forbidden everywhere else
+  assert.equal((await send("tok-notify", "POST", "/speak", { message: "hi" })).status, 200);
+  assert.equal((await send("tok-notify", "POST", "/announce", { message: "hi" })).status, 200);
+  for (const [method, url, body] of [
+    ["POST", "/mcp", rpc("ping")],
+    ["GET", "/api/status"],
+    ["GET", "/api/notifications"],
+    ["GET", "/api/plugins/lamp/state"],
+    ["POST", "/api/plugins/lamp/toggle"],
+    ["GET", "/some/spa/route"],
+  ] as const) {
+    const res = await send("tok-notify", method, url, body);
+    assert.equal(res.status, 403, `notify ${method} ${url}`);
+    assert.deepEqual(await res.json(), { error: "forbidden" });
+  }
+
+  // mcp-only: allowed on /mcp, forbidden on notify/api/spa
+  assert.equal((await send("tok-mcp", "POST", "/mcp", rpc("ping"))).status, 200);
+  assert.equal((await send("tok-mcp", "POST", "/speak", { message: "hi" })).status, 403);
+  assert.equal((await send("tok-mcp", "GET", "/api/status")).status, 403);
+  assert.equal((await send("tok-mcp", "POST", "/api/plugins/lamp/toggle")).status, 403);
+
+  // read-only: allowed on GET /api/* and SPA, forbidden on mutations, notify, and /mcp
+  assert.equal((await send("tok-read", "GET", "/api/status")).status, 200);
+  assert.equal((await send("tok-read", "GET", "/api/notifications")).status, 200);
+  assert.equal((await send("tok-read", "GET", "/api/plugins/lamp/state")).status, 200);
+  assert.equal((await send("tok-read", "GET", "/some/spa/route")).status, 200);
+  assert.equal((await send("tok-read", "POST", "/api/plugins/lamp/toggle")).status, 403);
+  assert.equal((await send("tok-read", "POST", "/speak", { message: "hi" })).status, 403);
+  assert.equal((await send("tok-read", "POST", "/mcp", rpc("ping"))).status, 403);
+
+  // admin: full access
+  assert.equal((await send("tok-admin", "POST", "/speak", { message: "hi" })).status, 200);
+  assert.equal((await send("tok-admin", "POST", "/mcp", rpc("ping"))).status, 200);
+  assert.equal((await send("tok-admin", "GET", "/api/status")).status, 200);
+  assert.equal((await send("tok-admin", "POST", "/api/plugins/lamp/toggle")).status, 200);
+  assert.equal((await send("tok-admin", "GET", "/some/spa/route")).status, 200);
 });

@@ -23,4 +23,21 @@ test("rejects unknown and malformed settings", () => {
   assert.throws(() => parseConfig("apiToken: a\nquiethours: 22-8"), /quiethours/);
   assert.throws(() => parseConfig("apiToken: a\nquietHours: late"), /quietHours/);
   assert.throws(() => parseConfig(""), /apiToken/);
+  assert.throws(() => parseConfig("tokens: {}"), /apiToken/);
+  assert.throws(() => parseConfig("tokens:\n  notify:\n    token: a\n    scopes: []"), /scopes/);
+  assert.throws(
+    () => parseConfig("tokens:\n  notify:\n    token: a\n    scopes: [bogus]"),
+    /scopes/,
+  );
+});
+
+test("accepts named scoped tokens with or without apiToken", () => {
+  const { hub } = parseConfig(
+    "tokens:\n  notify:\n    token: tok-1\n    scopes: [notify, mcp]\n  reader:\n    token: tok-2\n    scopes: [read]\n",
+  );
+  assert.equal(hub.apiToken, undefined);
+  assert.deepEqual(hub.tokens, {
+    notify: { token: "tok-1", scopes: ["notify", "mcp"] },
+    reader: { token: "tok-2", scopes: ["read"] },
+  });
 });
