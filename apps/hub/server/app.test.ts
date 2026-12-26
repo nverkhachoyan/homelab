@@ -31,6 +31,7 @@ interface SetupOptions {
   quietHours?: string;
   mqttConnected?: boolean | null;
   isShuttingDown?: () => boolean;
+  systemAlerts?: () => Array<{ plugin: string; message: string }>;
   webDir?: string;
   authYaml?: string;
 }
@@ -41,6 +42,7 @@ async function setup({
   quietHours = "",
   mqttConnected = null,
   isShuttingDown,
+  systemAlerts,
   webDir = "/nonexistent",
   authYaml = "apiToken: secret",
 }: SetupOptions = {}) {
@@ -78,6 +80,7 @@ links:
     notifier,
     isMqttConnected: () => mqttConnected,
     isShuttingDown,
+    systemAlerts,
     webDir,
   });
   const request = (url: string, init: RequestInit = {}) =>
@@ -178,6 +181,7 @@ test("reports the signed-in user's email in the status", async (t) => {
 
 test("reports the hub's status", async () => {
   const { request } = await setup({
+    systemAlerts: () => [{ plugin: "system", message: "TLS certificate expires soon." }],
     plugins: {
       sensor: { alerts: () => ["Low battery"], pill: () => ({ text: "1 low", tone: "warn" }) },
       broken: new Error("no such device"),
@@ -196,6 +200,7 @@ test("reports the hub's status", async () => {
     { id: "lamp" },
   ]);
   assert.deepEqual(status.alerts, [
+    { plugin: "system", message: "TLS certificate expires soon." },
     { plugin: "sensor", message: "Low battery" },
     { plugin: "broken", message: "The broken plugin could not start." },
   ]);
