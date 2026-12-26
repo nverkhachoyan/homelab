@@ -1,6 +1,7 @@
+import { z } from "zod";
 import type { Notifier } from "../notifier.js";
 import type { NotifyMode } from "../types.js";
-import type { McpTool } from "./rpc.js";
+import { defineTool, type McpTool } from "./rpc.js";
 
 const DESCRIPTIONS: Record<NotifyMode, string> = {
   speak:
@@ -10,29 +11,23 @@ const DESCRIPTIONS: Record<NotifyMode, string> = {
 };
 
 function createSpeechTool(mode: NotifyMode, quietHours: string, notifier: Notifier): McpTool {
-  return {
+  return defineTool({
     name: mode,
     description: DESCRIPTIONS[mode],
-    inputSchema: {
-      type: "object",
-      properties: {
-        message: { type: "string", description: "What to say, as plain text." },
-        urgent: {
-          type: "boolean",
-          description: `Speak even during quiet hours (${quietHours || "off"}). Use only when it can't wait.`,
-          default: false,
-        },
-      },
-      required: ["message"],
-    },
-    async run(args) {
-      const message = String(args.message ?? "").trim();
-      if (!message) throw new Error("message is required");
-      const urgent = Boolean(args.urgent);
+    inputSchema: z.strictObject({
+      message: z.string().trim().min(1).describe("What to say, as plain text."),
+      urgent: z
+        .boolean()
+        .default(false)
+        .describe(
+          `Speak even during quiet hours (${quietHours || "off"}). Use only when it can't wait.`,
+        ),
+    }),
+    async run({ message, urgent }) {
       const outcome = await notifier.send({ mode, message, urgent, source: "mcp" });
       return outcome.status === "sent" ? "Sent." : `Not sent: ${outcome.reason}.`;
     },
-  };
+  });
 }
 
 export function createSpeechTools(quietHours: string, notifier: Notifier): McpTool[] {

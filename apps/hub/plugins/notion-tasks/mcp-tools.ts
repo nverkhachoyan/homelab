@@ -1,76 +1,53 @@
-import type { McpTool } from "../../server/sdk.js";
+import { defineTool, type McpTool, z } from "../../server/sdk.js";
 import type { NotionTasks } from "./tasks.js";
-import type { TaskPriority } from "./types.js";
 
-type ToolArguments = Record<string, unknown>;
-
-const PRIORITIES: readonly TaskPriority[] = ["High", "Medium", "Low"];
-
-function requiredText(args: ToolArguments, name: string): string {
-  const value = String(args[name] ?? "").trim();
-  if (!value) throw new Error(`${name} is required`);
-  return value;
-}
-
-function optionalText(args: ToolArguments, name: string): string | undefined {
-  const value = args[name];
-  return typeof value === "string" ? value : undefined;
-}
+const prioritySchema = z.enum(["High", "Medium", "Low"]);
+const optionalText = () =>
+  z
+    .string()
+    .trim()
+    .transform((value) => value || undefined)
+    .optional();
 
 export function createTaskTools(notionTasks: NotionTasks): McpTool[] {
   return [
-    {
+    defineTool({
       name: "list_tasks",
       description: "List open tasks from the user's Notion Tasks database.",
-      inputSchema: {
-        type: "object",
-        properties: { includeDone: { type: "boolean", default: false } },
-      },
-      async run(args) {
-        const result = await notionTasks.listTasks({
-          view: "all",
-          includeDone: Boolean(args.includeDone),
-        });
+      inputSchema: z.strictObject({
+        includeDone: z.boolean().default(false).describe("Include completed tasks."),
+      }),
+      async run({ includeDone }) {
+        const result = await notionTasks.listTasks({ view: "all", includeDone });
         if (!result.online) throw new Error(result.error || "Notion unavailable");
         return JSON.stringify(result.tasks);
       },
-    },
-    {
+    }),
+    defineTool({
       name: "add_task",
       description:
         "Add a new task to the user's Notion Tasks database. Use priority 'High' for urgent items.",
-      inputSchema: {
-        type: "object",
-        properties: {
-          title: { type: "string", description: "Short task title." },
-          priority: { type: "string", enum: PRIORITIES },
-          dueDate: { type: "string", description: "Optional due date (YYYY-MM-DD)." },
-          description: { type: "string", description: "Optional extra details." },
-        },
-        required: ["title"],
-      },
-      async run(args) {
-        const task = await notionTasks.createTask({
-          title: requiredText(args, "title"),
-          priority: PRIORITIES.find((p) => p === args.priority),
-          dueDate: optionalText(args, "dueDate"),
-          description: optionalText(args, "description"),
-        });
+      inputSchema: z.strictObject({
+        title: z.string().trim().min(1).describe("Short task title."),
+        priority: prioritySchema.optional().describe("Optional task priority."),
+        dueDate: optionalText().describe("Optional due date (YYYY-MM-DD)."),
+        description: optionalText().describe("Optional extra details."),
+      }),
+      async run({ title, priority, dueDate, description }) {
+        const task = await notionTasks.createTask({ title, priority, dueDate, description });
         return JSON.stringify(task);
       },
-    },
-    {
+    }),
+    defineTool({
       name: "complete_task",
       description: "Mark a Notion task as Done by its page ID.",
-      inputSchema: {
-        type: "object",
-        properties: { id: { type: "string", description: "Notion page ID from list_tasks." } },
-        required: ["id"],
-      },
-      async run(args) {
-        const task = await notionTasks.updateTask(requiredText(args, "id"), { status: "Done" });
+      inputSchema: z.strictObject({
+        id: z.string().trim().min(1).describe("Notion page ID from list_tasks."),
+      }),
+      async run({ id }) {
+        const task = await notionTasks.updateTask(id, { status: "Done" });
         return JSON.stringify(task);
       },
-    },
+    }),
   ];
 }
