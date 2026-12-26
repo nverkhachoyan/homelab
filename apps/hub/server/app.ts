@@ -30,6 +30,7 @@ interface AppOptions {
   notifier: Notifier;
   isMqttConnected(): boolean | null;
   isShuttingDown?(): boolean;
+  systemAlerts?(): HubAlert[];
   webDir: string;
 }
 
@@ -43,11 +44,12 @@ function requireScope(scope: AuthScope): MiddlewareHandler<{ Variables: AppVaria
   };
 }
 
-function collectAlerts(host: PluginHost): HubAlert[] {
-  return host.plugins.flatMap(({ id, error, parts }) => {
+export function collectHubAlerts(host: PluginHost, systemAlerts?: () => HubAlert[]): HubAlert[] {
+  const pluginAlerts = host.plugins.flatMap(({ id, error, parts }) => {
     const messages = error ? [`The ${id} plugin could not start.`] : (parts.alerts?.() ?? []);
     return messages.map((message) => ({ plugin: id, message }));
   });
+  return [...(systemAlerts?.() ?? []), ...pluginAlerts];
 }
 
 export function createApp({
@@ -56,6 +58,7 @@ export function createApp({
   notifier,
   isMqttConnected,
   isShuttingDown,
+  systemAlerts,
   webDir,
 }: AppOptions) {
   const app = new Hono<{ Variables: AppVariables }>();
@@ -98,7 +101,7 @@ export function createApp({
       quietHours: { range: quietHours, active: isInQuietHours(quietHours) },
       mqttConnected: isMqttConnected(),
       plugins: host.plugins.map(({ id, error, parts }) => ({ id, error, pill: parts.pill?.() })),
-      alerts: collectAlerts(host),
+      alerts: collectHubAlerts(host, systemAlerts),
     };
     return c.json(status);
   });

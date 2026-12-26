@@ -50,6 +50,10 @@ live reload.
 - `${NAME}` is replaced by an environment variable, so secrets stay out of the file.
 - Each plugin's settings are the `settings` schema at the top of its `server.ts`.
 - A plugin with wrong settings shows an error on the dashboard. The rest of the hub keeps working.
+- Set `push:` (`type: ntfy` or `type: webhook`) to forward urgent notifications and new dashboard
+  alerts off-LAN. Notification history is persisted to `<dataDir>/notifications.json`.
+- Pinned certificates in `NODE_EXTRA_CA_CERTS` are checked automatically and raise a hub alert
+  within 30 days of expiration.
 
 ## Included plugins
 

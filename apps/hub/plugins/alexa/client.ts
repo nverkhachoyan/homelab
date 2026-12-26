@@ -5,7 +5,7 @@ import {
   type StatusPill,
   type Store,
 } from "../../server/sdk.js";
-import { createAlexaRemote } from "./alexa-remote.js";
+import { type AlexaRemote, createAlexaRemote } from "./alexa-remote.js";
 import type { AlexaDevice } from "./types.js";
 
 type AlexaState = "initializing" | "waiting_proxy" | "ready" | "error";
@@ -25,17 +25,36 @@ export interface AlexaSettings {
 }
 
 export class AlexaClient {
-  private readonly alexa = createAlexaRemote();
+  private readonly alexa: AlexaRemote;
   private state: AlexaState = "initializing";
+  private lastError?: string;
 
   constructor(
     private readonly settings: AlexaSettings,
     private readonly auth: Store<unknown>,
     private readonly log: Logger,
-  ) {}
+    createRemote: () => AlexaRemote = createAlexaRemote,
+  ) {
+    this.alexa = createRemote();
+  }
 
   getPill(): StatusPill {
     return { text: `Alexa: ${this.state.replace("_", " ")}`, tone: PILL_TONES[this.state] };
+  }
+
+  getAlerts(): string[] {
+    switch (this.state) {
+      case "waiting_proxy":
+        return [`Alexa sign-in required (open ${this.loginUrl}).`];
+      case "error":
+        return [
+          this.lastError
+            ? `Alexa connection failed: ${this.lastError}.`
+            : "Alexa connection failed.",
+        ];
+      default:
+        return [];
+    }
   }
 
   start(): void {
@@ -73,19 +92,25 @@ export class AlexaClient {
             this.log.warn(`${err.message}`);
           } else {
             this.state = "error";
+            this.lastError = err.message;
             this.log.error(`init error: ${err.message}`);
           }
           return;
         }
         this.state = "ready";
+        this.lastError = undefined;
         this.persistCookie();
         this.log.info(`ready (${this.getDevices().length} devices)`);
       },
       (refreshErr) => {
         if (refreshErr) {
+          this.state = "error";
+          this.lastError = refreshErr.message;
           this.log.error(`cookie refresh failed: ${refreshErr.message}`);
           return;
         }
+        this.state = "ready";
+        this.lastError = undefined;
         this.persistCookie();
         this.log.info("cookie refreshed");
       },

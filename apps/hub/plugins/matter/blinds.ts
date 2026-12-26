@@ -1,6 +1,12 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { errorMessage, type Logger } from "../../server/sdk.js";
-import { isUnknownEndpoint, type MatterClient, retry, toNumber } from "./matter-client.js";
+import {
+  isUnknownEndpoint,
+  type MatterClient,
+  OFFLINE_GRACE_MS,
+  retry,
+  toNumber,
+} from "./matter-client.js";
 import type { BlindsCommand, BlindsStatus } from "./types.js";
 
 const WINDOW_COVERING = 258;
@@ -35,6 +41,8 @@ export interface BlindsOptions {
   log: Logger;
   followIntervalMs?: number;
   fallbackIntervalMs?: number;
+  offlineGraceMs?: number;
+  now?: () => number;
 }
 
 /** The latest move, until the blinds have arrived. */
@@ -60,6 +68,7 @@ export class Blinds {
   private latestCommand = 0;
   private pushCount = 0;
   private motion?: Motion;
+  private offlineSince: number | null = null;
 
   constructor(private readonly options: BlindsOptions) {
     this.id = `${options.nodeId}-${options.endpoint}`;
@@ -78,17 +87,24 @@ export class Blinds {
     return { ...this.status };
   }
 
-  getAlerts(): string[] {
-    const { name, batteryPercent } = this.status;
-    return batteryPercent !== null && batteryPercent <= LOW_BATTERY_PERCENT
-      ? [`${name}: the battery is at ${batteryPercent}%.`]
-      : [];
+  getAlerts({ includeUnreachable = true } = {}): string[] {
+    const { name, online, batteryPercent } = this.status;
+    const { offlineGraceMs = OFFLINE_GRACE_MS, now = Date.now } = this.options;
+    const alerts: string[] = [];
+    if (batteryPercent !== null && batteryPercent <= LOW_BATTERY_PERCENT) {
+      alerts.push(`${name}: the battery is at ${batteryPercent}%.`);
+    }
+    const isLost =
+      !online && this.offlineSince !== null && now() - this.offlineSince >= offlineGraceMs;
+    if (includeUnreachable && isLost) alerts.push(`${name} is unreachable.`);
+    return alerts;
   }
 
   /** Takes over changes the server pushed, for this endpoint or any other of the node. */
   applyAttributes(attributes: Record<string, unknown>, available?: boolean): void {
     if (available === false) {
       this.pushCount += 1;
+      this.markOffline();
       this.status = { ...this.status, online: false, moving: false };
       return;
     }
@@ -101,6 +117,7 @@ export class Blinds {
     if (available === undefined && values.every((value) => value === null)) return;
 
     this.pushCount += 1;
+    this.offlineSince = null;
     this.status = {
       ...this.status,
       online: true,
@@ -131,6 +148,7 @@ export class Blinds {
       const battery = toNumber(values[this.path(ATTRIBUTES.battery)]);
       // Changes pushed in the meantime are newer than this reading.
       if (pushesBefore !== this.pushCount) return;
+      this.offlineSince = null;
       this.status = {
         ...this.status,
         online: true,
@@ -144,6 +162,7 @@ export class Blinds {
       };
     } catch (err) {
       if (pushesBefore !== this.pushCount) return;
+      this.markOffline();
       this.status = { ...this.status, online: false, moving: false, error: errorMessage(err) };
       this.options.log.warn(`reading ${this.options.name} failed: ${this.status.error}`);
     }
@@ -183,6 +202,10 @@ export class Blinds {
   stop(): void {
     this.latestCommand += 1;
     this.endMotion();
+  }
+
+  private markOffline(): void {
+    this.offlineSince ??= (this.options.now ?? Date.now)();
   }
 
   private endMotion(): void {

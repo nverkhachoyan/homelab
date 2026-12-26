@@ -1,0 +1,184 @@
+import { errorMessage } from "./errors.js";
+import { createLogger } from "./logger.js";
+import type { Store } from "./store.js";
+import type { HubAlert } from "./types.js";
+
+const TIMEOUT_MS = 10_000;
+const log = createLogger("push");
+
+export type PushConfig =
+  | {
+      type: "ntfy";
+      url: string;
+      token?: string;
+      title: string;
+    }
+  | {
+      type: "webhook";
+      url: string;
+      token?: string;
+      headers?: Record<string, string>;
+    };
+
+export interface PushMessage {
+  title?: string;
+  message: string;
+  urgent: boolean;
+  source: string;
+}
+
+export interface PushSink {
+  send(payload: PushMessage): Promise<void>;
+}
+
+/** RFC 2047 UTF-8 encoding for ntfy headers containing non-ASCII characters. */
+function encodeHeader(value: string): string {
+  const clean = value.replace(/[\r\n]+/g, " ").trim();
+  if (/^[\x20-\x7e]*$/.test(clean)) return clean;
+  return `=?UTF-8?B?${Buffer.from(clean, "utf8").toString("base64")}?=`;
+}
+
+/** Normalizes changing countdown/percentage values so recurring alerts do not re-push every tick. */
+export function alertKey({ plugin, message }: HubAlert): string {
+  const normalized = message
+    .replace(/\b\d{4}-\d{2}-\d{2}\b/g, "<date>")
+    .replace(/\b\d+\s+days?\b/g, "<days>")
+    .replace(/\b\d+%/g, "<pct>")
+    .replace(/\s+/g, " ")
+    .trim();
+  return `${plugin}:${normalized}`;
+}
+
+export function createPushSink(config: PushConfig, fetchImpl: typeof fetch = fetch): PushSink {
+  return {
+    async send(payload) {
+      if (config.type === "ntfy") {
+        const headers: Record<string, string> = {
+          Title: encodeHeader(payload.title || config.title),
+          Priority: payload.urgent ? "high" : "default",
+          Tags: payload.urgent ? "warning" : "bell",
+        };
+        if (config.token) headers.Authorization = `Bearer ${config.token}`;
+        const response = await fetchImpl(config.url, {
+          method: "POST",
+          headers,
+          body: payload.message,
+          redirect: "error",
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+        });
+        if (!response.ok) throw new Error(`ntfy returned HTTP ${response.status}`);
+        return;
+      }
+
+      const headers: Record<string, string> = {
+        "content-type": "application/json",
+        ...config.headers,
+      };
+      if (config.token) headers.Authorization = `Bearer ${config.token}`;
+      const response = await fetchImpl(config.url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          title: payload.title ?? "Homelab Hub",
+          message: payload.message,
+          urgent: payload.urgent,
+          source: payload.source,
+          timestamp: new Date().toISOString(),
+        }),
+        redirect: "error",
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      if (!response.ok) throw new Error(`webhook returned HTTP ${response.status}`);
+    },
+  };
+}
+
+/** Watches active hub alerts and forwards newly-raised alerts to the push sink once per transition. */
+export class AlertWatcher {
+  private readonly active: Set<string>;
+  private timer?: ReturnType<typeof setInterval>;
+  private running = false;
+
+  constructor(
+    private readonly collectAlerts: () => HubAlert[],
+    private readonly sink: PushSink,
+    private readonly title: string,
+    options: { intervalMs?: number; store?: Store<string[]> } = {},
+  ) {
+    this.intervalMs = options.intervalMs ?? 60_000;
+    this.store = options.store;
+    const saved = this.store?.read();
+    this.active = new Set(
+      Array.isArray(saved) ? saved.filter((item): item is string => typeof item === "string") : [],
+    );
+  }
+
+  private readonly intervalMs: number;
+  private readonly store?: Store<string[]>;
+
+  start(): void {
+    this.timer = setInterval(() => void this.check(), this.intervalMs);
+    this.timer.unref?.();
+  }
+
+  stop(): void {
+    clearInterval(this.timer);
+    this.timer = undefined;
+  }
+
+  async check(): Promise<void> {
+    if (this.running) return;
+    this.running = true;
+    try {
+      let current: HubAlert[];
+      try {
+        current = this.collectAlerts();
+      } catch (err) {
+        log.warn(`collecting alerts failed: ${errorMessage(err)}`);
+        return;
+      }
+
+      const currentKeys = new Set(current.map(alertKey));
+      let changed = false;
+
+      for (const key of [...this.active]) {
+        if (!currentKeys.has(key)) {
+          this.active.delete(key);
+          changed = true;
+        }
+      }
+
+      for (const alert of current) {
+        const key = alertKey(alert);
+        if (this.active.has(key)) continue;
+        this.active.add(key);
+        changed = true;
+        try {
+          await this.sink.send({
+            title: `${this.title}: ${alert.plugin}`,
+            message: alert.message,
+            urgent: true,
+            source: alert.plugin,
+          });
+        } catch (err) {
+          // Allow retry on the next tick if delivery failed.
+          this.active.delete(key);
+          changed = true;
+          log.warn(`failed to push alert from ${alert.plugin}: ${errorMessage(err)}`);
+        }
+      }
+
+      if (changed) this.persist();
+    } finally {
+      this.running = false;
+    }
+  }
+
+  private persist(): void {
+    try {
+      this.store?.write([...this.active]);
+    } catch (err) {
+      log.warn(`could not persist active alerts: ${errorMessage(err)}`);
+    }
+  }
+}
