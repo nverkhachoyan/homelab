@@ -3,6 +3,7 @@ import { definePlugin, readBody, z } from "../../server/sdk.js";
 import { Blinds } from "./blinds.js";
 import { Light } from "./lights.js";
 import { createMatterClient, OFFLINE_GRACE_MS } from "./matter-client.js";
+import { createMatterTools } from "./mcp-tools.js";
 import { Scheduler } from "./schedule.js";
 import type { MatterOverview, ScheduledBlinds } from "./types.js";
 
@@ -105,6 +106,12 @@ export default definePlugin({
     };
 
     return {
+      tools: createMatterTools({
+        blinds: devices,
+        lights: lights.map(({ light }) => light),
+        describe,
+        scheduleSchema,
+      }),
       routes(app) {
         app.get("/status", (c) => {
           const overview: MatterOverview = {
