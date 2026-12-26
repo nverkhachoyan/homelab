@@ -5,7 +5,7 @@ export type { EventBus } from "./events.js";
 export { readBody } from "./http.js";
 export { getLocalJson, HttpStatusError } from "./local-https.js";
 export type { Logger } from "./logger.js";
-export type { McpTool } from "./mcp/rpc.js";
+export { defineTool, type McpTool } from "./mcp/rpc.js";
 export { type MqttClient, type MqttMessage, topicMatches } from "./mqtt.js";
 export { definePlugin, type PluginContext, type Speaker } from "./plugin.js";
 export { createMemoryStore, type Store } from "./store.js";

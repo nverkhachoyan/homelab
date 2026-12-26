@@ -8,6 +8,7 @@ import { z } from "zod";
 import { createApp } from "./app.js";
 import { parseConfig } from "./config.js";
 import { EventBus } from "./events.js";
+import { defineTool } from "./mcp/rpc.js";
 import { Notifier } from "./notifier.js";
 import type { PluginParts } from "./plugin.js";
 import { PluginHost } from "./plugin-host.js";
@@ -99,12 +100,12 @@ const lamp: PluginParts = {
     app.get("/state", (c) => c.json({ on: true }));
   },
   tools: [
-    {
+    defineTool({
       name: "toggle_lamp",
       description: "Toggle the lamp.",
-      inputSchema: { type: "object", properties: {} },
-      run: async (args) => `Toggled ${String(args.room)}.`,
-    },
+      inputSchema: z.object({ room: z.string() }),
+      run: async ({ room }) => `Toggled ${room}.`,
+    }),
   ],
 };
 
