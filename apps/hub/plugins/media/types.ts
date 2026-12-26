@@ -27,7 +27,42 @@ export interface RealDebridStatus {
   error?: string;
 }
 
+export interface JellyseerrStatus {
+  online: boolean;
+  pendingCount: number;
+  approvedCount: number;
+  processingCount: number;
+  availableCount: number;
+  error?: string;
+}
+
+export interface ArrHealthItem {
+  source: string;
+  type: string;
+  message: string;
+}
+
+export interface ArrStatus {
+  name: string;
+  online: boolean;
+  warnings: ArrHealthItem[];
+  queueCount: number;
+  stuckCount: number;
+  error?: string;
+}
+
+export interface DecypharrStatus {
+  online: boolean;
+  /** `null` when no mount path is configured. */
+  mountOk: boolean | null;
+  error?: string;
+}
+
 export interface MediaStatus {
   jellyfin: JellyfinStatus;
   realDebrid: RealDebridStatus | null;
+  jellyseerr?: JellyseerrStatus | null;
+  radarr?: ArrStatus | null;
+  sonarr?: ArrStatus | null;
+  decypharr?: DecypharrStatus | null;
 }
