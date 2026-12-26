@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { topicMatches, type MqttMessage, type NotifyRequest } from "../../server/sdk.js";
+import { type MqttMessage, type NotifyRequest, topicMatches } from "../../server/sdk.js";
 import { FrigateFeed } from "./activity.js";
 
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0x00]);

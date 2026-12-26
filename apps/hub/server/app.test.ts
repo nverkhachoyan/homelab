@@ -1,0 +1,416 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, before, test } from "node:test";
+import { HTTPException } from "hono/http-exception";
+import { z } from "zod";
+import { createApp } from "./app.js";
+import { parseConfig } from "./config.js";
+import { EventBus } from "./events.js";
+import { Notifier } from "./notifier.js";
+import type { PluginParts } from "./plugin.js";
+import { PluginHost } from "./plugin-host.js";
+import { createMemoryStore } from "./store.js";
+import type { HubStatus, NotificationLogEntry, NotifyRequest } from "./types.js";
+
+const previousBypassAuth = process.env.DEV_BYPASS_AUTH;
+
+before(() => {
+  delete process.env.DEV_BYPASS_AUTH;
+});
+
+after(() => {
+  if (previousBypassAuth === undefined) delete process.env.DEV_BYPASS_AUTH;
+  else process.env.DEV_BYPASS_AUTH = previousBypassAuth;
+});
+
+interface SetupOptions {
+  plugins?: Record<string, PluginParts | Error>;
+  speaker?: boolean;
+  quietHours?: string;
+  mqttConnected?: boolean | null;
+  webDir?: string;
+}
+
+async function setup({
+  plugins = {},
+  speaker = true,
+  quietHours = "",
+  mqttConnected = null,
+  webDir = "/nonexistent",
+}: SetupOptions = {}) {
+  const { hub: config } = parseConfig(`
+apiToken: secret
+title: Test Hub
+quietHours: "${quietHours}"
+links:
+  - label: Docs
+    url: https://example.com/docs
+`);
+  const notifier = new Notifier(config.quietHours);
+  if (speaker) notifier.speaker = { defaultDevice: "Kitchen", speak: async () => {} };
+  const host = new PluginHost(
+    {
+      events: new EventBus(),
+      mqtt: null,
+      store: () => createMemoryStore(),
+      notify: (request: NotifyRequest & { source: string }) => notifier.send(request),
+      inQuietHours: () => false,
+    },
+    async (id) => ({
+      settings: z.object({}),
+      setup() {
+        const parts = plugins[id];
+        if (parts instanceof Error) throw parts;
+        return parts;
+      },
+    }),
+  );
+  await host.loadAll(Object.fromEntries(Object.keys(plugins).map((id) => [id, {}])));
+  const app = createApp({
+    config,
+    host,
+    notifier,
+    isMqttConnected: () => mqttConnected,
+    webDir,
+  });
+  const request = (url: string, init: RequestInit = {}) =>
+    app.request(url, { ...init, headers: { authorization: "Bearer secret" } });
+  const post = (url: string, body: unknown) =>
+    request(url, { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) });
+  const notifications = async () => {
+    const response = await request("/api/notifications");
+    return ((await response.json()) as { notifications: NotificationLogEntry[] }).notifications;
+  };
+  return { app, notifier, request, post, notifications };
+}
+
+const lamp: PluginParts = {
+  routes(app) {
+    app.get("/state", (c) => c.json({ on: true }));
+  },
+  tools: [
+    {
+      name: "toggle_lamp",
+      description: "Toggle the lamp.",
+      inputSchema: { type: "object", properties: {} },
+      run: async (args) => `Toggled ${String(args.room)}.`,
+    },
+  ],
+};
+
+const rpc = (method: string, params?: Record<string, unknown>, id: number = 1) => ({
+  jsonrpc: "2.0",
+  id,
+  method,
+  params,
+});
+
+test("answers the health check without authentication", async () => {
+  const { app } = await setup();
+  const response = await app.request("/healthz");
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { status: "ok" });
+});
+
+test("rejects requests without a valid token", async () => {
+  const { app, notifier } = await setup({ plugins: { lamp } });
+  const routes = [
+    ["GET", "/api/status"],
+    ["GET", "/api/notifications"],
+    ["POST", "/speak"],
+    ["POST", "/announce"],
+    ["GET", "/mcp"],
+    ["POST", "/mcp"],
+    ["GET", "/api/plugins/lamp/state"],
+    ["GET", "/api/nope"],
+  ];
+  const credentials: Record<string, string>[] = [
+    {},
+    { authorization: "Bearer wrong!" },
+    { authorization: "Bearer secret-but-longer" },
+    { authorization: "Basic secret" },
+  ];
+  for (const [method, url] of routes) {
+    for (const headers of credentials) {
+      const response = await app.request(url, { method, headers });
+      assert.equal(response.status, 401, `${method} ${url}`);
+      assert.deepEqual(await response.json(), { error: "unauthorized" });
+    }
+  }
+  assert.deepEqual(notifier.getLog(), []);
+});
+
+test("lets requests with the right token through", async () => {
+  const { request } = await setup({ plugins: { lamp } });
+  assert.equal((await request("/api/status")).status, 200);
+  assert.deepEqual(await (await request("/api/plugins/lamp/state")).json(), { on: true });
+});
+
+test("reports the signed-in user's email in the status", async (t) => {
+  const { NODE_ENV, DEV_BYPASS_AUTH } = process.env;
+  t.after(() => {
+    for (const [name, value] of Object.entries({ NODE_ENV, DEV_BYPASS_AUTH })) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  process.env.NODE_ENV = "test";
+  process.env.DEV_BYPASS_AUTH = "true";
+
+  const { app } = await setup();
+  const response = await app.request("/api/status");
+  assert.equal(response.status, 200);
+  assert.equal(((await response.json()) as HubStatus).userEmail, "dev@localhost");
+});
+
+test("reports the hub's status", async () => {
+  const { request } = await setup({
+    plugins: {
+      sensor: { alerts: () => ["Low battery"], pill: () => ({ text: "1 low", tone: "warn" }) },
+      broken: new Error("no such device"),
+      lamp,
+    },
+  });
+  const status = (await (await request("/api/status")).json()) as HubStatus;
+  assert.equal(status.title, "Test Hub");
+  assert.deepEqual(status.links, [{ label: "Docs", url: "https://example.com/docs" }]);
+  assert.ok(Number.isInteger(status.uptimeSeconds) && status.uptimeSeconds >= 0);
+  assert.equal(status.userEmail, undefined);
+  assert.deepEqual(status.quietHours, { range: "", active: false });
+  assert.deepEqual(status.plugins, [
+    { id: "sensor", pill: { text: "1 low", tone: "warn" } },
+    { id: "broken", error: "no such device" },
+    { id: "lamp" },
+  ]);
+  assert.deepEqual(status.alerts, [
+    { plugin: "sensor", message: "Low battery" },
+    { plugin: "broken", message: "The broken plugin could not start." },
+  ]);
+});
+
+test("reports whether quiet hours are active", async () => {
+  const { request } = await setup({ quietHours: "0-24" });
+  const status = (await (await request("/api/status")).json()) as HubStatus;
+  assert.deepEqual(status.quietHours, { range: "0-24", active: true });
+});
+
+test("reports the MQTT connection state", async () => {
+  for (const mqttConnected of [true, false, null]) {
+    const { request } = await setup({ mqttConnected });
+    const status = (await (await request("/api/status")).json()) as HubStatus;
+    assert.equal(status.mqttConnected, mqttConnected);
+  }
+});
+
+test("sends speak and announce requests and logs them", async () => {
+  const { post, notifications } = await setup();
+  assert.deepEqual(await notifications(), []);
+
+  const spoken = await post("/speak", { message: "  Dinner is ready  " });
+  assert.equal(spoken.status, 200);
+  assert.deepEqual(await spoken.json(), { status: "sent" });
+  const announced = await post("/announce", { message: "Door", urgent: true, device: "Office" });
+  assert.equal(announced.status, 200);
+  assert.deepEqual(await announced.json(), { status: "sent" });
+
+  assert.deepEqual(
+    (await notifications()).map(({ id: _id, timestamp: _timestamp, ...entry }) => entry),
+    [
+      {
+        mode: "announce",
+        message: "Door",
+        urgent: true,
+        device: "Office",
+        source: "http",
+        status: "sent",
+      },
+      {
+        mode: "speak",
+        message: "Dinner is ready",
+        urgent: false,
+        device: "Kitchen",
+        source: "http",
+        status: "sent",
+      },
+    ],
+  );
+});
+
+test("skips non-urgent messages during quiet hours", async () => {
+  const { post } = await setup({ quietHours: "0-24" });
+  for (const url of ["/speak", "/announce"]) {
+    assert.deepEqual(await (await post(url, { message: "hi" })).json(), {
+      status: "skipped",
+      reason: "quiet hours (0-24); set urgent to override",
+    });
+    assert.deepEqual(await (await post(url, { message: "hi", urgent: true })).json(), {
+      status: "sent",
+    });
+  }
+});
+
+test("rejects invalid speak and announce payloads", async () => {
+  const { post, notifications } = await setup();
+  const payloads = [
+    { message: "" },
+    { message: "   " },
+    {},
+    "not json",
+    null,
+    { message: 42 },
+    { message: "hi", urgent: "yes" },
+    { message: "hi", device: 1 },
+  ];
+  for (const url of ["/speak", "/announce"]) {
+    for (const payload of payloads) {
+      const response = await post(url, payload);
+      assert.equal(response.status, 400, `${url} ${JSON.stringify(payload)}`);
+      assert.equal(typeof ((await response.json()) as { error: unknown }).error, "string");
+    }
+  }
+  assert.deepEqual(await notifications(), []);
+});
+
+test("fails speak and announce when nothing can speak", async () => {
+  const { post } = await setup({ speaker: false });
+  for (const url of ["/speak", "/announce"]) {
+    const response = await post(url, { message: "hi" });
+    assert.equal(response.status, 502);
+    assert.deepEqual(await response.json(), { error: "No enabled plugin can speak" });
+  }
+});
+
+test("accepts only JSON posts on the MCP endpoint", async () => {
+  const { request, post } = await setup();
+  const get = await request("/mcp");
+  assert.equal(get.status, 405);
+  assert.deepEqual(await get.json(), { error: "use POST" });
+  const invalid = await post("/mcp", "not json");
+  assert.equal(invalid.status, 400);
+  assert.deepEqual(await invalid.json(), { error: "body must be JSON" });
+});
+
+test("lists speech tools only when something can speak", async () => {
+  for (const [speaker, expected] of [
+    [true, ["speak", "announce", "toggle_lamp"]],
+    [false, ["toggle_lamp"]],
+  ] as const) {
+    const { post } = await setup({ speaker, plugins: { lamp } });
+    const response = await post("/mcp", rpc("tools/list"));
+    assert.equal(response.status, 200);
+    const { result } = (await response.json()) as { result: { tools: { name: string }[] } };
+    assert.deepEqual(
+      result.tools.map(({ name }) => name),
+      expected,
+    );
+  }
+});
+
+test("calls speech and plugin tools over MCP", async () => {
+  const { post, notifications } = await setup({ plugins: { lamp } });
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const response = await post("/mcp", rpc("tools/call", { name, arguments: args }));
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const text = (value: string) => ({
+    jsonrpc: "2.0",
+    id: 1,
+    result: { content: [{ type: "text", text: value }] },
+  });
+
+  assert.deepEqual(await call("speak", { message: "Build done" }), text("Sent."));
+  assert.deepEqual(await call("announce", { message: "Door" }), text("Sent."));
+  assert.deepEqual(await call("toggle_lamp", { room: "office" }), text("Toggled office."));
+  assert.deepEqual(
+    (await notifications()).map(({ mode, message, source }) => [mode, message, source]),
+    [
+      ["announce", "Door", "mcp"],
+      ["speak", "Build done", "mcp"],
+    ],
+  );
+});
+
+test("acknowledges MCP notifications with an empty response", async () => {
+  const { post } = await setup();
+  const notification = { jsonrpc: "2.0", method: "notifications/initialized" };
+  for (const payload of [notification, [notification, notification]]) {
+    const response = await post("/mcp", payload);
+    assert.equal(response.status, 202);
+    assert.equal(await response.text(), "");
+  }
+});
+
+test("answers each request in an MCP batch", async () => {
+  const { post } = await setup();
+  const response = await post("/mcp", [
+    rpc("ping", undefined, 1),
+    { jsonrpc: "2.0", method: "notifications/initialized" },
+    rpc("ping", undefined, 2),
+  ]);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), [
+    { jsonrpc: "2.0", id: 1, result: {} },
+    { jsonrpc: "2.0", id: 2, result: {} },
+  ]);
+});
+
+test("keeps a failing plugin route from affecting other routes", async () => {
+  const { request } = await setup({
+    plugins: {
+      flaky: {
+        routes(app) {
+          app.get("/fail", () => {
+            throw new Error("device unreachable");
+          });
+          app.get("/status/:code", (c) => {
+            const status = Number(c.req.param("code")) as 400 | 404 | 422;
+            throw new HTTPException(status, { message: `failed with ${status}` });
+          });
+          app.get("/ok", (c) => c.json({ ok: true }));
+        },
+      },
+      lamp,
+    },
+  });
+
+  const failed = await request("/api/plugins/flaky/fail");
+  assert.equal(failed.status, 502);
+  assert.deepEqual(await failed.json(), { error: "device unreachable" });
+  for (const status of [400, 404, 422]) {
+    const response = await request(`/api/plugins/flaky/status/${status}`);
+    assert.equal(response.status, status);
+    assert.deepEqual(await response.json(), { error: `failed with ${status}` });
+  }
+  assert.equal((await request("/api/plugins/flaky/ok")).status, 200);
+  assert.equal((await request("/api/plugins/lamp/state")).status, 200);
+  assert.equal((await request("/api/status")).status, 200);
+});
+
+test("returns a JSON 404 for unknown API routes", async () => {
+  const { request } = await setup({ plugins: { lamp } });
+  for (const url of ["/api/nope", "/api/plugins/lamp/nope", "/api/plugins/nope/state"]) {
+    const response = await request(url);
+    assert.equal(response.status, 404, url);
+    assert.deepEqual(await response.json(), { error: "not found" });
+  }
+});
+
+test("serves the web app for unknown paths", async (t) => {
+  const webDir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-web-"));
+  t.after(() => fs.rmSync(webDir, { recursive: true, force: true }));
+  const html = "<!doctype html><title>Hub</title>";
+  fs.writeFileSync(path.join(webDir, "index.html"), html);
+  fs.writeFileSync(path.join(webDir, "app.js"), "export {};");
+  const { app, request } = await setup({ webDir });
+
+  const page = await request("/some/spa/route");
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get("content-type") ?? "", /text\/html/);
+  assert.equal(await page.text(), html);
+  assert.equal(await (await request("/app.js")).text(), "export {};");
+  assert.equal((await request("/api/nope")).status, 404);
+  assert.equal((await app.request("/some/spa/route")).status, 401);
+});

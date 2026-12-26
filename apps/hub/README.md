@@ -163,5 +163,7 @@ the System page, and in the header when it is a problem), `speaker`, `tools` (fo
 ## Check your changes
 
 ```sh
-pnpm -r typecheck && pnpm -r build && pnpm -r test
+pnpm lint && pnpm -r typecheck && pnpm -r build && pnpm -r test
 ```
+
+Format files and apply safe lint fixes with `pnpm format`.

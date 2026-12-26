@@ -1,6 +1,6 @@
 import { Activity, ExternalLink } from "lucide-react";
 import type { HubLink } from "../../server/types.js";
-import { sectionUrl, type Section, type SectionId } from "../sections";
+import { type Section, type SectionId, sectionUrl } from "../sections";
 
 interface SidebarProps {
   title: string;

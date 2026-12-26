@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noTemplateCurlyInString: tests YAML secret placeholder syntax
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fillSecrets, parseConfig } from "./config.js";

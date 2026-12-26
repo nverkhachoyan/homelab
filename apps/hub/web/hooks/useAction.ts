@@ -7,7 +7,7 @@ export function useAction() {
   const [busy, setBusy] = useState(false);
 
   const run = useCallback(
-    async (action: () => Promise<string | void>, failureText: string) => {
+    async (action: () => Promise<string | undefined> | Promise<void>, failureText: string) => {
       setBusy(true);
       try {
         const successText = await action();

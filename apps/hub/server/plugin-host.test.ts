@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, before, test } from "node:test";
 import { z } from "zod";
 import { createApp } from "./app.js";
 import { parseConfig } from "./config.js";
@@ -9,6 +9,17 @@ import { definePlugin, type Plugin } from "./plugin.js";
 import { PluginHost } from "./plugin-host.js";
 import { createMemoryStore } from "./store.js";
 import type { HubStatus, NotifyRequest } from "./types.js";
+
+const previousBypassAuth = process.env.DEV_BYPASS_AUTH;
+
+before(() => {
+  delete process.env.DEV_BYPASS_AUTH;
+});
+
+after(() => {
+  if (previousBypassAuth === undefined) delete process.env.DEV_BYPASS_AUTH;
+  else process.env.DEV_BYPASS_AUTH = previousBypassAuth;
+});
 
 const greeter = definePlugin({
   settings: z.strictObject({ name: z.string() }),

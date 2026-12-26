@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { errorMessage, type Logger } from "../../server/sdk.js";
-import { isUnknownEndpoint, retry, toNumber, type MatterClient } from "./matter-client.js";
+import { isUnknownEndpoint, type MatterClient, retry, toNumber } from "./matter-client.js";
 import type { BlindsCommand, BlindsStatus } from "./types.js";
 
 const WINDOW_COVERING = 258;

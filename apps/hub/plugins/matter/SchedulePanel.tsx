@@ -1,8 +1,8 @@
 import { Plus, X } from "lucide-react";
 import { useState } from "react";
 import { formatWhen, Switch, useAction } from "../../web/sdk";
-import type { BlindsSchedule, ScheduledBlinds, ScheduledMove } from "./types.js";
 import { updateSchedule } from "./api";
+import type { BlindsSchedule, ScheduledBlinds, ScheduledMove } from "./types.js";
 
 const NEW_MOVE: ScheduledMove = { at: "12:00", openPercent: 50 };
 
@@ -36,6 +36,7 @@ export function SchedulePanel({ blinds, onChange }: SchedulePanelProps) {
       />
 
       {moves.map((move, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: schedule moves have no stable id while editing
         <div key={index} className="blinds-schedule-row">
           <input
             type="time"

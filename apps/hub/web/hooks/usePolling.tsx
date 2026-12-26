@@ -1,11 +1,11 @@
 import {
   createContext,
+  type ReactNode,
   useCallback,
   useContext,
   useEffect,
   useRef,
   useState,
-  type ReactNode,
 } from "react";
 import { errorMessage } from "../lib/format";
 
@@ -61,6 +61,7 @@ export function usePolling<T>(fetcher: () => Promise<T>, intervalMs: number): Po
     }
   }, [fetcher]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when refreshAll increments version
   useEffect(() => {
     void refresh();
     const refreshIfVisible = () => {

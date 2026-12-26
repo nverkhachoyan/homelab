@@ -27,13 +27,7 @@
 
 body {
   margin: 0;
-  font-family:
-    "Inter",
-    -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    Roboto,
-    sans-serif;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   font-size: 0.875rem;
   line-height: 1.4;
   background: var(--bg);
@@ -100,6 +94,7 @@ h2 {
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before {
+    /* biome-ignore lint/complexity/noImportantStyles: override all transitions for reduced motion */
     transition: none !important;
   }
 }

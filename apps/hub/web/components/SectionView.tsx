@@ -20,6 +20,7 @@ function listCards({ id, error }: PluginStatus): ReactElement[] {
   if (error) return [<PluginError key={id} id={id} message={error} />];
   return (findPluginUi(id)?.cards ?? []).map((PluginCard, index) => (
     <Boundary
+      // biome-ignore lint/suspicious/noArrayIndexKey: plugin card order is static
       key={`${id}-${index}`}
       fallback={(message) => <PluginError id={id} message={message} />}
     >
@@ -36,6 +37,7 @@ function Tiles({ plugins }: { plugins: PluginStatus[] }) {
     <div className="tiles">
       {inSectionOrder.flatMap(({ id, error }) =>
         ((!error && findPluginUi(id)?.tiles) || []).map((PluginTile, index) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: plugin tile order is static
           <Boundary key={`${id}-${index}`} fallback={() => null}>
             <TileSectionContext value={findPluginSection(id)}>
               <PluginTile />

@@ -7,6 +7,6 @@ export { Tile } from "./components/Tile";
 export { useAction } from "./hooks/useAction";
 export { useHub } from "./hooks/useHub";
 export { useNow } from "./hooks/useNow";
-export { usePolling, type Polled } from "./hooks/usePolling";
+export { type Polled, usePolling } from "./hooks/usePolling";
 export * from "./lib/format";
 export type { PluginUi } from "./plugin";

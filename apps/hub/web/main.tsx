@@ -8,7 +8,10 @@ import "./styles/layout.css";
 import "./styles/controls.css";
 import "./styles/cards.css";
 
-createRoot(document.getElementById("root")!).render(
+const root = document.getElementById("root");
+if (!root) throw new Error("Missing #root element");
+
+createRoot(root).render(
   <StrictMode>
     <ToastProvider>
       <RefreshProvider>

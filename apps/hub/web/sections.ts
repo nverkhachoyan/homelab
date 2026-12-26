@@ -2,9 +2,9 @@ import {
   Cctv,
   Clapperboard,
   LayoutDashboard,
+  type LucideIcon,
   Server,
   SlidersHorizontal,
-  type LucideIcon,
 } from "lucide-react";
 
 export type SectionId = "overview" | "devices" | "cameras" | "media" | "system";

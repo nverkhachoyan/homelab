@@ -3,10 +3,10 @@ import {
   Badge,
   Card,
   formatTimeAgo,
+  type PluginUi,
   pluginApi,
   Tile,
   usePolling,
-  type PluginUi,
 } from "../../web/sdk";
 import type { FrigateActivity, FrigateSnapshotSummary } from "./types.js";
 import "./frigate.css";

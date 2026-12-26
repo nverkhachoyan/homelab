@@ -1,5 +1,5 @@
 import { errorMessage, type Logger } from "../../server/sdk.js";
-import { retry, toNumber, type MatterClient } from "./matter-client.js";
+import { type MatterClient, retry, toNumber } from "./matter-client.js";
 import type { LightCommand, LightStatus } from "./types.js";
 
 const ON_OFF = 6;

@@ -100,6 +100,7 @@ test("keeps local time when the clocks change", () => {
   // Clocks go forward on 14 March 2027 in the United States.
   const { scheduler } = setup("2027-03-13T20:00:00");
   const next = scheduler.getNext();
-  assert.equal(next?.openPercent, 73);
-  assert.equal(new Date(next!.at).getHours(), 11);
+  assert.ok(next);
+  assert.equal(next.openPercent, 73);
+  assert.equal(new Date(next.at).getHours(), 11);
 });

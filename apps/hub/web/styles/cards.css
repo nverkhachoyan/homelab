@@ -121,6 +121,15 @@
   border-top: 1px solid var(--border);
 }
 
+.session-top,
+.session-meta,
+.feed-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
 .session-item:first-child,
 .feed-item:first-child {
   padding-top: 0;
@@ -130,15 +139,6 @@
 .session-item:last-child,
 .feed-item:last-child {
   padding-bottom: 0;
-}
-
-.session-top,
-.session-meta,
-.feed-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
 }
 
 .session-title {

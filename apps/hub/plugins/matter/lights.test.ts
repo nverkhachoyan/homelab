@@ -66,7 +66,9 @@ test("translates commands, turning the light on before changing its color", asyn
 
 test("reports the new state after a command", async () => {
   const { light, client, attributes } = setup();
-  client.invoke = async () => void (attributes["1/6/0"] = false);
+  client.invoke = async () => {
+    attributes["1/6/0"] = false;
+  };
   assert.equal((await light.control({ action: "off" })).on, false);
 });
 

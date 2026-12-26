@@ -1,8 +1,8 @@
 import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { formatRunTime, formatWhen, usePolling } from "../../web/sdk";
-import type { HvacAction, ThermostatEvent } from "./types.js";
 import { getHistory } from "./api";
+import type { HvacAction, ThermostatEvent } from "./types.js";
 
 const REFRESH_MS = 15_000;
 

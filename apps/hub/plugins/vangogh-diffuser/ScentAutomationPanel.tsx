@@ -1,13 +1,13 @@
 import {
   formatSeconds,
   formatTimeAgo,
+  type Polled,
   Switch,
   useAction,
   useHub,
-  type Polled,
 } from "../../web/sdk";
-import type { DiffuserOverview, ScentAutomationConfig } from "./types.js";
 import { updateAutomation } from "./api";
+import type { DiffuserOverview, ScentAutomationConfig } from "./types.js";
 
 const BURST_SECONDS = [30, 60, 120, 180, 300, 600, 900];
 const COOLDOWN_MINUTES = [15, 30, 45, 60, 90, 120, 240];

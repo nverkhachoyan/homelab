@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
-import type { BurstStore } from "./burst-store.js";
 import { BurstController, clampBurstSeconds } from "./burst.js";
+import type { BurstStore } from "./burst-store.js";
 
 class MemoryStore implements BurstStore {
   constructor(public endsAt: number | null = null) {}

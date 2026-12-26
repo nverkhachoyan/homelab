@@ -1,6 +1,6 @@
 import type { LucideIcon } from "lucide-react";
-import { createContext, useContext, type ReactNode } from "react";
-import { sectionUrl, type SectionId } from "../sections";
+import { createContext, type ReactNode, useContext } from "react";
+import { type SectionId, sectionUrl } from "../sections";
 
 /** Where the tiles of the surrounding plugin lead. */
 export const TileSectionContext = createContext<SectionId>("overview");

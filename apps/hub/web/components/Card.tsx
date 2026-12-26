@@ -1,4 +1,4 @@
-import { TriangleAlert, type LucideIcon } from "lucide-react";
+import { type LucideIcon, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 
 interface CardProps {

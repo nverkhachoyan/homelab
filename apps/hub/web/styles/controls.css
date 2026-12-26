@@ -161,6 +161,12 @@ input[type="range"] {
   transition: background 0.15s;
 }
 
+.icon-btn {
+  padding: 7px;
+  border-color: transparent;
+  color: var(--muted);
+}
+
 .btn-secondary:hover,
 .btn-power:hover,
 .icon-btn:hover {
@@ -175,12 +181,6 @@ input[type="range"] {
 
 .btn-primary:hover {
   background: #1a7dff;
-}
-
-.icon-btn {
-  padding: 7px;
-  border-color: transparent;
-  color: var(--muted);
 }
 
 button:disabled,
