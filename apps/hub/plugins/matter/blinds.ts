@@ -5,6 +5,8 @@ import type { BlindsCommand, BlindsStatus } from "./types.js";
 
 const WINDOW_COVERING = 258;
 const FOLLOW_INTERVAL_MS = 2_000;
+/** How often to check on moving blinds while the server pushes their changes. */
+const FALLBACK_INTERVAL_MS = 15_000;
 const FOLLOW_LIMIT_MS = 90_000;
 const LOW_BATTERY_PERCENT = 15;
 
@@ -32,6 +34,18 @@ export interface BlindsOptions {
   client: MatterClient;
   log: Logger;
   followIntervalMs?: number;
+  fallbackIntervalMs?: number;
+}
+
+/** The latest move, until the blinds have arrived. */
+interface Motion {
+  action: BlindsCommand["action"];
+  /** The blinds have reported since the command that they are moving. */
+  sawMoving: boolean;
+  /** The blinds have reported since the command that they stand still. */
+  stopped: boolean;
+  following: boolean;
+  abort: AbortController;
 }
 
 /** Matter counts how closed blinds are, in hundredths of a percent. */
@@ -44,6 +58,8 @@ export class Blinds {
   readonly id: string;
   private status: BlindsStatus;
   private latestCommand = 0;
+  private pushCount = 0;
+  private motion?: Motion;
 
   constructor(private readonly options: BlindsOptions) {
     this.id = `${options.nodeId}-${options.endpoint}`;
@@ -69,11 +85,52 @@ export class Blinds {
       : [];
   }
 
+  /** Takes over changes the server pushed, for this endpoint or any other of the node. */
+  applyAttributes(attributes: Record<string, unknown>, available?: boolean): void {
+    if (available === false) {
+      this.pushCount += 1;
+      this.status = { ...this.status, online: false, moving: false };
+      return;
+    }
+    const read = (attribute: string) => attributes[this.path(attribute)];
+    const operation = toNumber(read(ATTRIBUTES.moving));
+    const position = toOpenPercent(read(ATTRIBUTES.position));
+    const target = toOpenPercent(read(ATTRIBUTES.target));
+    const battery = toNumber(read(ATTRIBUTES.battery));
+    const values = [operation, position, target, battery];
+    if (available === undefined && values.every((value) => value === null)) return;
+
+    this.pushCount += 1;
+    this.status = {
+      ...this.status,
+      online: true,
+      openPercent: position ?? this.status.openPercent,
+      targetPercent: target ?? this.status.targetPercent,
+      batteryPercent: battery === null ? this.status.batteryPercent : Math.round(battery / 2),
+      updatedAt: new Date().toISOString(),
+      error: undefined,
+    };
+    const { motion } = this;
+    if (motion && operation !== null) {
+      if (operation === 0) motion.stopped = true;
+      else motion.sawMoving = true;
+    }
+    if (!motion?.following) {
+      if (operation !== null) this.status.moving = operation !== 0;
+      return;
+    }
+    this.status.moving = !this.hasArrived(motion);
+    if (!this.status.moving) this.endMotion();
+  }
+
   async refresh(): Promise<void> {
+    const pushesBefore = this.pushCount;
     try {
       const values = await retry(() => this.read(Object.values(ATTRIBUTES)));
       const position = toOpenPercent(values[this.path(ATTRIBUTES.position)]);
       const battery = toNumber(values[this.path(ATTRIBUTES.battery)]);
+      // Changes pushed in the meantime are newer than this reading.
+      if (pushesBefore !== this.pushCount) return;
       this.status = {
         ...this.status,
         online: true,
@@ -86,6 +143,7 @@ export class Blinds {
         error: undefined,
       };
     } catch (err) {
+      if (pushesBefore !== this.pushCount) return;
       this.status = { ...this.status, online: false, moving: false, error: errorMessage(err) };
       this.options.log.warn(`reading ${this.options.name} failed: ${this.status.error}`);
     }
@@ -94,6 +152,16 @@ export class Blinds {
   async control(command: BlindsCommand): Promise<BlindsStatus> {
     const id = ++this.latestCommand;
     const isLatest = () => id === this.latestCommand;
+    this.endMotion();
+    // Set up before sending, as the blinds may report back before the command is answered.
+    const motion: Motion = {
+      action: command.action,
+      sawMoving: false,
+      stopped: false,
+      following: false,
+      abort: new AbortController(),
+    };
+    this.motion = motion;
     try {
       // Repeating a command is harmless, unless a newer one such as "stop" has replaced it.
       await retry(() => this.send(command), isLatest);
@@ -101,29 +169,70 @@ export class Blinds {
       if (isLatest()) throw err;
     }
     if (isLatest()) {
-      this.status = { ...this.status, moving: true, error: undefined };
-      void this.follow(command, isLatest);
+      const arrived = this.hasArrived(motion);
+      this.status = { ...this.status, moving: !arrived, error: undefined };
+      if (arrived) this.endMotion();
+      else {
+        motion.following = true;
+        void this.follow(motion, isLatest);
+      }
     }
     return this.getStatus();
   }
 
   stop(): void {
     this.latestCommand += 1;
+    this.endMotion();
   }
 
-  /** The blinds do not report movement by themselves, so check on them until they arrive. */
-  private async follow(command: BlindsCommand, isLatest: () => boolean): Promise<void> {
-    const { followIntervalMs = FOLLOW_INTERVAL_MS } = this.options;
+  private endMotion(): void {
+    this.motion?.abort.abort();
+    this.motion = undefined;
+  }
+
+  private hasArrived({ action, stopped }: Motion): boolean {
+    const { openPercent, targetPercent } = this.status;
+    return stopped && (action === "stop" || openPercent === targetPercent);
+  }
+
+  /**
+   * Checks on the blinds until they arrive. While the server pushes their changes, this is only a
+   * slow safety net for lost ones.
+   */
+  private async follow(motion: Motion, isLatest: () => boolean): Promise<void> {
+    const {
+      client,
+      followIntervalMs = FOLLOW_INTERVAL_MS,
+      fallbackIntervalMs = FALLBACK_INTERVAL_MS,
+    } = this.options;
+    const { signal } = motion.abort;
     const deadline = Date.now() + FOLLOW_LIMIT_MS;
+    let checkedAt = Date.now();
+    let confirmedStart = false;
     while (Date.now() < deadline) {
-      await delay(followIntervalMs);
+      try {
+        await delay(followIntervalMs, undefined, { signal });
+      } catch {
+        return;
+      }
       if (!isLatest()) return;
+      const isRecent = Date.now() - checkedAt < fallbackIntervalMs;
+      // If no movement push has arrived yet, do one early check so no-op moves clear promptly.
+      const needsEarlyCheck = !motion.sawMoving && !confirmedStart;
+      if (client.isListening?.() && !needsEarlyCheck && isRecent && Date.now() < deadline) continue;
+      confirmedStart = true;
+      checkedAt = Date.now();
       await this.refresh();
+      // A pushed change may have confirmed the arrival during the reading.
+      if (signal.aborted) return;
       const { online, moving, openPercent, targetPercent } = this.status;
-      const arrived = command.action === "stop" || openPercent === targetPercent;
-      if (online && !moving && arrived) return;
+      if (online && moving) motion.sawMoving = true;
+      const arrived = motion.action === "stop" || openPercent === targetPercent;
+      if (online && !moving && arrived) break;
       this.status.moving = online && Date.now() < deadline;
     }
+    this.status.moving = false;
+    this.endMotion();
   }
 
   private async send(command: BlindsCommand): Promise<void> {

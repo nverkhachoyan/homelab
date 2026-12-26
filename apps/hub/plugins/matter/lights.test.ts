@@ -96,3 +96,60 @@ test("keeps the last state when the light stops answering", async () => {
   const { online, brightness, error } = light.getStatus();
   assert.deepEqual([online, brightness, error], [false, 20, "lost"]);
 });
+
+test("merges pushed changes into what it already knows", async () => {
+  const { light } = setup();
+  await light.refresh();
+  light.applyAttributes({ "1/6/0": false });
+  light.applyAttributes({ "1/8/0": 127, "2/6/0": true });
+  const { on, brightness, hue, hasColor, kelvinRange } = light.getStatus();
+  assert.deepEqual([on, brightness, hue, hasColor], [false, 50, 240, true]);
+  assert.deepEqual(kelvinRange, { min: 2703, max: 6536 });
+});
+
+test("goes offline when unavailable and comes back", async () => {
+  const { light } = setup();
+  light.applyAttributes({}, true);
+  assert.equal(light.getStatus().online, false);
+  await light.refresh();
+  light.applyAttributes({}, false);
+  assert.equal(light.getStatus().online, false);
+  light.applyAttributes({}, true);
+  assert.deepEqual([light.getStatus().online, light.getStatus().brightness], [true, 20]);
+});
+
+test("does not let an older reading overwrite a pushed change", async () => {
+  const { light, client } = setup();
+  const slowRead = Promise.withResolvers<Record<string, unknown>>();
+  client.read = () => slowRead.promise;
+  const refresh = light.refresh();
+  light.applyAttributes({ "1/6/0": false });
+  slowRead.resolve({ "1/6/0": true, "1/8/0": 51 });
+  await refresh;
+  assert.deepEqual([light.getStatus().on, light.getStatus().brightness], [false, 20]);
+});
+
+test("preserves a pushed value that returned to its previous state during a read", async () => {
+  const { light, client } = setup();
+  await light.refresh();
+  const slowRead = Promise.withResolvers<Record<string, unknown>>();
+  client.read = () => slowRead.promise;
+  const refresh = light.refresh();
+  light.applyAttributes({ "1/6/0": false });
+  light.applyAttributes({ "1/6/0": true });
+  slowRead.resolve({ "1/6/0": false, "1/8/0": 51 });
+  await refresh;
+  assert.equal(light.getStatus().on, true);
+});
+
+test("does not mark the light offline when a failed read is overtaken by a push", async () => {
+  const { light, client } = setup();
+  await light.refresh();
+  const slowRead = Promise.withResolvers<Record<string, unknown>>();
+  client.read = () => slowRead.promise;
+  const refresh = light.refresh();
+  light.applyAttributes({ "1/6/0": false });
+  slowRead.reject(new Error("timeout"));
+  await refresh;
+  assert.deepEqual([light.getStatus().online, light.getStatus().on], [true, false]);
+});

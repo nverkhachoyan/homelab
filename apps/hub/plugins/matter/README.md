@@ -57,6 +57,7 @@ missing details itself.
 
 ## How it works
 
-The hub checks lights every 30 seconds. It checks blinds every 5 minutes, and every 2 seconds while
-they move. A move made with a
-remote or another app can therefore take up to 5 minutes to show.
+The hub keeps one connection to the Matter server, which pushes changes as they happen, so a move
+made with a remote or another app shows right away. As a safety net the hub still checks lights and
+blinds every 5 minutes, and moving blinds every 15 seconds. While the connection is down it
+reconnects, and checks lights every 30 seconds and moving blinds every 2 seconds.

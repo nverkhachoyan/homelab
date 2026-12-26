@@ -1,0 +1,202 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import {
+  createMatterClient,
+  type MatterClientOptions,
+  type MatterSocket,
+  type MatterUpdate,
+} from "./matter-client.js";
+
+interface SentMessage {
+  message_id: string;
+  command: string;
+  args?: Record<string, unknown>;
+}
+
+class FakeSocket implements MatterSocket {
+  readonly sent: SentMessage[] = [];
+  closed = false;
+  private readonly listeners = new Map<string, (event: { data: unknown }) => void>();
+
+  addEventListener(type: string, listener: (event: { data: unknown }) => void): void {
+    this.listeners.set(type, listener);
+  }
+
+  send(data: string): void {
+    this.sent.push(JSON.parse(data) as SentMessage);
+  }
+
+  close(): void {
+    this.closed = true;
+  }
+
+  emit(type: "open" | "close" | "error"): void {
+    this.listeners.get(type)?.({ data: undefined });
+  }
+
+  receive(message: unknown): void {
+    this.listeners.get("message")?.({ data: JSON.stringify(message) });
+  }
+
+  answer(index: number, result: unknown): void {
+    this.receive({ message_id: this.sent[index].message_id, result });
+  }
+}
+
+function setup(options: MatterClientOptions = {}) {
+  const sockets: FakeSocket[] = [];
+  const updates: MatterUpdate[] = [];
+  const client = createMatterClient("ws://matter.test/ws", {
+    createSocket: () => {
+      const socket = new FakeSocket();
+      sockets.push(socket);
+      return socket;
+    },
+    reconnectMinMs: 5,
+    ...options,
+  });
+  client.subscribe((update) => updates.push(update));
+  const connect = (nodes: unknown[] = []) => {
+    const socket = sockets[sockets.length - 1];
+    socket.emit("open");
+    const listen = socket.sent.findIndex(({ command }) => command === "start_listening");
+    socket.answer(listen, nodes);
+    return socket;
+  };
+  return { client, sockets, updates, connect };
+}
+
+test("subscribes on connecting and passes on the current state of the nodes", () => {
+  const { client, updates, connect } = setup();
+  client.start();
+  assert.equal(client.isListening(), false);
+  const node = { node_id: 1, available: true, attributes: { "1/6/0": true } };
+  const socket = connect([node]);
+  assert.equal(socket.sent[0].command, "start_listening");
+  assert.equal(client.isListening(), true);
+  assert.deepEqual(updates, [{ nodeId: 1, available: true, attributes: { "1/6/0": true } }]);
+  client.close();
+});
+
+test("passes on pushed events and ignores the server info", () => {
+  const { client, updates, connect } = setup();
+  client.start();
+  const socket = connect();
+  socket.receive({ schema_version: 11 });
+  socket.receive({ event: "attribute_updated", data: [2, "1/8/0", 127] });
+  socket.receive({ event: "node_updated", data: { node_id: 3, available: false } });
+  assert.deepEqual(updates, [
+    { nodeId: 2, available: undefined, attributes: { "1/8/0": 127 } },
+    { nodeId: 3, available: false, attributes: undefined },
+  ]);
+  client.close();
+});
+
+test("shares one connection and matches answers to requests", async () => {
+  const { client, sockets, connect } = setup();
+  const first = client.read(1, ["1/6/0"]);
+  const second = client.invoke({ nodeId: 2, endpoint: 1, cluster: 6, name: "On" });
+  const socket = connect();
+  assert.equal(sockets.length, 1);
+  const indexOf = (command: string) => socket.sent.findIndex((sent) => sent.command === command);
+  socket.answer(indexOf("device_command"), null);
+  socket.answer(indexOf("read"), { attributes: { "1/6/0": true } });
+  assert.deepEqual(await first, { "1/6/0": true });
+  await second;
+  assert.equal(new Set(socket.sent.map(({ message_id }) => message_id)).size, 3);
+  client.close();
+});
+
+test("fails only the request the server rejected", async () => {
+  const { client, connect } = setup();
+  client.start();
+  const socket = connect();
+  const bad = client.read(1, ["1/6/0"]);
+  const good = client.read(2, ["1/6/0"]);
+  socket.receive({ message_id: socket.sent[1].message_id, error_code: 5, details: "No such node" });
+  socket.answer(2, { attributes: {} });
+  await assert.rejects(bad, /No such node/);
+  assert.deepEqual(await good, {});
+  client.close();
+});
+
+test("reconnects and subscribes again after losing the connection", async () => {
+  const { client, sockets, connect } = setup();
+  client.start();
+  const socket = connect();
+  const read = client.read(1, ["1/6/0"]);
+  socket.emit("close");
+  await assert.rejects(read, /closed the connection/);
+  assert.equal(client.isListening(), false);
+  await delay(20);
+  assert.equal(sockets.length, 2);
+  assert.equal(connect().sent[0].command, "start_listening");
+  assert.equal(client.isListening(), true);
+  client.close();
+});
+
+test("gives up on a connection that does not answer", async () => {
+  const { client, sockets } = setup({ requestTimeoutMs: 5, reconnectMinMs: 1 });
+  client.start();
+  await delay(30);
+  assert.ok(sockets.length > 1 && sockets[0].closed);
+  client.close();
+});
+
+test("stays closed", async () => {
+  const { client, sockets, connect } = setup();
+  client.start();
+  const socket = connect();
+  const read = client.read(1, ["1/6/0"]);
+  client.close();
+  await assert.rejects(read, /closed/);
+  assert.deepEqual([socket.closed, client.isListening()], [true, false]);
+  socket.emit("close");
+  await assert.rejects(client.read(1, ["1/6/0"]), /closed/);
+  await delay(20);
+  assert.equal(sockets.length, 1);
+});
+
+test("cancels a pending reconnect on closing", async () => {
+  const { client, sockets } = setup();
+  client.start();
+  sockets[0].emit("error");
+  client.close();
+  await delay(20);
+  assert.equal(sockets.length, 1);
+});
+
+test("drops a silently dead connection when the heartbeat goes unanswered", async () => {
+  const { client, sockets, connect } = setup({
+    heartbeatIntervalMs: 10,
+    heartbeatTimeoutMs: 10,
+    reconnectMinMs: 5,
+  });
+  client.start();
+  assert.equal(client.isConnecting(), true);
+  const first = connect();
+  assert.deepEqual([client.isConnecting(), client.isListening()], [false, true]);
+
+  await delay(40);
+  assert.ok(first.sent.some(({ command }) => command === "server_info"));
+  assert.equal(first.closed, true);
+  assert.ok(sockets.length > 1);
+  client.close();
+});
+
+test("keeps the connection alive when heartbeats are answered", async () => {
+  const { client, sockets, connect } = setup({
+    heartbeatIntervalMs: 10,
+    heartbeatTimeoutMs: 25,
+  });
+  client.start();
+  const socket = connect();
+  await delay(15);
+  const ping = socket.sent.findIndex(({ command }) => command === "server_info");
+  assert.ok(ping > 0);
+  socket.answer(ping, { schema_version: 11 });
+  await delay(15);
+  assert.deepEqual([socket.closed, sockets.length, client.isListening()], [false, 1, true]);
+  client.close();
+});

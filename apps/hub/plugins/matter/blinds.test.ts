@@ -20,7 +20,9 @@ function setup() {
     const failure = await failures.shift();
     if (failure) throw new Error(failure);
   };
+  const link = { listening: false };
   const client: MatterClient = {
+    isListening: () => link.listening,
     async read(_nodeId, paths) {
       reads.push(paths);
       await nextFailure();
@@ -38,8 +40,9 @@ function setup() {
     client,
     log: silentLog,
     followIntervalMs: 1,
+    fallbackIntervalMs: 50,
   });
-  return { blinds, attributes, sent, reads, failures };
+  return { blinds, attributes, sent, reads, failures, link };
 }
 
 test("reads the position and battery in percent, retrying lost messages", async () => {
@@ -114,4 +117,71 @@ test("warns about a low battery", async () => {
   attributes["1/47/12"] = 24;
   await blinds.refresh();
   assert.deepEqual(blinds.getAlerts(), ["Bedroom: the battery is at 12%."]);
+});
+
+test("takes over pushed changes of its own endpoint", () => {
+  const { blinds } = setup();
+  blinds.applyAttributes({ "2/258/14": 0 });
+  assert.equal(blinds.getStatus().online, false);
+  blinds.applyAttributes({ "1/258/10": 1, "1/258/11": 4000, "1/258/14": 2900, "1/47/12": 24 });
+  blinds.applyAttributes({ "1/258/14": 3500 });
+  const { online, moving, openPercent, targetPercent, batteryPercent } = blinds.getStatus();
+  assert.deepEqual(
+    [online, moving, openPercent, targetPercent, batteryPercent],
+    [true, true, 65, 60, 12],
+  );
+  blinds.applyAttributes({}, false);
+  assert.deepEqual([blinds.getStatus().online, blinds.getStatus().moving], [false, false]);
+});
+
+test("does not let an older reading overwrite a pushed change", async () => {
+  const { blinds } = setup();
+  const refresh = blinds.refresh();
+  blinds.applyAttributes({ "1/258/14": 0 });
+  await refresh;
+  assert.equal(blinds.getStatus().openPercent, 100);
+});
+
+test("waits for pushed changes instead of polling while listening", async () => {
+  const { blinds, reads, link } = setup();
+  link.listening = true;
+  await blinds.control({ action: "position", openPercent: 60 });
+  blinds.applyAttributes({ "1/258/10": 1, "1/258/11": 4000 });
+  blinds.applyAttributes({ "1/258/10": 0 });
+  assert.equal(blinds.getStatus().moving, true);
+  blinds.applyAttributes({ "1/258/14": 4000 });
+  assert.equal(blinds.getStatus().moving, false);
+  await delay(80);
+  assert.equal(reads.length, 0);
+});
+
+test("believes an arrival pushed before the command was answered", async () => {
+  const { blinds, link } = setup();
+  link.listening = true;
+  const stop = blinds.control({ action: "stop" });
+  blinds.applyAttributes({ "1/258/10": 0 });
+  assert.equal((await stop).moving, false);
+});
+
+test("checks slowly in case a pushed change got lost", async () => {
+  const { blinds, attributes, reads, link } = setup();
+  link.listening = true;
+  attributes["1/258/11"] = 4000;
+  attributes["1/258/14"] = 4000;
+  await blinds.control({ action: "position", openPercent: 60 });
+  blinds.applyAttributes({ "1/258/10": 1 });
+  await delay(20);
+  assert.equal(reads.length, 0);
+  await delay(80);
+  assert.deepEqual([reads.length, blinds.getStatus().moving], [1, false]);
+});
+
+test("clears moving promptly on a no-op move when no movement push arrives", async () => {
+  const { blinds, reads, link } = setup();
+  link.listening = true;
+  await blinds.refresh();
+  reads.length = 0;
+  await blinds.control({ action: "stop" });
+  await delay(20);
+  assert.deepEqual([reads.length, blinds.getStatus().moving], [1, false]);
 });
