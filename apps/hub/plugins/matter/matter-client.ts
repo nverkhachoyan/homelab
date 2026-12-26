@@ -6,6 +6,8 @@ const HEARTBEAT_TIMEOUT_MS = 10_000;
 const RECONNECT_MIN_MS = 1_000;
 const RECONNECT_MAX_MS = 30_000;
 const ATTEMPTS = 3;
+/** How long something may be unreachable before it is worth an alert. */
+export const OFFLINE_GRACE_MS = 5 * 60_000;
 
 interface ServerMessage {
   message_id?: string;
@@ -53,6 +55,8 @@ export interface MatterClient {
   invoke(command: MatterCommand): Promise<void>;
   /** True while the server pushes changes. */
   isListening?(): boolean;
+  /** When the server was lost, or null while there is nothing to report. */
+  getDisconnectedSince?(): number | null;
   subscribe?(listener: MatterListener): () => void;
   close?(): void;
 }
@@ -80,6 +84,7 @@ export interface MatterClientOptions {
   heartbeatTimeoutMs?: number;
   reconnectMinMs?: number;
   reconnectMaxMs?: number;
+  now?: () => number;
 }
 
 export function toNumber(value: unknown): number | null {
@@ -115,6 +120,7 @@ export function createMatterClient(
     heartbeatTimeoutMs = HEARTBEAT_TIMEOUT_MS,
     reconnectMinMs = RECONNECT_MIN_MS,
     reconnectMaxMs = RECONNECT_MAX_MS,
+    now = Date.now,
   } = options;
   const pending = new Map<string, PendingRequest>();
   const listeners = new Set<MatterListener>();
@@ -125,6 +131,7 @@ export function createMatterClient(
   let closed = false;
   let lastId = 0;
   let failures = 0;
+  let disconnectedSince: number | null = null;
   let reconnectTimer: NodeJS.Timeout | undefined;
   let handshakeTimer: NodeJS.Timeout | undefined;
   let heartbeatTimer: NodeJS.Timeout | undefined;
@@ -161,6 +168,7 @@ export function createMatterClient(
 
   const fail = (reason: string) => {
     if (failures === 0) log?.warn(reason);
+    disconnectedSince ??= now();
     disconnect(reason);
     clearTimeout(reconnectTimer);
     const wait = Math.min(reconnectMinMs * 2 ** failures, reconnectMaxMs);
@@ -216,6 +224,7 @@ export function createMatterClient(
         connecting = false;
         listening = true;
         failures = 0;
+        disconnectedSince = null;
         log?.info("listening to the Matter server");
         scheduleHeartbeat();
         for (const node of nodes as NodeData[]) emit(node);
@@ -312,12 +321,14 @@ export function createMatterClient(
     start,
     isConnecting: () => connecting,
     isListening: () => listening,
+    getDisconnectedSince: () => disconnectedSince,
     subscribe(listener) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
     close() {
       closed = true;
+      disconnectedSince = null;
       clearTimeout(reconnectTimer);
       disconnect("The Matter client is closed");
     },

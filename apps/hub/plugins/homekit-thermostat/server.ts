@@ -50,6 +50,7 @@ export default definePlugin({
           return c.json(history);
         });
       },
+      alerts: () => thermostat.getAlerts(),
       stop: () => thermostat.stop(),
     };
   },

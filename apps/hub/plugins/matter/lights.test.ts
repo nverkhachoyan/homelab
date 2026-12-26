@@ -23,8 +23,17 @@ function setup(changes: Record<string, unknown> = {}) {
       Object.fromEntries(paths.map((path) => [path, attributes[path]])),
     invoke: async (command) => void sent.push(command),
   };
-  const light = new Light({ name: "Bed", nodeId: 2, endpoint: 1, client, log: silentLog });
-  return { light, client, attributes, sent };
+  const clock = { time: 0 };
+  const light = new Light({
+    name: "Bed",
+    nodeId: 2,
+    endpoint: 1,
+    client,
+    log: silentLog,
+    offlineGraceMs: 1_000,
+    now: () => clock.time,
+  });
+  return { light, client, attributes, sent, clock };
 }
 
 test("reads a color", async () => {
@@ -152,4 +161,26 @@ test("does not mark the light offline when a failed read is overtaken by a push"
   slowRead.reject(new Error("timeout"));
   await refresh;
   assert.deepEqual([light.getStatus().online, light.getStatus().on], [true, false]);
+});
+
+test("warns once the light has been unreachable for the grace window", async () => {
+  const { light, client, clock } = setup();
+  await light.refresh();
+  light.applyAttributes({}, false);
+  clock.time = 999;
+  const read = client.read;
+  client.read = async () => {
+    throw new Error("lost");
+  };
+  await light.refresh();
+  assert.deepEqual(light.getAlerts(), []);
+  clock.time = 1_000;
+  assert.deepEqual(light.getAlerts(), ["Bed is unreachable."]);
+  client.read = read;
+  await light.refresh();
+  assert.deepEqual(light.getAlerts(), []);
+  light.applyAttributes({}, false);
+  clock.time = 2_000;
+  light.applyAttributes({}, true);
+  assert.deepEqual(light.getAlerts(), []);
 });

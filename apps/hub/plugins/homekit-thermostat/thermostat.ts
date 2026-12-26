@@ -19,6 +19,7 @@ const HVAC_ACTIONS: readonly HvacAction[] = ["idle", "heating", "cooling"];
 export const HVAC_MODES = ["off", "heat", "cool", "auto"] as const satisfies HvacMode[];
 const HOMEKIT_STEP_C = 0.5;
 const RECONNECT_DELAY_MS = 15_000;
+const OFFLINE_GRACE_MS = 5 * 60_000;
 
 export function cToF(c: number): number {
   return Math.round((c * 9) / 5 + 32);
@@ -35,6 +36,8 @@ interface ThermostatOptions {
   log: Logger;
   createClient(): HapClient;
   onHvacStarted(action: "heating" | "cooling"): void;
+  offlineGraceMs?: number;
+  now?: () => number;
 }
 
 interface Connection {
@@ -47,6 +50,7 @@ export class Thermostat {
   private connecting?: Promise<Connection>;
   private reconnectTimer?: ReturnType<typeof setTimeout>;
   private hasBaseline = false;
+  private offlineSince: number | null = null;
   private status: ThermostatStatus;
 
   constructor(private readonly options: ThermostatOptions) {
@@ -64,6 +68,14 @@ export class Thermostat {
     return { ...this.status };
   }
 
+  getAlerts(): string[] {
+    const { offlineGraceMs = OFFLINE_GRACE_MS, now = Date.now } = this.options;
+    const { online, name } = this.status;
+    return !online && this.offlineSince !== null && now() - this.offlineSince >= offlineGraceMs
+      ? [`${name} is unreachable.`]
+      : [];
+  }
+
   getHistory(limit: number): ThermostatEvent[] {
     return this.options.history.list(limit);
   }
@@ -74,6 +86,7 @@ export class Thermostat {
       await this.readAll(connection);
     } catch (err) {
       this.status.online = false;
+      this.offlineSince ??= (this.options.now ?? Date.now)();
       this.status.error = errorMessage(err);
       this.options.log.warn(`reading failed: ${this.status.error}`);
       this.disconnect();
@@ -170,6 +183,7 @@ export class Thermostat {
   private applyReading(ids: CharacteristicIds, characteristics: HapCharacteristic[]): void {
     const { action, mode, currentTemp, targetTemp } = readValues(ids, characteristics);
     const previous = this.status;
+    this.offlineSince = null;
     this.status = {
       online: true,
       name: previous.name,

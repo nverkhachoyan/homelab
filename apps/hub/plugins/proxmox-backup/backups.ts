@@ -2,6 +2,8 @@ import { errorMessage, getLocalJson, type Logger } from "../../server/sdk.js";
 import type { BackupStatus, VmBackup } from "./types.js";
 
 const HOUR_MS = 60 * 60_000;
+const DATASTORE_WARN_PERCENT = 85;
+const FAILURE_THRESHOLD = 2;
 
 export interface Snapshot {
   "backup-id": string;
@@ -18,7 +20,10 @@ export interface BackupSettings {
   tokenSecret: string;
   certificateName: string;
   staleAfterHours: number;
+  datastoreWarnPercent?: number;
 }
+
+export type BackupQuery = (resource: "snapshots" | "status") => Promise<unknown>;
 
 export function summarizeSnapshots(
   snapshots: Snapshot[],
@@ -47,10 +52,12 @@ export class BackupServer {
   private snapshots?: Snapshot[];
   private usage?: { used: number; total: number };
   private error?: string;
+  private consecutiveFailures = 0;
 
   constructor(
     private readonly settings: BackupSettings,
     private readonly log: Logger,
+    private readonly queryOverride?: BackupQuery,
   ) {}
 
   getStatus(): BackupStatus {
@@ -67,7 +74,18 @@ export class BackupServer {
     const { vms } = this.getStatus();
     const stale = vms.filter((vm) => vm.stale).map((vm) => vm.name);
     const damaged = vms.filter((vm) => vm.failedVerification).map((vm) => vm.name);
+    const { datastore, datastoreWarnPercent = DATASTORE_WARN_PERCENT } = this.settings;
+    const usedPercent =
+      this.usage && this.usage.total > 0
+        ? Math.round((this.usage.used / this.usage.total) * 100)
+        : null;
     return [
+      ...(this.error && this.consecutiveFailures >= FAILURE_THRESHOLD
+        ? ["Proxmox Backup Server is unreachable."]
+        : []),
+      ...(usedPercent !== null && usedPercent >= datastoreWarnPercent
+        ? [`Backup datastore "${datastore}" is ${usedPercent}% full.`]
+        : []),
       ...(stale.length > 0 ? [`No recent backup of ${stale.join(", ")}.`] : []),
       ...(damaged.length > 0 ? [`A backup of ${damaged.join(", ")} is damaged.`] : []),
     ];
@@ -82,13 +100,16 @@ export class BackupServer {
       this.snapshots = snapshots;
       this.usage = usage;
       this.error = undefined;
+      this.consecutiveFailures = 0;
     } catch (err) {
       this.error = errorMessage(err);
+      this.consecutiveFailures += 1;
       this.log.warn(`status failed: ${this.error}`);
     }
   }
 
-  private async query<T>(resource: string): Promise<T> {
+  private async query<T>(resource: "snapshots" | "status"): Promise<T> {
+    if (this.queryOverride) return (await this.queryOverride(resource)) as T;
     const { url, datastore, tokenId, tokenSecret, certificateName } = this.settings;
     const { data } = await getLocalJson<{ data: T }>(
       new URL(`/api2/json/admin/datastore/${encodeURIComponent(datastore)}/${resource}`, url),

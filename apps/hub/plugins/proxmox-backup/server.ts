@@ -11,6 +11,7 @@ export default definePlugin({
     tokenSecret: z.string(),
     certificateName: z.string(),
     staleAfterHours: z.number().positive().default(36),
+    datastoreWarnPercent: z.number().min(1).max(100).default(85),
   }),
 
   setup({ settings, log, every }) {

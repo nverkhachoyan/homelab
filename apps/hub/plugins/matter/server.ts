@@ -2,7 +2,7 @@ import { HTTPException } from "hono/http-exception";
 import { definePlugin, readBody, z } from "../../server/sdk.js";
 import { Blinds } from "./blinds.js";
 import { Light } from "./lights.js";
-import { createMatterClient } from "./matter-client.js";
+import { createMatterClient, OFFLINE_GRACE_MS } from "./matter-client.js";
 import { Scheduler } from "./schedule.js";
 import type { MatterOverview, ScheduledBlinds } from "./types.js";
 
@@ -129,11 +129,19 @@ export default definePlugin({
           return c.json(describe(device));
         });
       },
-      alerts: () =>
-        devices.flatMap(({ blinds, scheduler }) => [
-          ...blinds.getAlerts(),
-          ...scheduler.getAlerts(),
-        ]),
+      alerts: () => {
+        const since = client.getDisconnectedSince();
+        // Without the server every device is unreachable, so say that once instead.
+        const serverLost = since !== null && Date.now() - since >= OFFLINE_GRACE_MS;
+        return [
+          ...(serverLost ? ["The Matter server is unreachable."] : []),
+          ...devices.flatMap(({ blinds, scheduler }) => [
+            ...blinds.getAlerts({ includeUnreachable: !serverLost }),
+            ...scheduler.getAlerts(),
+          ]),
+          ...(serverLost ? [] : lights.flatMap(({ light }) => light.getAlerts())),
+        ];
+      },
       stop: () => {
         for (const { blinds } of devices) blinds.stop();
         client.close();

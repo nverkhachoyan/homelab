@@ -14,6 +14,7 @@ function setup() {
   const started: string[] = [];
   let connections = 0;
   let isReachable = true;
+  let time = 0;
 
   const client: HapClient = {
     getAccessories: async () => {
@@ -47,6 +48,8 @@ function setup() {
       return client;
     },
     onHvacStarted: (action) => void started.push(action),
+    offlineGraceMs: 1_000,
+    now: () => time,
   });
   const push = (iid: number, value: number) =>
     listeners.get("event")?.({ characteristics: [{ aid: 1, iid, value }] });
@@ -54,6 +57,9 @@ function setup() {
     thermostat,
     started,
     push,
+    advance: (ms: number) => {
+      time += ms;
+    },
     getConnections: () => connections,
     setReachable: (value: boolean) => {
       isReachable = value;
@@ -96,5 +102,20 @@ test("reports an unreachable thermostat and recovers", async () => {
   await thermostat.refresh();
   assert.equal(thermostat.getStatus().online, true);
   assert.equal(thermostat.getStatus().error, undefined);
+  thermostat.stop();
+});
+
+test("alerts only after being unreachable for the grace window", async () => {
+  const { thermostat, setReachable, advance } = setup();
+  setReachable(false);
+  await thermostat.refresh();
+  advance(999);
+  await thermostat.refresh();
+  assert.deepEqual(thermostat.getAlerts(), []);
+  advance(1);
+  assert.deepEqual(thermostat.getAlerts(), ["Test is unreachable."]);
+  setReachable(true);
+  await thermostat.refresh();
+  assert.deepEqual(thermostat.getAlerts(), []);
   thermostat.stop();
 });

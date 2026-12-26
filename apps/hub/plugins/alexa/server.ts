@@ -27,6 +27,7 @@ export default definePlugin({
           return c.json(overview);
         });
       },
+      alerts: () => alexa.getAlerts(),
       pill: () => alexa.getPill(),
       speaker: {
         defaultDevice: settings.defaultDevice,

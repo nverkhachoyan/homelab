@@ -200,3 +200,23 @@ test("keeps the connection alive when heartbeats are answered", async () => {
   assert.deepEqual([socket.closed, sockets.length, client.isListening()], [false, 1, true]);
   client.close();
 });
+
+test("remembers since when the server has been lost", async () => {
+  let time = 100;
+  const { client, sockets, connect } = setup({ now: () => time });
+  client.start();
+  connect();
+  assert.equal(client.getDisconnectedSince(), null);
+  sockets[0].emit("close");
+  time = 200;
+  await delay(20);
+  sockets[1].emit("error");
+  assert.equal(client.getDisconnectedSince(), 100);
+  await delay(30);
+  connect();
+  assert.equal(client.getDisconnectedSince(), null);
+  sockets[sockets.length - 1].emit("close");
+  assert.equal(client.getDisconnectedSince(), 200);
+  client.close();
+  assert.equal(client.getDisconnectedSince(), null);
+});

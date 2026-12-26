@@ -1,5 +1,5 @@
 import { errorMessage, type Logger } from "../../server/sdk.js";
-import { type MatterClient, retry, toNumber } from "./matter-client.js";
+import { type MatterClient, OFFLINE_GRACE_MS, retry, toNumber } from "./matter-client.js";
 import type { LightCommand, LightStatus } from "./types.js";
 
 const ON_OFF = 6;
@@ -28,6 +28,8 @@ export interface LightOptions {
   endpoint: number;
   client: MatterClient;
   log: Logger;
+  offlineGraceMs?: number;
+  now?: () => number;
 }
 
 /** Matter counts white tones in mireds, which is a million divided by the kelvin. */
@@ -42,6 +44,7 @@ export class Light {
   private status: LightStatus;
   private commandCount = 0;
   private pushCount = 0;
+  private offlineSince: number | null = null;
   /** The latest known value of each attribute, by path. */
   private attributes: Record<string, unknown> = {};
   /** Revision at which each attribute path was last updated by a push. */
@@ -66,10 +69,20 @@ export class Light {
     return { ...this.status };
   }
 
+  getAlerts(): string[] {
+    const { name, offlineGraceMs = OFFLINE_GRACE_MS, now = Date.now } = this.options;
+    return !this.status.online &&
+      this.offlineSince !== null &&
+      now() - this.offlineSince >= offlineGraceMs
+      ? [`${name} is unreachable.`]
+      : [];
+  }
+
   /** Takes over changes the server pushed, for this endpoint or any other of the node. */
   applyAttributes(attributes: Record<string, unknown>, available?: boolean): void {
     if (available === false) {
       this.pushCount += 1;
+      this.markOffline();
       this.status = { ...this.status, online: false };
       return;
     }
@@ -104,6 +117,7 @@ export class Light {
       if (startedAt !== this.commandCount || pushesBefore !== this.pushCount) return;
       const error = errorMessage(err);
       log.warn(`reading ${name} failed: ${error}`);
+      this.markOffline();
       this.status = { ...this.status, online: false, error };
     }
   }
@@ -113,6 +127,10 @@ export class Light {
     await this.send(command);
     await this.refresh();
     return this.getStatus();
+  }
+
+  private markOffline(): void {
+    this.offlineSince ??= (this.options.now ?? Date.now)();
   }
 
   private paths(): string[] {
@@ -130,6 +148,7 @@ export class Light {
     const mireds = read("mireds");
     const minMireds = read("minMireds");
     const maxMireds = read("maxMireds");
+    this.offlineSince = null;
     return {
       ...this.status,
       online: true,

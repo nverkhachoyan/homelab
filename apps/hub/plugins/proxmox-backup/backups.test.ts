@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Snapshot, summarizeSnapshots } from "./backups.js";
+import { BackupServer, type Snapshot, summarizeSnapshots } from "./backups.js";
 
 const NOW_SECONDS = 1_800_000_000;
 const HOUR = 3600;
@@ -32,4 +32,47 @@ test("summarizes finished backups and flags stale or damaged ones", () => {
       { name: "VM 101", count: 1, stale: true, failedVerification: true },
     ],
   );
+});
+
+function setup() {
+  const pbs = { up: true, used: 10 };
+  const server = new BackupServer(
+    {
+      url: "https://pbs.test",
+      datastore: "main",
+      tokenId: "id",
+      tokenSecret: "secret",
+      certificateName: "pbs",
+      staleAfterHours: 36,
+    },
+    { info() {}, warn() {}, error() {} },
+    async (resource) => {
+      if (!pbs.up) throw new Error("unreachable");
+      return resource === "snapshots" ? [] : { used: pbs.used, total: 100 };
+    },
+  );
+  const alertsAfterPoll = async () => {
+    await server.poll();
+    return server.getAlerts();
+  };
+  return { pbs, alertsAfterPoll };
+}
+
+test("alerts after consecutive failures, even before the first success", async () => {
+  const { pbs, alertsAfterPoll } = setup();
+  pbs.up = false;
+  assert.deepEqual(await alertsAfterPoll(), []);
+  assert.deepEqual(await alertsAfterPoll(), ["Proxmox Backup Server is unreachable."]);
+  pbs.up = true;
+  assert.deepEqual(await alertsAfterPoll(), []);
+});
+
+test("warns about a full datastore until it is freed", async () => {
+  const { pbs, alertsAfterPoll } = setup();
+  pbs.used = 84;
+  assert.deepEqual(await alertsAfterPoll(), []);
+  pbs.used = 85;
+  assert.deepEqual(await alertsAfterPoll(), ['Backup datastore "main" is 85% full.']);
+  pbs.used = 20;
+  assert.deepEqual(await alertsAfterPoll(), []);
 });

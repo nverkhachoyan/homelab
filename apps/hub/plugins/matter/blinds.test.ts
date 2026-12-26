@@ -21,6 +21,7 @@ function setup() {
     if (failure) throw new Error(failure);
   };
   const link = { listening: false };
+  const clock = { time: 0 };
   const client: MatterClient = {
     isListening: () => link.listening,
     async read(_nodeId, paths) {
@@ -41,8 +42,10 @@ function setup() {
     log: silentLog,
     followIntervalMs: 1,
     fallbackIntervalMs: 50,
+    offlineGraceMs: 1_000,
+    now: () => clock.time,
   });
-  return { blinds, attributes, sent, reads, failures, link };
+  return { blinds, attributes, sent, reads, failures, link, clock };
 }
 
 test("reads the position and battery in percent, retrying lost messages", async () => {
@@ -184,4 +187,25 @@ test("clears moving promptly on a no-op move when no movement push arrives", asy
   await blinds.control({ action: "stop" });
   await delay(20);
   assert.deepEqual([reads.length, blinds.getStatus().moving], [1, false]);
+});
+
+test("warns once the blinds have been unreachable for the grace window", async () => {
+  const { blinds, attributes, failures, clock } = setup();
+  attributes["1/47/12"] = 24;
+  await blinds.refresh();
+  failures.push("lost", "lost", "lost");
+  await blinds.refresh();
+  clock.time = 999;
+  blinds.applyAttributes({}, false);
+  const battery = "Bedroom: the battery is at 12%.";
+  assert.deepEqual(blinds.getAlerts(), [battery]);
+  clock.time = 1_000;
+  assert.deepEqual(blinds.getAlerts(), [battery, "Bedroom is unreachable."]);
+  assert.deepEqual(blinds.getAlerts({ includeUnreachable: false }), [battery]);
+  await blinds.refresh();
+  assert.deepEqual(blinds.getAlerts(), [battery]);
+  blinds.applyAttributes({}, false);
+  clock.time = 2_000;
+  blinds.applyAttributes({}, true);
+  assert.deepEqual(blinds.getAlerts(), [battery]);
 });
