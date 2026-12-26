@@ -12,7 +12,8 @@ export function createMediaTools({
     defineTool({
       name: "get_media_status",
       description:
-        "Get Jellyfin library counts and active playback sessions, and the Real-Debrid account status.",
+        "Get Jellyfin library counts and active sessions, Real-Debrid account status, and any " +
+        "configured Jellyseerr, Radarr, Sonarr, and Decypharr status.",
       inputSchema: z.object({}),
       async run() {
         return JSON.stringify(await getStatus());

@@ -63,15 +63,17 @@ live reload.
 | `frigate` | Frigate over MQTT | Can announce a doorbell |
 | `homekit-thermostat` | A HomeKit thermostat on your network | Fahrenheit only. [Pairing](plugins/homekit-thermostat/README.md) |
 | `matter` | Matter lights and blinds, through a Matter server | [Adding devices](plugins/matter/README.md) |
-| `media` | Jellyfin, and optionally Real-Debrid | |
+| `media` | Jellyfin, Real-Debrid, and optionally Jellyseerr / Radarr / Sonarr / Decypharr | |
 | `notion-tasks` | A Notion tasks database | Expects the property names in `tasks.ts` |
+| `nut-ups` | A NUT `upsd` UPS server over TCP | Announces power loss and low battery |
 | `proxmox-backup` | Proxmox Backup Server | A read-only token is enough |
+| `proxmox-ve` | A Proxmox VE cluster | Read-only `PVEAuditor` token |
 | `sunpower` | A SunPower PVS6 solar monitor | |
 | `unifi` | A UniFi router | Read-only |
 | `vangogh-diffuser` | A Vangogh Bluetooth scent diffuser | Needs the program in `bridge/` near the diffuser |
 
-`sunpower`, `unifi` and `proxmox-backup` use HTTPS with self-signed certificates. Save the
-certificates in one PEM file and set `NODE_EXTRA_CA_CERTS` to its path.
+`sunpower`, `unifi`, `proxmox-backup`, and `proxmox-ve` use HTTPS with self-signed certificates.
+Save the certificates in one PEM file and set `NODE_EXTRA_CA_CERTS` to its path.
 
 ## Write a plugin
 
