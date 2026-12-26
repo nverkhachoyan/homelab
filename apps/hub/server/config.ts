@@ -25,6 +25,7 @@ const configSchema = z
     mqtt: z
       .strictObject({
         url: z.string(),
+        clientId: z.string().min(1).optional(),
         username: z.string().optional(),
         password: z.string().optional(),
       })

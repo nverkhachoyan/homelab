@@ -17,6 +17,8 @@ links:
 # Needed by the frigate and vangogh-diffuser plugins.
 mqtt:
   url: mqtt://localhost:1883
+  # Optional; defaults to "homelab-hub" (or "homelab-hub-dev-<host>" with DEV_BYPASS_AUTH=true).
+  # clientId: homelab-hub-dev
   username: hub
   password: ${MQTT_PASSWORD}
 

@@ -1,3 +1,4 @@
+import os from "node:os";
 import mqtt, { type MqttClient as Connection } from "mqtt";
 import type { HubConfig } from "./config.js";
 
@@ -10,12 +11,40 @@ export interface MqttMessage {
 export type MessageHandler = (message: MqttMessage) => void;
 
 export function topicMatches(filter: string, topic: string): boolean {
+  if (!filter || !topic) return false;
   const filterParts = filter.split("/");
   const topicParts = topic.split("/");
-  return (
-    filterParts.length === topicParts.length &&
-    filterParts.every((part, i) => part === "+" || part === topicParts[i])
-  );
+
+  for (let i = 0; i < filterParts.length; i += 1) {
+    const part = filterParts[i];
+    if (part.includes("#") && (part !== "#" || i !== filterParts.length - 1)) return false;
+    if (part.includes("+") && part !== "+") return false;
+  }
+
+  if (topic.startsWith("$") && (filterParts[0] === "+" || filterParts[0] === "#")) {
+    return false;
+  }
+
+  for (let i = 0; i < filterParts.length; i += 1) {
+    const part = filterParts[i];
+    if (part === "#") return true;
+    if (i >= topicParts.length) return false;
+    if (part !== "+" && part !== topicParts[i]) return false;
+  }
+  return filterParts.length === topicParts.length;
+}
+
+export function resolveClientId(
+  configured?: string,
+  env: NodeJS.ProcessEnv = process.env,
+  hostname: string = os.hostname(),
+): string {
+  const explicit = configured?.trim() || env.MQTT_CLIENT_ID?.trim();
+  if (explicit) return explicit;
+  if (env.NODE_ENV !== "production" && env.DEV_BYPASS_AUTH === "true") {
+    return `homelab-hub-dev-${hostname}`;
+  }
+  return "homelab-hub";
 }
 
 export interface MqttClient {
@@ -37,7 +66,7 @@ export class MqttConnection implements MqttClient {
 
   start(): void {
     this.client = mqtt.connect(this.settings.url, {
-      clientId: "homelab-hub",
+      clientId: resolveClientId(this.settings.clientId),
       username: this.settings.username,
       password: this.settings.password,
       reconnectPeriod: 5000,

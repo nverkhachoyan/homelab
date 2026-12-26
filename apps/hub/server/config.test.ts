@@ -41,3 +41,14 @@ test("accepts named scoped tokens with or without apiToken", () => {
     reader: { token: "tok-2", scopes: ["read"] },
   });
 });
+
+test("accepts optional mqtt.clientId", () => {
+  const { hub } = parseConfig(
+    "apiToken: secret\nmqtt:\n  url: mqtt://localhost:1883\n  clientId: hub-local\n",
+  );
+  assert.equal(hub.mqtt?.clientId, "hub-local");
+  assert.throws(
+    () => parseConfig('apiToken: secret\nmqtt:\n  url: mqtt://localhost:1883\n  clientId: ""\n'),
+    /clientId/,
+  );
+});
