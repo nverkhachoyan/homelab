@@ -1,5 +1,6 @@
 import { definePlugin, z } from "../../server/sdk.js";
 import { RouterHealth } from "./health.js";
+import { createNetworkTools } from "./mcp-tools.js";
 
 const POLL_INTERVAL_MS = 30_000;
 
@@ -18,6 +19,7 @@ export default definePlugin({
     return {
       routes: (app) => app.get("/status", async (c) => c.json(await router.getStatus())),
       alerts: () => router.getAlerts(),
+      tools: createNetworkTools(router),
     };
   },
 });

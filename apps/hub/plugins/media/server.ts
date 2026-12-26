@@ -1,5 +1,6 @@
 import { definePlugin, z } from "../../server/sdk.js";
 import { Jellyfin } from "./jellyfin.js";
+import { createMediaTools } from "./mcp-tools.js";
 import { RealDebrid } from "./real-debrid.js";
 import type { MediaStatus } from "./types.js";
 
@@ -34,6 +35,7 @@ export default definePlugin({
         });
       },
       alerts: () => realDebrid?.getAlerts(settings.realDebridWarnDays) ?? [],
+      tools: createMediaTools({ getStatus, scanLibrary: () => jellyfin.scanLibrary() }),
     };
   },
 });

@@ -1,5 +1,6 @@
 import { definePlugin, z } from "../../server/sdk.js";
 import { BackupServer } from "./backups.js";
+import { createBackupTools } from "./mcp-tools.js";
 
 const POLL_INTERVAL_MS = 10 * 60_000;
 
@@ -21,6 +22,7 @@ export default definePlugin({
     return {
       routes: (app) => app.get("/status", (c) => c.json(server.getStatus())),
       alerts: () => server.getAlerts(),
+      tools: createBackupTools(server),
     };
   },
 });
