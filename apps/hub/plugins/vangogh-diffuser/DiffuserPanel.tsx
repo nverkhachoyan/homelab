@@ -3,13 +3,13 @@ import {
   Badge,
   formatCountdown,
   formatSeconds,
+  type Polled,
   Switch,
   useAction,
   useNow,
-  type Polled,
 } from "../../web/sdk";
-import type { DiffuserAction, DiffuserOverview, DiffuserStatus } from "./types.js";
 import { sendCommand } from "./api";
+import type { DiffuserAction, DiffuserOverview, DiffuserStatus } from "./types.js";
 
 const CONFIRM_POLL_MS = 2_000;
 const CONFIRM_TIMEOUT_MS = 150_000;

@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { createBluetooth, type Adapter } from "node-ble";
+import { type Adapter, createBluetooth } from "node-ble";
 
 const require = createRequire(import.meta.url);
 const buildTypedValue = require("node-ble/src/buildTypedValue") as (
@@ -8,12 +8,12 @@ const buildTypedValue = require("node-ble/src/buildTypedValue") as (
 ) => unknown;
 
 import {
-  LOCAL_NOTIFY_UUID,
-  LOCAL_SERVICE_UUID,
-  LOCAL_WRITE_UUID,
   buildPowerPayload,
   buildStatusQueryPayload,
   framePayload,
+  LOCAL_NOTIFY_UUID,
+  LOCAL_SERVICE_UUID,
+  LOCAL_WRITE_UUID,
   parseTlvPayload,
   type VangoghState,
 } from "./protocol.js";

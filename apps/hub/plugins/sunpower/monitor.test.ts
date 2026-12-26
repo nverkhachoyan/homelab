@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { energyOn, recordDay, type SolarDay } from "./history.js";
 import { HttpStatusError } from "../../server/sdk.js";
+import { energyOn, recordDay, type SolarDay } from "./history.js";
 import { emptyIfNoMatches, parseReading } from "./monitor.js";
 
 const NOW = Date.parse("2026-06-01T20:00:00Z");

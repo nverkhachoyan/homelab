@@ -1,7 +1,7 @@
 import { Badge, formatTimeAgo, Switch, useAction } from "../../web/sdk";
-import type { LightCommand, LightStatus } from "./types.js";
 import { controlLight } from "./api";
 import { Slider } from "./Slider";
+import type { LightCommand, LightStatus } from "./types.js";
 
 const RAINBOW =
   "linear-gradient(to right, #f00, #ff0 17%, #0f0 33%, #0ff 50%, #00f 67%, #f0f 83%, #f00)";

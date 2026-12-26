@@ -1,5 +1,5 @@
 import { Film, Play, RefreshCw, Tv } from "lucide-react";
-import { Badge, Card, pluginApi, Tile, useAction, usePolling, type PluginUi } from "../../web/sdk";
+import { Badge, Card, type PluginUi, pluginApi, Tile, useAction, usePolling } from "../../web/sdk";
 import type { JellyfinSession, MediaStatus, RealDebridStatus } from "./types.js";
 
 const api = pluginApi("media");

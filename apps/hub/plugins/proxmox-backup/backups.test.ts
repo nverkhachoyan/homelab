@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { summarizeSnapshots, type Snapshot } from "./backups.js";
+import { type Snapshot, summarizeSnapshots } from "./backups.js";
 
 const NOW_SECONDS = 1_800_000_000;
 const HOUR = 3600;

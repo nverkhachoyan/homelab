@@ -51,10 +51,10 @@ function todayLocalYmd(): string {
 
 function parseTask(page: NotionPage): NotionTask {
   const p = page.properties ?? {};
-  const rawStatus = p["Status"]?.status?.name;
+  const rawStatus = p.Status?.status?.name;
   const status: TaskStatus =
     rawStatus === "Done" || rawStatus === "In progress" ? rawStatus : "Not started";
-  const rawPriority = p["Priority"]?.select?.name;
+  const rawPriority = p.Priority?.select?.name;
   const priority: TaskPriority | null =
     rawPriority === "High" || rawPriority === "Medium" || rawPriority === "Low"
       ? rawPriority
@@ -64,7 +64,7 @@ function parseTask(page: NotionPage): NotionTask {
     rawEffort === "Small" || rawEffort === "Medium" || rawEffort === "Large" ? rawEffort : null;
 
   const blockerReason = plainText(p["Blocker Reason"]?.rich_text) || null;
-  const description = plainText(p["Description"]?.rich_text) || null;
+  const description = plainText(p.Description?.rich_text) || null;
 
   return {
     id: page.id,
@@ -74,7 +74,7 @@ function parseTask(page: NotionPage): NotionTask {
     effort,
     dueDate: p["Due date"]?.date?.start ?? null,
     plannedDay: p["Planned day"]?.date?.start ?? null,
-    blocked: Boolean(p["Blocked"]?.checkbox),
+    blocked: Boolean(p.Blocked?.checkbox),
     blockerReason,
     description,
     url: page.url ?? `https://notion.so/${page.id.replace(/-/g, "")}`,
@@ -189,7 +189,7 @@ export class NotionTasks {
     };
 
     if (req.priority) {
-      properties["Priority"] = { select: { name: req.priority } };
+      properties.Priority = { select: { name: req.priority } };
     }
     if (req.dueDate) {
       properties["Due date"] = { date: { start: req.dueDate } };
@@ -198,7 +198,7 @@ export class NotionTasks {
       properties["Planned day"] = { date: { start: req.plannedDay } };
     }
     if (req.description?.trim()) {
-      properties["Description"] = {
+      properties.Description = {
         rich_text: [{ text: { content: req.description.trim() } }],
       };
     }
@@ -214,12 +214,12 @@ export class NotionTasks {
   async updateTask(pageId: string, req: UpdateTaskRequest): Promise<NotionTask> {
     const properties: Record<string, unknown> = {};
     if (req.status) {
-      properties["Status"] = { status: { name: req.status } };
+      properties.Status = { status: { name: req.status } };
       properties["Completed date"] =
         req.status === "Done" ? { date: { start: todayLocalYmd() } } : { date: null };
     }
     if (req.priority !== undefined) {
-      properties["Priority"] = req.priority ? { select: { name: req.priority } } : { select: null };
+      properties.Priority = req.priority ? { select: { name: req.priority } } : { select: null };
     }
 
     const page = await this.notionFetch<NotionPage>(

@@ -119,7 +119,9 @@ export default definePlugin({
           ...blinds.getAlerts(),
           ...scheduler.getAlerts(),
         ]),
-      stop: () => devices.forEach(({ blinds }) => blinds.stop()),
+      stop: () => {
+        for (const { blinds } of devices) blinds.stop();
+      },
     };
   },
 });

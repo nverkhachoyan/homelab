@@ -30,6 +30,7 @@ export function App() {
   useEffect(() => {
     document.title = `${current.label} · ${hubTitle}`;
   }, [current.label, hubTitle]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll to top whenever the active section changes
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [current.id]);

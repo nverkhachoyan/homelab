@@ -1,8 +1,8 @@
 import { Badge, formatTimeAgo, useAction } from "../../web/sdk";
-import type { BlindsCommand, ScheduledBlinds } from "./types.js";
 import { controlBlinds } from "./api";
 import { SchedulePanel } from "./SchedulePanel";
 import { Slider } from "./Slider";
+import type { BlindsCommand, ScheduledBlinds } from "./types.js";
 
 function describePosition(openPercent: number | null): string {
   if (openPercent === null) return "Position unknown";

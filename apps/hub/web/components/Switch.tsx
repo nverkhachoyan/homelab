@@ -15,6 +15,7 @@ export function Switch({ label, hideLabel, checked, disabled, onChange }: Switch
         type="checkbox"
         role="switch"
         className="switch"
+        aria-checked={checked}
         aria-label={hideLabel ? label : undefined}
         checked={checked}
         disabled={disabled}

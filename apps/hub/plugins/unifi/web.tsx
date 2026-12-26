@@ -5,10 +5,10 @@ import {
   formatBitrate,
   formatTimeAgo,
   formatUptime,
+  type PluginUi,
   pluginApi,
   Tile,
   usePolling,
-  type PluginUi,
 } from "../../web/sdk";
 import type { NetworkStatus } from "./types.js";
 

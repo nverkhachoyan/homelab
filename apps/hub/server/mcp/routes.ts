@@ -9,7 +9,9 @@ export function createMcpRoutes(tools: McpTool[]): Hono {
 
   app.post("/mcp", async (c) => {
     const payload = (await c.req.json().catch(() => null)) as
-      JsonRpcRequest | JsonRpcRequest[] | null;
+      | JsonRpcRequest
+      | JsonRpcRequest[]
+      | null;
     if (!payload) {
       return c.json({ error: "body must be JSON" }, 400);
     }

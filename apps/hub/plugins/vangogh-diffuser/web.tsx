@@ -1,5 +1,5 @@
 import { Wind } from "lucide-react";
-import { Badge, Card, Tile, usePolling, type PluginUi } from "../../web/sdk";
+import { Badge, Card, type PluginUi, Tile, usePolling } from "../../web/sdk";
 import { getOverview } from "./api";
 import { DiffuserPanel } from "./DiffuserPanel";
 import { ScentAutomationPanel } from "./ScentAutomationPanel";

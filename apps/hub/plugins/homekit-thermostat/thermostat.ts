@@ -1,9 +1,9 @@
 import { errorMessage, type Logger } from "../../server/sdk.js";
 import {
-  findCharacteristicIds,
-  readValues,
   type CharacteristicIds,
+  findCharacteristicIds,
   type HapCharacteristic,
+  readValues,
 } from "./characteristics.js";
 import type { HapClient } from "./hap-client.js";
 import type { ThermostatHistory } from "./history.js";

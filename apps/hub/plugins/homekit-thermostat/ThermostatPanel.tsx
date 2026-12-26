@@ -1,7 +1,7 @@
 import { Minus, Plus } from "lucide-react";
-import { useAction, type Polled } from "../../web/sdk";
-import type { HvacMode, ThermostatControlRequest, ThermostatStatus } from "./types.js";
+import { type Polled, useAction } from "../../web/sdk";
 import { control } from "./api";
+import type { HvacMode, ThermostatControlRequest, ThermostatStatus } from "./types.js";
 
 const MODE_LABELS: Record<HvacMode, string> = {
   off: "Off",

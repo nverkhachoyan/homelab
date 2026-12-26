@@ -1,10 +1,10 @@
 import { Blinds, Lightbulb } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Card, formatWhen, Tile, usePolling, type PluginUi } from "../../web/sdk";
-import type { LightStatus, ScheduledBlinds } from "./types.js";
+import { Card, formatWhen, type PluginUi, Tile, usePolling } from "../../web/sdk";
 import { getOverview } from "./api";
 import { BlindsPanel } from "./BlindsPanel";
 import { LightPanel } from "./LightPanel";
+import type { LightStatus, ScheduledBlinds } from "./types.js";
 import "./matter.css";
 
 const IDLE_POLL_MS = 15_000;

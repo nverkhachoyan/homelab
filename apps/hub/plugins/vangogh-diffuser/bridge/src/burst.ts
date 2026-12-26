@@ -27,10 +27,10 @@ export class BurstController {
   constructor(private readonly deps: BurstControllerDeps) {}
 
   getStatus(): { burstActive: boolean; burstEndsAt: string | null } {
-    const active = this.running && this.endsAt !== null;
+    const endsAt = this.running ? this.endsAt : null;
     return {
-      burstActive: active,
-      burstEndsAt: active ? new Date(this.endsAt!).toISOString() : null,
+      burstActive: endsAt !== null,
+      burstEndsAt: endsAt !== null ? new Date(endsAt).toISOString() : null,
     };
   }
 

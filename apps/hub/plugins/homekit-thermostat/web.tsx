@@ -1,5 +1,5 @@
 import { Flame, Snowflake, Thermometer } from "lucide-react";
-import { Badge, Card, Tile, usePolling, type PluginUi } from "../../web/sdk";
+import { Badge, Card, type PluginUi, Tile, usePolling } from "../../web/sdk";
 import { getStatus } from "./api";
 import { HistoryList } from "./HistoryList";
 import { ThermostatPanel } from "./ThermostatPanel";
