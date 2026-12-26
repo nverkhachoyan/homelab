@@ -8,6 +8,7 @@ import type { MatterOverview, ScheduledBlinds } from "./types.js";
 
 const BLINDS_REFRESH_MS = 5 * 60_000;
 const LIGHTS_REFRESH_MS = 30_000;
+const LIGHTS_RECONCILE_MS = 5 * 60_000;
 const SCHEDULE_INTERVAL_MS = 30_000;
 const MAX_MOVES = 12;
 
@@ -58,7 +59,7 @@ export default definePlugin({
   }),
 
   setup({ settings, every, log, store }) {
-    const client = createMatterClient(settings.url);
+    const client = createMatterClient(settings.url, { log });
     const devices = settings.blinds.map((device) => {
       const blinds = new Blinds({ ...device, client, log });
       const scheduler = new Scheduler({
@@ -67,16 +68,30 @@ export default definePlugin({
         log,
         moveTo: (openPercent) => blinds.control({ action: "position", openPercent }),
       });
-      every(BLINDS_REFRESH_MS, () => blinds.refresh());
+      every(BLINDS_REFRESH_MS, () => (client.isConnecting() ? undefined : blinds.refresh()));
       every(SCHEDULE_INTERVAL_MS, () => scheduler.check());
-      return { blinds, scheduler };
+      return { nodeId: device.nodeId, blinds, scheduler };
     });
     type Device = (typeof devices)[number];
     const lights = settings.lights.map((device) => {
       const light = new Light({ ...device, client, log });
-      every(LIGHTS_REFRESH_MS, () => light.refresh());
-      return light;
+      // Polling is only needed while nothing is pushed, apart from a slow safety net.
+      every(LIGHTS_REFRESH_MS, () =>
+        client.isListening() || client.isConnecting() ? undefined : light.refresh(),
+      );
+      every(LIGHTS_RECONCILE_MS, () => (client.isListening() ? light.refresh() : undefined));
+      return { nodeId: device.nodeId, light };
     });
+
+    client.subscribe(({ nodeId, attributes = {}, available }) => {
+      for (const device of devices) {
+        if (device.nodeId === nodeId) device.blinds.applyAttributes(attributes, available);
+      }
+      for (const device of lights) {
+        if (device.nodeId === nodeId) device.light.applyAttributes(attributes, available);
+      }
+    });
+    client.start();
 
     const describe = ({ blinds, scheduler }: Device): ScheduledBlinds => ({
       ...blinds.getStatus(),
@@ -94,7 +109,7 @@ export default definePlugin({
         app.get("/status", (c) => {
           const overview: MatterOverview = {
             blinds: devices.map(describe),
-            lights: lights.map((light) => light.getStatus()),
+            lights: lights.map(({ light }) => light.getStatus()),
           };
           return c.json(overview);
         });
@@ -104,7 +119,7 @@ export default definePlugin({
           return c.json(describe(device));
         });
         app.post("/lights/:id", async (c) => {
-          const light = lights.find(({ id }) => id === c.req.param("id"));
+          const light = lights.find(({ light }) => light.id === c.req.param("id"))?.light;
           if (!light) throw new HTTPException(404, { message: "There is no light with this id" });
           return c.json(await light.control(await readBody(c, lightCommandSchema)));
         });
@@ -121,6 +136,7 @@ export default definePlugin({
         ]),
       stop: () => {
         for (const { blinds } of devices) blinds.stop();
+        client.close();
       },
     };
   },

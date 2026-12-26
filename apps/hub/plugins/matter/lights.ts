@@ -41,6 +41,11 @@ export class Light {
   readonly id: string;
   private status: LightStatus;
   private commandCount = 0;
+  private pushCount = 0;
+  /** The latest known value of each attribute, by path. */
+  private attributes: Record<string, unknown> = {};
+  /** Revision at which each attribute path was last updated by a push. */
+  private readonly pathRevisions = new Map<string, number>();
 
   constructor(private readonly options: LightOptions) {
     this.id = `${options.nodeId}-${options.endpoint}`;
@@ -61,11 +66,46 @@ export class Light {
     return { ...this.status };
   }
 
+  /** Takes over changes the server pushed, for this endpoint or any other of the node. */
+  applyAttributes(attributes: Record<string, unknown>, available?: boolean): void {
+    if (available === false) {
+      this.pushCount += 1;
+      this.status = { ...this.status, online: false };
+      return;
+    }
+    const own = this.paths().filter((path) => path in attributes);
+    if (own.length === 0 && available === undefined) return;
+    this.pushCount += 1;
+    for (const path of own) this.pathRevisions.set(path, this.pushCount);
+    this.attributes = {
+      ...this.attributes,
+      ...Object.fromEntries(own.map((path) => [path, attributes[path]])),
+    };
+    // Without a single known value there is no state to show yet.
+    if (Object.keys(this.attributes).length > 0) this.status = this.toStatus();
+  }
+
   async refresh(): Promise<void> {
+    const { client, nodeId, name, log } = this.options;
     const startedAt = this.commandCount;
-    const status = await this.readStatus();
-    // A command sent in the meantime makes this reading out of date.
-    if (startedAt === this.commandCount) this.status = status;
+    const pushesBefore = this.pushCount;
+    const revisionsBefore = new Map(this.pathRevisions);
+    try {
+      const values = await retry(() => client.read(nodeId, this.paths()));
+      // A command sent in the meantime makes this reading out of date.
+      if (startedAt !== this.commandCount) return;
+      // Changes pushed in the meantime are newer than this reading, even if a value bounced back.
+      const pushed = Object.entries(this.attributes).filter(
+        ([path]) => (this.pathRevisions.get(path) ?? 0) > (revisionsBefore.get(path) ?? 0),
+      );
+      this.attributes = { ...values, ...Object.fromEntries(pushed) };
+      this.status = this.toStatus();
+    } catch (err) {
+      if (startedAt !== this.commandCount || pushesBefore !== this.pushCount) return;
+      const error = errorMessage(err);
+      log.warn(`reading ${name} failed: ${error}`);
+      this.status = { ...this.status, online: false, error };
+    }
   }
 
   async control(command: LightCommand): Promise<LightStatus> {
@@ -75,42 +115,39 @@ export class Light {
     return this.getStatus();
   }
 
-  private async readStatus(): Promise<LightStatus> {
-    const { client, nodeId, endpoint, name, log } = this.options;
-    try {
-      const paths = Object.values(ATTRIBUTES).map((attribute) => `${endpoint}/${attribute}`);
-      const values = await retry(() => client.read(nodeId, paths));
-      const read = (key: keyof typeof ATTRIBUTES) =>
-        toNumber(values[`${endpoint}/${ATTRIBUTES[key]}`]);
+  private paths(): string[] {
+    return Object.values(ATTRIBUTES).map((attribute) => `${this.options.endpoint}/${attribute}`);
+  }
 
-      const mode = read("mode");
-      const hue = read("hue");
-      const mireds = read("mireds");
-      const minMireds = read("minMireds");
-      const maxMireds = read("maxMireds");
-      return {
-        ...this.status,
-        online: true,
-        on: values[`${endpoint}/${ATTRIBUTES.on}`] === true,
-        brightness: toBrightness(read("level")),
-        hasColor: hue !== null,
-        hue:
-          mode === HUE_SATURATION_MODE && hue !== null && read("saturation") !== 0
-            ? Math.round((hue / MAX_LEVEL) * 360)
-            : null,
-        kelvin: mode === TEMPERATURE_MODE && mireds ? convertTemperature(mireds) : null,
-        kelvinRange:
-          minMireds && maxMireds
-            ? { min: convertTemperature(maxMireds), max: convertTemperature(minMireds) }
-            : null,
-        updatedAt: new Date().toISOString(),
-        error: undefined,
-      };
-    } catch (err) {
-      const error = errorMessage(err);
-      log.warn(`reading ${name} failed: ${error}`);
-      return { ...this.status, online: false, error };
-    }
+  private toStatus(): LightStatus {
+    const { endpoint } = this.options;
+    const value = (key: keyof typeof ATTRIBUTES) =>
+      this.attributes[`${endpoint}/${ATTRIBUTES[key]}`];
+    const read = (key: keyof typeof ATTRIBUTES) => toNumber(value(key));
+
+    const mode = read("mode");
+    const hue = read("hue");
+    const mireds = read("mireds");
+    const minMireds = read("minMireds");
+    const maxMireds = read("maxMireds");
+    return {
+      ...this.status,
+      online: true,
+      on: value("on") === true,
+      brightness: toBrightness(read("level")),
+      hasColor: hue !== null,
+      hue:
+        mode === HUE_SATURATION_MODE && hue !== null && read("saturation") !== 0
+          ? Math.round((hue / MAX_LEVEL) * 360)
+          : null,
+      kelvin: mode === TEMPERATURE_MODE && mireds ? convertTemperature(mireds) : null,
+      kelvinRange:
+        minMireds && maxMireds
+          ? { min: convertTemperature(maxMireds), max: convertTemperature(minMireds) }
+          : null,
+      updatedAt: new Date().toISOString(),
+      error: undefined,
+    };
   }
 
   private async send(command: LightCommand): Promise<void> {

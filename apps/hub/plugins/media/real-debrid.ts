@@ -1,4 +1,4 @@
-import { errorMessage } from "../../server/sdk.js";
+import { createCachedFetcher, errorMessage } from "../../server/sdk.js";
 import type { RealDebridStatus } from "./types.js";
 
 const USER_URL = "https://api.real-debrid.com/rest/1.0/user";
@@ -7,12 +7,19 @@ const TIMEOUT_MS = 8_000;
 const SECONDS_PER_DAY = 86_400;
 
 export class RealDebrid {
-  private cache?: { fetchedAt: number; status: RealDebridStatus };
+  private readonly status = createCachedFetcher({
+    ttlMs: CACHE_TTL_MS,
+    load: () => this.fetchStatus(),
+    shouldCache: (status) => status.online,
+  });
 
   constructor(private readonly token: string) {}
 
-  async getStatus(): Promise<RealDebridStatus> {
-    if (this.cache && Date.now() - this.cache.fetchedAt < CACHE_TTL_MS) return this.cache.status;
+  getStatus(): Promise<RealDebridStatus> {
+    return this.status.get();
+  }
+
+  private async fetchStatus(): Promise<RealDebridStatus> {
     try {
       const response = await fetch(USER_URL, {
         headers: { Authorization: `Bearer ${this.token}` },
@@ -24,15 +31,13 @@ export class RealDebrid {
         type?: string;
         premium?: number;
       };
-      const status: RealDebridStatus = {
+      return {
         online: true,
         username: user.username,
         accountType: user.type,
         premiumDaysLeft:
           user.premium === undefined ? undefined : Math.floor(user.premium / SECONDS_PER_DAY),
       };
-      this.cache = { fetchedAt: Date.now(), status };
-      return status;
     } catch (err) {
       return { online: false, error: errorMessage(err) };
     }

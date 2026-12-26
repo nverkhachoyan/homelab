@@ -6,7 +6,7 @@ export function AlertBanners({ alerts }: { alerts: HubAlert[] }) {
   return alerts.map(({ plugin, message }) => {
     const Icon = findPluginUi(plugin)?.icon ?? TriangleAlert;
     return (
-      <div key={message} className="alert-banner" role="alert">
+      <div key={`${plugin}:${message}`} className="alert-banner" role="alert">
         <Icon size={16} />
         {message}
       </div>

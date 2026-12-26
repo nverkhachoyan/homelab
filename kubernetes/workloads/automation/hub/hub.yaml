@@ -1,5 +1,8 @@
 title: Homelab Hub
-apiToken: ${NOTIFY_API_TOKEN}
+tokens:
+  notify:
+    token: ${NOTIFY_API_TOKEN}
+    scopes: [notify, mcp]
 quietHours: "22-8"
 
 links:

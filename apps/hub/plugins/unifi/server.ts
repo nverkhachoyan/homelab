@@ -1,6 +1,8 @@
 import { definePlugin, z } from "../../server/sdk.js";
 import { RouterHealth } from "./health.js";
 
+const POLL_INTERVAL_MS = 30_000;
+
 export default definePlugin({
   settings: z.strictObject({
     url: z.url(),
@@ -9,11 +11,13 @@ export default definePlugin({
     certificateName: z.string().default("unifi.local"),
   }),
 
-  setup({ settings, log }) {
+  setup({ settings, log, every }) {
     const router = new RouterHealth(settings, log);
+    every(POLL_INTERVAL_MS, () => router.poll());
 
     return {
       routes: (app) => app.get("/status", async (c) => c.json(await router.getStatus())),
+      alerts: () => router.getAlerts(),
     };
   },
 });

@@ -1,7 +1,10 @@
-import { errorMessage } from "../../server/sdk.js";
+import { errorMessage, type Logger } from "../../server/sdk.js";
 
 const REQUEST_TIMEOUT_MS = 30_000;
-const MESSAGE_ID = "1";
+const HEARTBEAT_INTERVAL_MS = 60_000;
+const HEARTBEAT_TIMEOUT_MS = 10_000;
+const RECONNECT_MIN_MS = 1_000;
+const RECONNECT_MAX_MS = 30_000;
 const ATTEMPTS = 3;
 
 interface ServerMessage {
@@ -9,6 +12,21 @@ interface ServerMessage {
   result?: unknown;
   error_code?: number;
   details?: string;
+  event?: string;
+  data?: unknown;
+}
+
+interface PendingRequest {
+  message: string;
+  timer: NodeJS.Timeout;
+  resolve(result: unknown): void;
+  reject(err: Error): void;
+}
+
+interface NodeData {
+  node_id: number;
+  available?: boolean;
+  attributes?: Record<string, unknown>;
 }
 
 export interface MatterCommand {
@@ -19,10 +37,49 @@ export interface MatterCommand {
   payload?: Record<string, unknown>;
 }
 
+/** What the server reports about a node, on subscribing and whenever something changes. */
+export interface MatterUpdate {
+  nodeId: number;
+  available?: boolean;
+  /** Only the reported attributes, by path. */
+  attributes?: Record<string, unknown>;
+}
+
+export type MatterListener = (update: MatterUpdate) => void;
+
 export interface MatterClient {
   /** Reads attributes by path, `endpoint/cluster/attribute`. */
   read(nodeId: number, paths: string[]): Promise<Record<string, unknown>>;
   invoke(command: MatterCommand): Promise<void>;
+  /** True while the server pushes changes. */
+  isListening?(): boolean;
+  subscribe?(listener: MatterListener): () => void;
+  close?(): void;
+}
+
+export interface LiveMatterClient extends Required<MatterClient> {
+  /** Connects without waiting for the first request. */
+  start(): void;
+  /** True while opening the socket or waiting for the initial `start_listening` snapshot. */
+  isConnecting(): boolean;
+}
+
+/** The part of a WebSocket the client uses. */
+export interface MatterSocket {
+  send(data: string): void;
+  close(): void;
+  addEventListener(type: "open" | "close" | "error", listener: () => void): void;
+  addEventListener(type: "message", listener: (event: { data: unknown }) => void): void;
+}
+
+export interface MatterClientOptions {
+  createSocket?: (url: string) => MatterSocket;
+  log?: Logger;
+  requestTimeoutMs?: number;
+  heartbeatIntervalMs?: number;
+  heartbeatTimeoutMs?: number;
+  reconnectMinMs?: number;
+  reconnectMaxMs?: number;
 }
 
 export function toNumber(value: unknown): number | null {
@@ -45,30 +102,197 @@ export function isUnknownEndpoint(err: unknown): boolean {
   return /endpoint \d+ does not exist/i.test(errorMessage(err));
 }
 
-/** Talks to the Open Home Foundation Matter Server. Every request opens its own connection. */
-export function createMatterClient(url: string): MatterClient {
+/** Talks to the Open Home Foundation Matter Server over one connection, reconnecting as needed. */
+export function createMatterClient(
+  url: string,
+  options: MatterClientOptions = {},
+): LiveMatterClient {
+  const {
+    createSocket = (address: string): MatterSocket => new WebSocket(address),
+    log,
+    requestTimeoutMs = REQUEST_TIMEOUT_MS,
+    heartbeatIntervalMs = HEARTBEAT_INTERVAL_MS,
+    heartbeatTimeoutMs = HEARTBEAT_TIMEOUT_MS,
+    reconnectMinMs = RECONNECT_MIN_MS,
+    reconnectMaxMs = RECONNECT_MAX_MS,
+  } = options;
+  const pending = new Map<string, PendingRequest>();
+  const listeners = new Set<MatterListener>();
+  let socket: MatterSocket | undefined;
+  let isOpen = false;
+  let connecting = false;
+  let listening = false;
+  let closed = false;
+  let lastId = 0;
+  let failures = 0;
+  let reconnectTimer: NodeJS.Timeout | undefined;
+  let handshakeTimer: NodeJS.Timeout | undefined;
+  let heartbeatTimer: NodeJS.Timeout | undefined;
+
+  const emit = ({ node_id, available, attributes }: NodeData) => {
+    for (const listener of listeners) {
+      try {
+        listener({ nodeId: node_id, available, attributes });
+      } catch (err) {
+        log?.error(`handling an update for node ${node_id} failed: ${errorMessage(err)}`);
+      }
+    }
+  };
+
+  const take = (id: string) => {
+    const entry = pending.get(id);
+    pending.delete(id);
+    clearTimeout(entry?.timer);
+    return entry;
+  };
+
+  /** Gives up on the current connection and everything waiting for it. */
+  const disconnect = (reason: string) => {
+    const previous = socket;
+    socket = undefined;
+    isOpen = false;
+    connecting = false;
+    listening = false;
+    clearTimeout(handshakeTimer);
+    clearTimeout(heartbeatTimer);
+    previous?.close();
+    for (const id of [...pending.keys()]) take(id)?.reject(new Error(reason));
+  };
+
+  const fail = (reason: string) => {
+    if (failures === 0) log?.warn(reason);
+    disconnect(reason);
+    clearTimeout(reconnectTimer);
+    const wait = Math.min(reconnectMinMs * 2 ** failures, reconnectMaxMs);
+    failures += 1;
+    reconnectTimer = setTimeout(connect, wait);
+  };
+
+  const enqueue = (
+    command: string,
+    args: Record<string, unknown> | undefined,
+    resolve: PendingRequest["resolve"],
+    reject: PendingRequest["reject"],
+    timeoutMs = requestTimeoutMs,
+  ) => {
+    lastId += 1;
+    const id = String(lastId);
+    const message = JSON.stringify({ message_id: id, command, args });
+    const timer = setTimeout(
+      () => take(id)?.reject(new Error("The device did not answer in time")),
+      timeoutMs,
+    );
+    pending.set(id, { message, timer, resolve, reject });
+    if (isOpen) socket?.send(message);
+  };
+
+  const scheduleHeartbeat = () => {
+    clearTimeout(heartbeatTimer);
+    if (!listening || closed) return;
+    const current = socket;
+    heartbeatTimer = setTimeout(() => {
+      if (socket !== current || !listening) return;
+      enqueue(
+        "server_info",
+        undefined,
+        () => {
+          if (socket === current) scheduleHeartbeat();
+        },
+        () => {
+          if (socket === current) fail("The Matter server stopped answering");
+        },
+        heartbeatTimeoutMs,
+      );
+    }, heartbeatIntervalMs);
+  };
+
+  const listen = () =>
+    enqueue(
+      "start_listening",
+      undefined,
+      // Handled right away, so that no later event is overwritten by this older snapshot.
+      (nodes) => {
+        clearTimeout(handshakeTimer);
+        connecting = false;
+        listening = true;
+        failures = 0;
+        log?.info("listening to the Matter server");
+        scheduleHeartbeat();
+        for (const node of nodes as NodeData[]) emit(node);
+      },
+      (err) => {
+        // Every other reason for a rejection has already dropped the connection.
+        if (socket) fail(`Subscribing to the Matter server failed: ${err.message}`);
+      },
+    );
+
+  const receive = (data: unknown) => {
+    let message: ServerMessage;
+    try {
+      message = JSON.parse(String(data)) as ServerMessage;
+    } catch {
+      log?.warn("the Matter server sent a message that is not JSON");
+      return;
+    }
+    if (message.event === "attribute_updated") {
+      const [nodeId, path, value] = message.data as [number, string, unknown];
+      emit({ node_id: nodeId, attributes: { [path]: value } });
+    } else if (message.event === "node_updated" || message.event === "node_added") {
+      emit(message.data as NodeData);
+    } else if (message.message_id !== undefined) {
+      const entry = take(message.message_id);
+      if (message.error_code === undefined) entry?.resolve(message.result);
+      else entry?.reject(new Error(message.details || `Matter error ${message.error_code}`));
+    }
+  };
+
+  function connect(): void {
+    clearTimeout(reconnectTimer);
+    let current: MatterSocket;
+    try {
+      current = createSocket(url);
+    } catch (err) {
+      fail(`Could not reach the Matter server: ${errorMessage(err)}`);
+      return;
+    }
+    socket = current;
+    connecting = true;
+    handshakeTimer = setTimeout(
+      () => fail("The Matter server did not answer in time"),
+      requestTimeoutMs,
+    );
+    // A socket that has been given up on may still report events.
+    current.addEventListener("open", () => {
+      if (socket !== current) return;
+      const queued = [...pending.values()];
+      isOpen = true;
+      listen();
+      for (const { message } of queued) current.send(message);
+    });
+    current.addEventListener("error", () => {
+      if (socket === current) fail("Could not reach the Matter server");
+    });
+    current.addEventListener("close", () => {
+      if (socket === current) fail("The Matter server closed the connection");
+    });
+    current.addEventListener("message", ({ data }) => {
+      if (socket === current) receive(data);
+    });
+  }
+
+  const start = () => {
+    if (!closed && !socket) connect();
+  };
+
   const request = (command: string, args: Record<string, unknown>) =>
     new Promise<unknown>((resolve, reject) => {
-      const socket = new WebSocket(url);
-      const finish = (settle: () => void) => {
-        clearTimeout(timer);
-        socket.close();
-        settle();
-      };
-      const fail = (message: string) => finish(() => reject(new Error(message)));
-      const timer = setTimeout(() => fail("The device did not answer in time"), REQUEST_TIMEOUT_MS);
-
-      socket.addEventListener("open", () =>
-        socket.send(JSON.stringify({ message_id: MESSAGE_ID, command, args })),
-      );
-      socket.addEventListener("error", () => fail("Could not reach the Matter server"));
-      socket.addEventListener("close", () => fail("The Matter server closed the connection"));
-      socket.addEventListener("message", ({ data }) => {
-        const message = JSON.parse(String(data)) as ServerMessage;
-        if (message.message_id !== MESSAGE_ID) return;
-        if (message.error_code === undefined) finish(() => resolve(message.result));
-        else fail(message.details || `Matter error ${message.error_code}`);
-      });
+      if (closed) {
+        reject(new Error("The Matter client is closed"));
+        return;
+      }
+      enqueue(command, args, resolve, reject);
+      // Does not wait for the next scheduled attempt to reconnect.
+      start();
     });
 
   return {
@@ -84,6 +308,18 @@ export function createMatterClient(url: string): MatterClient {
         command_name: name,
         payload,
       });
+    },
+    start,
+    isConnecting: () => connecting,
+    isListening: () => listening,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    close() {
+      closed = true;
+      clearTimeout(reconnectTimer);
+      disconnect("The Matter client is closed");
     },
   };
 }

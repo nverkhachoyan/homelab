@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
-import { createAuthenticator } from "./auth.js";
+import { createAuthenticator, hasScope } from "./auth.js";
 
 const apiToken = "secret-token";
 const cloudflareAccess = { teamDomain: "team.example.com", audience: "hub-audience" };
@@ -64,6 +64,7 @@ test("accepts the API token, whatever the case of the header name", async (t) =>
   for (const name of ["Authorization", "authorization", "AUTHORIZATION"]) {
     assert.deepStrictEqual(await authenticate(new Headers({ [name]: `Bearer ${apiToken}` })), {
       ok: true,
+      scopes: ["admin"],
     });
   }
 });
@@ -94,7 +95,11 @@ test("accepts a Cloudflare Access JWT and takes the email from its claim", async
     "Cf-Access-Jwt-Assertion": await signToken(),
     "Cf-Access-Authenticated-User-Email": "header@example.com",
   });
-  assert.deepEqual(await authenticate(headers), { ok: true, email: "user@example.com" });
+  assert.deepEqual(await authenticate(headers), {
+    ok: true,
+    email: "user@example.com",
+    scopes: ["admin"],
+  });
   assert.deepEqual(requested, [`${issuer}/cdn-cgi/access/certs`]);
 });
 
@@ -103,10 +108,14 @@ test("falls back to the email header when the JWT has no email claim", async (t)
   mockCerts(t);
   const authenticate = createAuthenticator({ apiToken, cloudflareAccess });
   const headers = new Headers({ "cf-access-jwt-assertion": await signToken({ claims: {} }) });
-  assert.deepEqual(await authenticate(headers), { ok: true, email: undefined });
+  assert.deepEqual(await authenticate(headers), { ok: true, email: undefined, scopes: ["admin"] });
 
   headers.set("cf-access-authenticated-user-email", "header@example.com");
-  assert.deepEqual(await authenticate(headers), { ok: true, email: "header@example.com" });
+  assert.deepEqual(await authenticate(headers), {
+    ok: true,
+    email: "header@example.com",
+    scopes: ["admin"],
+  });
 });
 
 test("rejects JWTs that fail verification", async (t) => {
@@ -148,7 +157,7 @@ test("ignores Access headers when Cloudflare Access is not configured", async (t
 
 test("bypasses auth only when asked to outside production", async (t) => {
   const authenticate = createAuthenticator({ apiToken });
-  const bypassed = { ok: true, email: "dev@localhost" };
+  const bypassed = { ok: true, email: "dev@localhost", scopes: ["admin"] };
   const cases = [
     { env: { DEV_BYPASS_AUTH: "true" }, expected: bypassed },
     { env: { DEV_BYPASS_AUTH: "true", NODE_ENV: "development" }, expected: bypassed },
@@ -162,4 +171,42 @@ test("bypasses auth only when asked to outside production", async (t) => {
       assert.deepEqual(await authenticate(new Headers()), expected);
     });
   }
+});
+
+test("matches named scoped tokens alongside legacy apiToken", async (t) => {
+  setEnv(t);
+  const authenticate = createAuthenticator({
+    apiToken,
+    tokens: {
+      notify: { token: "notify-tok", scopes: ["notify", "mcp"] },
+      reader: { token: "reader-tok", scopes: ["read"] },
+    },
+  });
+
+  assert.deepEqual(await authenticate(new Headers({ authorization: "Bearer notify-tok" })), {
+    ok: true,
+    scopes: ["notify", "mcp"],
+  });
+  assert.deepEqual(await authenticate(new Headers({ authorization: "Bearer reader-tok" })), {
+    ok: true,
+    scopes: ["read"],
+  });
+  assert.deepEqual(await authenticate(new Headers({ authorization: `Bearer ${apiToken}` })), {
+    ok: true,
+    scopes: ["admin"],
+  });
+  assert.deepEqual(await authenticate(new Headers({ authorization: "Bearer unknown-tok" })), {
+    ok: false,
+  });
+});
+
+test("checks scopes with admin granting full access", () => {
+  assert.equal(hasScope(["notify"], "notify"), true);
+  assert.equal(hasScope(["notify"], "mcp"), false);
+  assert.equal(hasScope(["admin"], "notify"), true);
+  assert.equal(hasScope(["admin"], "mcp"), true);
+  assert.equal(hasScope(["admin"], "read"), true);
+  assert.equal(hasScope(["admin"], "admin"), true);
+  assert.equal(hasScope([], "read"), false);
+  assert.equal(hasScope(undefined, "read"), false);
 });

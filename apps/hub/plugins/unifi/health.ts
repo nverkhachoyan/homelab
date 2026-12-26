@@ -1,4 +1,4 @@
-import { errorMessage, getLocalJson, type Logger } from "../../server/sdk.js";
+import { createCachedFetcher, errorMessage, getLocalJson, type Logger } from "../../server/sdk.js";
 import type { NetworkStatus } from "./types.js";
 
 const CACHE_TTL_MS = 10_000;
@@ -77,31 +77,50 @@ export interface RouterSettings {
   certificateName: string;
 }
 
+function requestHealth(settings: RouterSettings): Promise<HealthResponse> {
+  const { url, apiKey, site, certificateName } = settings;
+  return getLocalJson<HealthResponse>(
+    new URL(`/proxy/network/api/s/${encodeURIComponent(site)}/stat/health`, url),
+    { certificateName, headers: { "X-API-KEY": apiKey } },
+  );
+}
+
 export class RouterHealth {
-  private cache?: { fetchedAt: number; status: NetworkStatus };
+  private latest?: NetworkStatus;
+  private readonly status = createCachedFetcher({
+    ttlMs: CACHE_TTL_MS,
+    load: () => this.check(),
+    shouldCache: (status) => status.online,
+  });
 
   constructor(
-    private readonly settings: RouterSettings,
+    settings: RouterSettings,
     private readonly log: Logger,
+    private readonly fetchHealth = () => requestHealth(settings),
   ) {}
 
-  async getStatus(): Promise<NetworkStatus> {
-    if (this.cache && Date.now() - this.cache.fetchedAt < CACHE_TTL_MS) return this.cache.status;
-    try {
-      const status = parseHealth(await this.fetchHealth());
-      this.cache = { fetchedAt: Date.now(), status };
-      return status;
-    } catch (err) {
-      this.log.warn(`router request failed: ${errorMessage(err)}`);
-      return { online: false, error: errorMessage(err) };
-    }
+  getStatus(): Promise<NetworkStatus> {
+    return this.status.get();
   }
 
-  private fetchHealth(): Promise<HealthResponse> {
-    const { url, apiKey, site, certificateName } = this.settings;
-    return getLocalJson<HealthResponse>(
-      new URL(`/proxy/network/api/s/${encodeURIComponent(site)}/stat/health`, url),
-      { certificateName, headers: { "X-API-KEY": apiKey } },
-    );
+  /** Background check, sharing the cache so it never doubles up with a `/status` request. */
+  poll(): Promise<NetworkStatus> {
+    return this.status.get();
+  }
+
+  getAlerts(): string[] {
+    if (!this.latest) return [];
+    if (!this.latest.online) return ["The UniFi router is unreachable."];
+    return this.latest.internetUp === false ? ["The internet connection is down."] : [];
+  }
+
+  private async check(): Promise<NetworkStatus> {
+    try {
+      this.latest = parseHealth(await this.fetchHealth());
+    } catch (err) {
+      this.log.warn(`router request failed: ${errorMessage(err)}`);
+      this.latest = { online: false, error: errorMessage(err) };
+    }
+    return this.latest;
   }
 }

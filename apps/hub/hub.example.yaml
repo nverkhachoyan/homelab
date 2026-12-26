@@ -2,7 +2,13 @@
 title: Homelab Hub
 port: 8080
 dataDir: ./data
+# Single full-access token, or use `tokens:` below to grant narrower scopes
+# (`notify`, `mcp`, `read`, `admin`).
 apiToken: ${HUB_API_TOKEN}
+# tokens:
+#   notify:
+#     token: ${NOTIFY_API_TOKEN}
+#     scopes: [notify, mcp]
 quietHours: "22-8"
 
 links:
@@ -11,6 +17,8 @@ links:
 # Needed by the frigate and vangogh-diffuser plugins.
 mqtt:
   url: mqtt://localhost:1883
+  # Optional; defaults to "homelab-hub" (or "homelab-hub-dev-<host>" with DEV_BYPASS_AUTH=true).
+  # clientId: homelab-hub-dev
   username: hub
   password: ${MQTT_PASSWORD}
 

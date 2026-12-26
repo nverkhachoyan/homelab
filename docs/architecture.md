@@ -67,6 +67,6 @@ Proxmox Backup Server runs on `athena` (`https://192.168.1.13:8007`) with a 110 
 | `tv.nverk.me`, `jellyfin.nverk.me` | Jellyfin | Shared externally; Quick Sync transcoding |
 | `requests.nverk.me`, `jellyseerr.nverk.me` | Jellyseerr | Media requests |
 | `radarr.nverk.me`, `sonarr.nverk.me`, `prowlarr.nverk.me` | `*arr` stack | Media management |
-| `notify.nverk.me`, `hub.nverk.me` | `homelab-hub` | Bearer-auth (`NOTIFY_API_TOKEN`) except `/healthz` |
+| `notify.nverk.me`, `hub.nverk.me` | `homelab-hub` | Scoped Bearer token (`NOTIFY_API_TOKEN`: `notify`, `mcp`) or Cloudflare Access (`admin`), except `/healthz` |
 | `192.168.1.21:31883` (LAN) | Mosquitto | Frigate MQTT ingest |
 | `kubectl -n media port-forward svc/decypharr 8282:8282` | Decypharr | Cluster-internal UI |

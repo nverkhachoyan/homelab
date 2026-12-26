@@ -24,11 +24,15 @@ const host = new PluginHost({
 await host.loadAll(plugins);
 notifier.speaker = host.plugins.find(({ parts }) => parts.speaker)?.parts.speaker;
 
+const SHUTDOWN_TIMEOUT_MS = 10_000;
+let shuttingDown = false;
+
 const app = createApp({
   config,
   host,
   notifier,
   isMqttConnected: () => mqtt?.connected ?? null,
+  isShuttingDown: () => shuttingDown,
   webDir: fileURLToPath(new URL("../web", import.meta.url)),
 });
 
@@ -40,10 +44,25 @@ const server = serve({ fetch: app.fetch, port: config.port }, ({ port }) => {
 });
 
 function shutdown(signal: string) {
+  if (shuttingDown) return;
+  shuttingDown = true;
   console.log(`[hub] received ${signal}, shutting down`);
-  host.stop();
-  mqtt?.stop();
-  server.close(() => process.exit(0));
+  const stopServices = () => {
+    host.stop();
+    mqtt?.stop();
+  };
+  const forceExit = setTimeout(() => {
+    console.error("[hub] forced exit after shutdown timeout");
+    stopServices();
+    process.exit(1);
+  }, SHUTDOWN_TIMEOUT_MS);
+  forceExit.unref();
+  server.close(() => {
+    clearTimeout(forceExit);
+    stopServices();
+    process.exit(0);
+  });
+  if ("closeIdleConnections" in server) server.closeIdleConnections();
 }
 
 process.on("SIGINT", () => shutdown("SIGINT"));
