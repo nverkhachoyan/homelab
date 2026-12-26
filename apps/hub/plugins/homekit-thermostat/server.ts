@@ -1,6 +1,7 @@
 import { definePlugin, readBody, z } from "../../server/sdk.js";
 import { createHapClient, type PairingData } from "./hap-client.js";
 import { ThermostatHistory } from "./history.js";
+import { createThermostatTools } from "./mcp-tools.js";
 import { HVAC_MODES, Thermostat } from "./thermostat.js";
 import type { ThermostatHistoryResponse } from "./types.js";
 
@@ -38,6 +39,7 @@ export default definePlugin({
     every(REFRESH_INTERVAL_MS, () => thermostat.refresh());
 
     return {
+      tools: createThermostatTools(thermostat),
       routes(app) {
         app.get("/status", (c) => c.json(thermostat.getStatus()));
         app.post("/control", async (c) =>
