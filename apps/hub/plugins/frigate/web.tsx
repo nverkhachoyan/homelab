@@ -13,6 +13,8 @@ import "./frigate.css";
 
 const api = pluginApi("frigate");
 const getActivity = () => api.get<FrigateActivity>("activity");
+const TOPIC = { topic: "frigate" };
+const REFRESH_MS = 60_000;
 
 function Snapshot({ snapshot }: { snapshot: FrigateSnapshotSummary }) {
   const { camera, label, version, receivedAt } = snapshot;
@@ -28,7 +30,7 @@ function Snapshot({ snapshot }: { snapshot: FrigateSnapshotSummary }) {
 }
 
 function FrigateCard() {
-  const { data, error } = usePolling(getActivity, 15_000);
+  const { data, error } = usePolling(getActivity, REFRESH_MS, TOPIC);
   const events = data?.events ?? [];
   const snapshots = data?.snapshots ?? [];
 
@@ -69,7 +71,7 @@ function FrigateCard() {
 }
 
 function CameraTile() {
-  const { data } = usePolling(getActivity, 15_000);
+  const { data } = usePolling(getActivity, REFRESH_MS, TOPIC);
   const latest = data?.events[0];
   return (
     <Tile

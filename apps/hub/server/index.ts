@@ -15,16 +15,18 @@ import type { NotificationLogEntry } from "./types.js";
 
 const { hub: config, plugins } = loadConfig(process.env.HUB_CONFIG ?? "hub.yaml");
 const mqtt = config.mqtt ? new MqttConnection(config.mqtt) : null;
+const events = new EventBus();
 const push = config.push ? createPushSink(config.push) : undefined;
 const notifier = new Notifier(config.quietHours, {
   store: createFileStore<NotificationLogEntry[]>(path.join(config.dataDir, "notifications.json")),
   push,
+  onChange: () => events.emit("invalidate", { topic: "notifications" }),
 });
 const checkCerts = createCertMonitor();
 const systemAlerts = () => checkCerts().map((message) => ({ plugin: "system", message }));
 
 const host = new PluginHost({
-  events: new EventBus(),
+  events,
   mqtt,
   store: (name) => createFileStore(path.join(config.dataDir, `${name}.json`)),
   notify: (request) => notifier.send(request),
@@ -46,6 +48,7 @@ const app = createApp({
   config,
   host,
   notifier,
+  events,
   isMqttConnected: () => mqtt?.connected ?? null,
   isShuttingDown: () => shuttingDown,
   systemAlerts,
@@ -64,6 +67,7 @@ function shutdown(signal: string) {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log(`[hub] received ${signal}, shutting down`);
+  events.emit("shutdown", {});
   const stopServices = () => {
     alertWatcher?.stop();
     host.stop();

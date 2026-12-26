@@ -5,11 +5,14 @@ import type {
   NotifyResponse,
 } from "../server/types.js";
 
+const GET_TIMEOUT_MS = 15_000;
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const response = await fetch(path, {
     method,
     headers: { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
+    signal: method === "GET" ? AbortSignal.timeout(GET_TIMEOUT_MS) : undefined,
   });
   const data = (await response.json().catch(() => ({}))) as { error?: string } & T;
   if (!response.ok) throw new Error(data.error || `Request failed (HTTP ${response.status})`);

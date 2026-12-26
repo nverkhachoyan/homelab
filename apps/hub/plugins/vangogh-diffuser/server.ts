@@ -26,7 +26,15 @@ export default definePlugin({
 
   setup({ settings, mqtt, log, store, events, every, notify, inQuietHours }) {
     const automation = new ScentAutomation(store("automation"));
-    const diffuser = new Diffuser({ name: settings.name, mqtt, automation, log, inQuietHours });
+    const changed = () => events.emit("invalidate", { topic: "vangogh-diffuser" });
+    const diffuser = new Diffuser({
+      name: settings.name,
+      mqtt,
+      automation,
+      log,
+      inQuietHours,
+      onChange: changed,
+    });
     const oilReminder = new OilReminder({
       store: store("oil"),
       getStatus: () => diffuser.getStatus(),
@@ -50,9 +58,11 @@ export default definePlugin({
         app.post("/command", async (c) =>
           c.json({ id: diffuser.sendCommand(await readBody(c, commandSchema)) }, 202),
         );
-        app.patch("/automation", async (c) =>
-          c.json(automation.update(await readBody(c, automationSchema))),
-        );
+        app.patch("/automation", async (c) => {
+          const saved = automation.update(await readBody(c, automationSchema));
+          changed();
+          return c.json(saved);
+        });
       },
       alerts: () => diffuser.getAlerts(),
     };

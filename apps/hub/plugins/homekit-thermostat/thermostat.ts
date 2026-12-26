@@ -36,6 +36,8 @@ interface ThermostatOptions {
   log: Logger;
   createClient(): HapClient;
   onHvacStarted(action: "heating" | "cooling"): void;
+  /** Called when the status changes in more than the time it was read. */
+  onChange?(): void;
   offlineGraceMs?: number;
   now?: () => number;
 }
@@ -85,9 +87,11 @@ export class Thermostat {
       const connection = await this.connect();
       await this.readAll(connection);
     } catch (err) {
+      const previous = { ...this.status };
       this.status.online = false;
       this.offlineSince ??= (this.options.now ?? Date.now)();
       this.status.error = errorMessage(err);
+      this.reportChange(previous);
       this.options.log.warn(`reading failed: ${this.status.error}`);
       this.disconnect();
       this.scheduleReconnect();
@@ -180,6 +184,11 @@ export class Thermostat {
     this.applyReading(ids, characteristics);
   }
 
+  private reportChange(previous: ThermostatStatus): void {
+    const keys = ["online", "mode", "action", "currentTempF", "targetTempF", "error"] as const;
+    if (keys.some((key) => previous[key] !== this.status[key])) this.options.onChange?.();
+  }
+
   private applyReading(ids: CharacteristicIds, characteristics: HapCharacteristic[]): void {
     const { action, mode, currentTemp, targetTemp } = readValues(ids, characteristics);
     const previous = this.status;
@@ -193,6 +202,7 @@ export class Thermostat {
       targetTempF: targetTemp === undefined ? previous.targetTempF : cToF(targetTemp),
       updatedAt: new Date().toISOString(),
     };
+    this.reportChange(previous);
 
     if (!this.hasBaseline) {
       this.hasBaseline = true;

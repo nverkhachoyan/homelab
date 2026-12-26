@@ -5,8 +5,11 @@ import { DiffuserPanel } from "./DiffuserPanel";
 import { ScentAutomationPanel } from "./ScentAutomationPanel";
 import "./diffuser.css";
 
+const TOPIC = { topic: "vangogh-diffuser" };
+const REFRESH_MS = 60_000;
+
 function DiffuserCard() {
-  const polled = usePolling(getOverview, 15_000);
+  const polled = usePolling(getOverview, REFRESH_MS, TOPIC);
   const { data, error } = polled;
   return (
     <Card
@@ -28,7 +31,7 @@ function DiffuserCard() {
 }
 
 function DiffuserTile() {
-  const { data } = usePolling(getOverview, 15_000);
+  const { data } = usePolling(getOverview, REFRESH_MS, TOPIC);
   const diffuser = data?.diffuser;
   const isReachable = diffuser?.bridgeOnline && diffuser.online;
   return (

@@ -12,6 +12,7 @@ const log = createLogger("notify");
 export interface NotifierOptions {
   store?: Store<NotificationLogEntry[]>;
   push?: PushSink;
+  onChange?: () => void;
 }
 
 export class Notifier {
@@ -19,6 +20,7 @@ export class Notifier {
   private entries: NotificationLogEntry[] = [];
   private readonly store?: Store<NotificationLogEntry[]>;
   private readonly push?: PushSink;
+  private readonly onChange?: () => void;
 
   constructor(
     private readonly quietHours: string,
@@ -26,6 +28,7 @@ export class Notifier {
   ) {
     this.store = options.store;
     this.push = options.push;
+    this.onChange = options.onChange;
     const saved = this.store?.read();
     if (Array.isArray(saved)) {
       this.entries = saved
@@ -107,5 +110,6 @@ export class Notifier {
     } catch (err) {
       log.warn(`could not persist notification log: ${errorMessage(err)}`);
     }
+    this.onChange?.();
   }
 }
