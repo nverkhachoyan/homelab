@@ -1,5 +1,6 @@
 import { definePlugin, readBody, z } from "../../server/sdk.js";
 import { Diffuser } from "./diffuser.js";
+import { createDiffuserTools } from "./mcp-tools.js";
 import { OilReminder } from "./oil-reminder.js";
 import { ScentAutomation } from "./scent-automation.js";
 import type { DiffuserOverview } from "./types.js";
@@ -37,6 +38,7 @@ export default definePlugin({
     every(OIL_CHECK_INTERVAL_MS, () => oilReminder.check());
 
     return {
+      tools: createDiffuserTools(diffuser, automation),
       routes(app) {
         app.get("/status", (c) => {
           const overview: DiffuserOverview = {
