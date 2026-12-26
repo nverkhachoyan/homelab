@@ -12,7 +12,10 @@ export default definePlugin({
     every(POLL_INTERVAL_MS, () => monitor.poll());
 
     return {
-      routes: (app) => app.get("/status", (c) => c.json(monitor.getStatus())),
+      routes: (app) =>
+        app
+          .get("/status", (c) => c.json(monitor.getStatus()))
+          .get("/history", (c) => c.json(monitor.getHistory())),
       tools: createSolarTools(monitor),
     };
   },

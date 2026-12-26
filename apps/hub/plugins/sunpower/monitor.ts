@@ -5,8 +5,15 @@ import {
   type Logger,
   type Store,
 } from "../../server/sdk.js";
-import { energyOn, localDate, recordDay, recordSample, type SolarHistory } from "./history.js";
-import type { SolarStatus } from "./types.js";
+import {
+  energyOn,
+  localDate,
+  recordDay,
+  recordSample,
+  type SolarHistory,
+  summarizeHistory,
+} from "./history.js";
+import type { SolarHistoryResponse, SolarStatus } from "./types.js";
 
 const CERTIFICATE_NAME = "pvs.local";
 const LOGIN_USER = "ssm_owner";
@@ -95,10 +102,15 @@ export class SolarMonitor {
       productionKw: this.reading?.productionKw ?? null,
       todayKwh: energyOn(this.history.days, localDate(new Date())),
       lifetimeKwh: this.reading?.lifetimeKwh ?? null,
+      houseMeterKw: this.reading?.houseMeterKw ?? null,
       panelCount: this.reading?.panelCount ?? 0,
       activePanels: this.reading?.activePanels ?? 0,
       updatedAt: this.updatedAt,
     };
+  }
+
+  getHistory(now: Date = new Date()): SolarHistoryResponse {
+    return summarizeHistory(this.history, now);
   }
 
   async poll(): Promise<void> {
