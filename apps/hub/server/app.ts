@@ -29,6 +29,7 @@ interface AppOptions {
   host: PluginHost;
   notifier: Notifier;
   isMqttConnected(): boolean | null;
+  isShuttingDown?(): boolean;
   webDir: string;
 }
 
@@ -49,14 +50,23 @@ function collectAlerts(host: PluginHost): HubAlert[] {
   });
 }
 
-export function createApp({ config, host, notifier, isMqttConnected, webDir }: AppOptions) {
+export function createApp({
+  config,
+  host,
+  notifier,
+  isMqttConnected,
+  isShuttingDown,
+  webDir,
+}: AppOptions) {
   const app = new Hono<{ Variables: AppVariables }>();
   const authenticate = createAuthenticator(config);
   const startedAtMs = Date.now();
   const { title, links, quietHours } = config;
 
   app.onError(errorResponse);
-  app.get("/healthz", (c) => c.json({ status: "ok" }));
+  app.get("/healthz", (c) =>
+    isShuttingDown?.() ? c.json({ status: "shutting_down" }, 503) : c.json({ status: "ok" }),
+  );
 
   app.use("*", async (c, next) => {
     const auth = await authenticate(c.req.raw.headers);
@@ -117,9 +127,11 @@ export function createApp({ config, host, notifier, isMqttConnected, webDir }: A
 
   const indexFile = path.join(webDir, "index.html");
   if (fs.existsSync(indexFile)) {
+    const indexHtml = fs.readFileSync(indexFile, "utf8");
     app.use("/*", requireScope("read"));
+    app.get("/", (c) => c.html(indexHtml));
     app.use("/*", serveStatic({ root: path.relative(process.cwd(), webDir) || "." }));
-    app.get("*", (c) => c.html(fs.readFileSync(indexFile, "utf8")));
+    app.get("*", (c) => c.html(indexHtml));
   }
   return app;
 }

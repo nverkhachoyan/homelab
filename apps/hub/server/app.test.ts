@@ -30,6 +30,7 @@ interface SetupOptions {
   speaker?: boolean;
   quietHours?: string;
   mqttConnected?: boolean | null;
+  isShuttingDown?: () => boolean;
   webDir?: string;
   authYaml?: string;
 }
@@ -39,6 +40,7 @@ async function setup({
   speaker = true,
   quietHours = "",
   mqttConnected = null,
+  isShuttingDown,
   webDir = "/nonexistent",
   authYaml = "apiToken: secret",
 }: SetupOptions = {}) {
@@ -75,6 +77,7 @@ links:
     host,
     notifier,
     isMqttConnected: () => mqttConnected,
+    isShuttingDown,
     webDir,
   });
   const request = (url: string, init: RequestInit = {}) =>
@@ -110,10 +113,16 @@ const rpc = (method: string, params?: Record<string, unknown>, id: number = 1) =
 });
 
 test("answers the health check without authentication", async () => {
-  const { app } = await setup();
-  const response = await app.request("/healthz");
-  assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { status: "ok" });
+  let draining = false;
+  const { app } = await setup({ isShuttingDown: () => draining });
+  const ok = await app.request("/healthz");
+  assert.equal(ok.status, 200);
+  assert.deepEqual(await ok.json(), { status: "ok" });
+
+  draining = true;
+  const shuttingDown = await app.request("/healthz");
+  assert.equal(shuttingDown.status, 503);
+  assert.deepEqual(await shuttingDown.json(), { status: "shutting_down" });
 });
 
 test("rejects requests without a valid token", async () => {
@@ -412,6 +421,11 @@ test("serves the web app for unknown paths", async (t) => {
   assert.equal(page.status, 200);
   assert.match(page.headers.get("content-type") ?? "", /text\/html/);
   assert.equal(await page.text(), html);
+
+  // index.html is cached at startup, not re-read on every request.
+  fs.rmSync(path.join(webDir, "index.html"));
+  assert.equal(await (await request("/another/spa/route")).text(), html);
+
   assert.equal(await (await request("/app.js")).text(), "export {};");
   assert.equal((await request("/api/nope")).status, 404);
   assert.equal((await app.request("/some/spa/route")).status, 401);
