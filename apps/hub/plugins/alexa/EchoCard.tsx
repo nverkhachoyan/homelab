@@ -49,7 +49,7 @@ function SpeechLog({ entries }: { entries: NotificationLogEntry[] }) {
 export function EchoCard() {
   const { quietHours } = useHub();
   const alexa = usePolling(getOverview, 60_000);
-  const log = usePolling(hubApi.getNotifications, 15_000);
+  const log = usePolling(hubApi.getNotifications, 60_000, { topic: "notifications" });
   const { busy, run } = useAction();
   const [message, setMessage] = useState("");
   const [mode, setMode] = useState<NotifyMode>("speak");

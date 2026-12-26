@@ -24,6 +24,8 @@ interface DiffuserOptions {
   automation: ScentAutomation;
   log: Logger;
   inQuietHours(): boolean;
+  /** Called when the bridge reports something or an automatic burst is recorded. */
+  onChange?(): void;
 }
 
 export class Diffuser {
@@ -44,6 +46,7 @@ export class Diffuser {
     };
     options.mqtt.subscribe(AVAILABILITY_TOPIC, ({ payload }) => {
       this.bridgeOnline = payload.toString("utf8") === "online";
+      this.options.onChange?.();
       this.options.log.info(`BLE bridge is ${this.bridgeOnline ? "online" : "offline"}`);
     });
     options.mqtt.subscribe(STATE_TOPIC, ({ payload }) => this.handleState(payload));
@@ -98,6 +101,7 @@ export class Diffuser {
     try {
       await this.runCommand({ action: "burst", durationSeconds: burstSeconds });
       this.options.automation.recordTrigger(`HVAC ${action} (${burstSeconds}s burst)`);
+      this.options.onChange?.();
       this.options.log.info(`${burstSeconds}s scent burst confirmed for HVAC ${action}`);
     } catch (err) {
       this.options.log.error(`HVAC scent burst failed: ${errorMessage(err)}`);
@@ -135,6 +139,7 @@ export class Diffuser {
     }
     this.state = { ...this.state, ...incoming, error: incoming.error };
     if (incoming.lastCommand) this.settleCommand(incoming.lastCommand);
+    this.options.onChange?.();
   }
 
   private settleCommand(result: DiffuserCommandResult): void {

@@ -6,6 +6,9 @@ import { ThermostatPanel } from "./ThermostatPanel";
 import type { ThermostatStatus } from "./types.js";
 import "./thermostat.css";
 
+const TOPIC = { topic: "homekit-thermostat" };
+const REFRESH_MS = 60_000;
+
 function HvacBadge({ thermostat }: { thermostat: ThermostatStatus }) {
   if (!thermostat.online) {
     return <Badge tone="muted">Offline</Badge>;
@@ -28,7 +31,7 @@ function HvacBadge({ thermostat }: { thermostat: ThermostatStatus }) {
 }
 
 function ThermostatCard() {
-  const { data, error, setData } = usePolling(getStatus, 15_000);
+  const { data, error, setData } = usePolling(getStatus, REFRESH_MS, TOPIC);
   return (
     <Card
       icon={Thermometer}
@@ -56,7 +59,7 @@ function describeThermostat({ online, mode, targetTempF, action }: ThermostatSta
 }
 
 function ThermostatTile() {
-  const { data } = usePolling(getStatus, 15_000);
+  const { data } = usePolling(getStatus, REFRESH_MS, TOPIC);
   return (
     <Tile
       icon={Thermometer}

@@ -13,8 +13,28 @@ export default definePlugin({
       .optional(),
   }),
 
-  setup({ settings, mqtt, log, notify }) {
-    const feed = new FrigateFeed({ ...settings, mqtt, log, notify });
+  setup({ settings, events, mqtt, log, notify }) {
+    const changed = () => events.emit("invalidate", { topic: "frigate" });
+    /** Changes whenever there is a new event or snapshot. */
+    const revision = () => {
+      const { events: recent, snapshots } = feed.getActivity();
+      return `${recent[0]?.id}/${recent[0]?.receivedAt}/${snapshots[0]?.version}`;
+    };
+    const feed: FrigateFeed = new FrigateFeed({
+      ...settings,
+      log,
+      // The feed updates itself before the handler returns, so compare around it.
+      mqtt: {
+        subscribe: (filter, handler) =>
+          mqtt.subscribe(filter, (message) => {
+            const before = revision();
+            handler(message);
+            if (revision() !== before) changed();
+          }),
+      },
+      // An event is marked as announced only after this has finished.
+      notify: (request) => notify(request).finally(changed),
+    });
 
     return {
       routes(app) {

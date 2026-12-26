@@ -35,6 +35,7 @@ export default definePlugin({
       log,
       createClient: () => createHapClient(settings, pairing),
       onHvacStarted: (action) => events.emit("hvac-started", { action }),
+      onChange: () => events.emit("invalidate", { topic: "homekit-thermostat" }),
     });
     every(REFRESH_INTERVAL_MS, () => thermostat.refresh());
 

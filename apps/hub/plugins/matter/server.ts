@@ -59,7 +59,10 @@ export default definePlugin({
     lights: deviceList,
   }),
 
-  setup({ settings, every, log, store }) {
+  setup({ settings, every, events, log, store }) {
+    const changed = () => events.emit("invalidate", { topic: "matter" });
+    /** Also reports a failed change, as it may have got part of the way. */
+    const reporting = <T>(change: Promise<T>) => change.finally(changed);
     const client = createMatterClient(settings.url, { log });
     const devices = settings.blinds.map((device) => {
       const blinds = new Blinds({ ...device, client, log });
@@ -67,7 +70,7 @@ export default definePlugin({
         name: device.name,
         store: store(`schedule-${blinds.id}`),
         log,
-        moveTo: (openPercent) => blinds.control({ action: "position", openPercent }),
+        moveTo: (openPercent) => reporting(blinds.control({ action: "position", openPercent })),
       });
       every(BLINDS_REFRESH_MS, () => (client.isConnecting() ? undefined : blinds.refresh()));
       every(SCHEDULE_INTERVAL_MS, () => scheduler.check());
@@ -85,12 +88,14 @@ export default definePlugin({
     });
 
     client.subscribe(({ nodeId, attributes = {}, available }) => {
+      const isOurs = [...devices, ...lights].some((device) => device.nodeId === nodeId);
       for (const device of devices) {
         if (device.nodeId === nodeId) device.blinds.applyAttributes(attributes, available);
       }
       for (const device of lights) {
         if (device.nodeId === nodeId) device.light.applyAttributes(attributes, available);
       }
+      if (isOurs) changed();
     });
     client.start();
 
@@ -105,13 +110,19 @@ export default definePlugin({
       return device;
     };
 
+    const tools = createMatterTools({
+      blinds: devices,
+      lights: lights.map(({ light }) => light),
+      describe,
+      scheduleSchema,
+    });
+
     return {
-      tools: createMatterTools({
-        blinds: devices,
-        lights: lights.map(({ light }) => light),
-        describe,
-        scheduleSchema,
-      }),
+      tools: tools.map((tool) =>
+        tool.name === "get_matter_status"
+          ? tool
+          : { ...tool, run: (args: unknown) => reporting(tool.run(args)) },
+      ),
       routes(app) {
         app.get("/status", (c) => {
           const overview: MatterOverview = {
@@ -122,17 +133,18 @@ export default definePlugin({
         });
         app.post("/blinds/:id", async (c) => {
           const device = findDevice(c.req.param("id"));
-          await device.blinds.control(await readBody(c, commandSchema));
+          await reporting(device.blinds.control(await readBody(c, commandSchema)));
           return c.json(describe(device));
         });
         app.post("/lights/:id", async (c) => {
           const light = lights.find(({ light }) => light.id === c.req.param("id"))?.light;
           if (!light) throw new HTTPException(404, { message: "There is no light with this id" });
-          return c.json(await light.control(await readBody(c, lightCommandSchema)));
+          return c.json(await reporting(light.control(await readBody(c, lightCommandSchema))));
         });
         app.patch("/blinds/:id/schedule", async (c) => {
           const device = findDevice(c.req.param("id"));
           device.scheduler.update(await readBody(c, scheduleSchema));
+          changed();
           return c.json(describe(device));
         });
       },

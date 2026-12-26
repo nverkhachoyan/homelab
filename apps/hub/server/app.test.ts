@@ -7,7 +7,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { createApp } from "./app.js";
 import { parseConfig } from "./config.js";
-import { EventBus } from "./events.js";
+import { EventBus, type EventListener, type HubEvents } from "./events.js";
 import { defineTool } from "./mcp/rpc.js";
 import { Notifier } from "./notifier.js";
 import type { PluginParts } from "./plugin.js";
@@ -35,6 +35,7 @@ interface SetupOptions {
   systemAlerts?: () => Array<{ plugin: string; message: string }>;
   webDir?: string;
   authYaml?: string;
+  events?: EventBus;
 }
 
 async function setup({
@@ -46,6 +47,7 @@ async function setup({
   systemAlerts,
   webDir = "/nonexistent",
   authYaml = "apiToken: secret",
+  events = new EventBus(),
 }: SetupOptions = {}) {
   const { hub: config } = parseConfig(`
 ${authYaml}
@@ -59,7 +61,7 @@ links:
   if (speaker) notifier.speaker = { defaultDevice: "Kitchen", speak: async () => {} };
   const host = new PluginHost(
     {
-      events: new EventBus(),
+      events,
       mqtt: null,
       store: () => createMemoryStore(),
       notify: (request: NotifyRequest & { source: string }) => notifier.send(request),
@@ -79,6 +81,7 @@ links:
     config,
     host,
     notifier,
+    events,
     isMqttConnected: () => mqttConnected,
     isShuttingDown,
     systemAlerts,
@@ -513,4 +516,76 @@ tokens:
   assert.equal((await send("tok-admin", "GET", "/api/status")).status, 200);
   assert.equal((await send("tok-admin", "POST", "/api/plugins/lamp/toggle")).status, 200);
   assert.equal((await send("tok-admin", "GET", "/some/spa/route")).status, 200);
+});
+
+/** Counts who is listening for each event, to catch streams that never let go. */
+class CountingEventBus extends EventBus {
+  readonly counts = new Map<string, number>();
+
+  override on<Name extends keyof HubEvents>(name: Name, listener: EventListener<Name>): void {
+    this.counts.set(name, (this.counts.get(name) ?? 0) + 1);
+    super.on(name, listener);
+  }
+
+  override off<Name extends keyof HubEvents>(name: Name, listener: EventListener<Name>): void {
+    this.counts.set(name, (this.counts.get(name) ?? 0) - 1);
+    super.off(name, listener);
+  }
+}
+
+test("streams invalidation events to readers only, and lets go when they leave", async () => {
+  const events = new CountingEventBus();
+  const { app } = await setup({
+    events,
+    authYaml: `
+tokens:
+  notifyOnly:
+    token: tok-notify
+    scopes: [notify]
+  readOnly:
+    token: tok-read
+    scopes: [read]
+  adminUser:
+    token: tok-admin
+    scopes: [admin]
+`,
+  });
+  const open = (token?: string) =>
+    app.request("/api/events", {
+      headers: token ? { authorization: `Bearer ${token}` } : undefined,
+    });
+
+  assert.equal((await open()).status, 401);
+  assert.equal((await open("tok-notify")).status, 403);
+  assert.equal(events.counts.get("invalidate"), undefined);
+
+  for (const token of ["tok-read", "tok-admin"]) {
+    const response = await open(token);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type") ?? "", /text\/event-stream/);
+    assert.ok(response.body);
+    const reader = response.body.getReader();
+    const read = async () => new TextDecoder().decode((await reader.read()).value);
+
+    assert.equal(await read(), ": connected\n\n");
+    assert.equal(events.counts.get("invalidate"), 1);
+    events.emit("invalidate", { topic: "matter" });
+    assert.equal(await read(), 'event: invalidate\ndata: {"topic":"matter"}\n\n');
+
+    await reader.cancel();
+    assert.equal(events.counts.get("invalidate"), 0);
+    assert.equal(events.counts.get("shutdown"), 0);
+  }
+});
+
+test("ends event streams when the hub shuts down", async () => {
+  const events = new EventBus();
+  const { request } = await setup({ events });
+  const response = await request("/api/events");
+  assert.ok(response.body);
+  const reader = response.body.getReader();
+  await reader.read();
+
+  events.emit("shutdown", {});
+  assert.equal((await reader.read()).done, true);
 });

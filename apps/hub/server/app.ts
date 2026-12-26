@@ -2,9 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type MiddlewareHandler } from "hono";
+import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { createAuthenticator, hasScope } from "./auth.js";
 import type { AuthScope, HubConfig } from "./config.js";
+import type { EventBus, HubEvents } from "./events.js";
 import { errorResponse, readBody } from "./http.js";
 import { createMcpRoutes } from "./mcp/routes.js";
 import { createSpeechTools } from "./mcp/speech-tools.js";
@@ -12,6 +14,9 @@ import type { Notifier } from "./notifier.js";
 import type { PluginHost } from "./plugin-host.js";
 import { isInQuietHours } from "./quiet-hours.js";
 import type { HubAlert, HubStatus, NotifyMode } from "./types.js";
+
+/** Keeps proxies and tunnels from dropping an event stream that is quiet. */
+const HEARTBEAT_MS = 25_000;
 
 const notifySchema = z.object({
   message: z.string().trim().min(1),
@@ -28,6 +33,7 @@ interface AppOptions {
   config: HubConfig;
   host: PluginHost;
   notifier: Notifier;
+  events?: EventBus;
   isMqttConnected(): boolean | null;
   isShuttingDown?(): boolean;
   systemAlerts?(): HubAlert[];
@@ -56,6 +62,7 @@ export function createApp({
   config,
   host,
   notifier,
+  events,
   isMqttConnected,
   isShuttingDown,
   systemAlerts,
@@ -107,6 +114,32 @@ export function createApp({
   });
 
   app.get("/api/notifications", (c) => c.json({ notifications: notifier.getLog() }));
+
+  app.get("/api/events", (c) =>
+    streamSSE(c, async (stream) => {
+      // Ending at once makes the browser try again later, when the new hub is up.
+      if (isShuttingDown?.()) return;
+      await new Promise<void>((resolve) => {
+        const onInvalidate = ({ topic }: HubEvents["invalidate"]) => {
+          stream
+            .writeSSE({ event: "invalidate", data: JSON.stringify({ topic }) })
+            .catch((err: unknown) => console.warn("[http] writing an event failed:", err));
+        };
+        const heartbeat = setInterval(() => void stream.write(": ping\n\n"), HEARTBEAT_MS);
+        const finish = () => {
+          clearInterval(heartbeat);
+          events?.off("invalidate", onInvalidate);
+          events?.off("shutdown", finish);
+          resolve();
+        };
+        events?.on("invalidate", onInvalidate);
+        events?.on("shutdown", finish);
+        stream.onAbort(finish);
+        // Sends the response headers on their way without waiting for the first event.
+        void stream.write(": connected\n\n");
+      });
+    }),
+  );
 
   for (const mode of ["speak", "announce"] satisfies NotifyMode[]) {
     app.post(`/${mode}`, requireScope("notify"), async (c) => {

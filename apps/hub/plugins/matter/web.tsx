@@ -7,7 +7,8 @@ import { LightPanel } from "./LightPanel";
 import type { LightStatus, ScheduledBlinds } from "./types.js";
 import "./matter.css";
 
-const IDLE_POLL_MS = 15_000;
+const TOPIC = { topic: "matter" };
+const IDLE_POLL_MS = 60_000;
 const MOVING_POLL_MS = 2_000;
 
 function BlindsCard() {
@@ -15,6 +16,7 @@ function BlindsCard() {
   const { data, error, setData } = usePolling(
     getOverview,
     isMoving ? MOVING_POLL_MS : IDLE_POLL_MS,
+    TOPIC,
   );
   useEffect(() => setIsMoving(data?.blinds.some(({ moving }) => moving) ?? false), [data]);
 
@@ -40,7 +42,7 @@ function BlindsCard() {
 }
 
 function LightsCard() {
-  const { data, error, setData } = usePolling(getOverview, IDLE_POLL_MS);
+  const { data, error, setData } = usePolling(getOverview, IDLE_POLL_MS, TOPIC);
 
   const update = (changed: LightStatus) =>
     setData(
@@ -81,7 +83,7 @@ function describeBlinds({ online, openPercent, moving }: ScheduledBlinds): strin
 }
 
 function LightsTile() {
-  const { data } = usePolling(getOverview, IDLE_POLL_MS);
+  const { data } = usePolling(getOverview, IDLE_POLL_MS, TOPIC);
   if (data?.lights.length === 0) return null;
   return (
     <Tile
@@ -98,7 +100,7 @@ function LightsTile() {
 }
 
 function BlindsTile() {
-  const { data } = usePolling(getOverview, IDLE_POLL_MS);
+  const { data } = usePolling(getOverview, IDLE_POLL_MS, TOPIC);
   if (data?.blinds.length === 0) return null;
   const [first, ...others] = data?.blinds ?? [];
   return (
