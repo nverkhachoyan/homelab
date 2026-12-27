@@ -4,5 +4,7 @@ kind: Kustomization
 resources:
   - namespace.yaml
   - storage
+  - data
+  - auth
   - apps
   - automation

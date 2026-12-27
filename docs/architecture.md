@@ -19,6 +19,14 @@ Five-node Proxmox cluster (`zeus` `.11`, `poseidon` `.12`, `athena` `.13`, `hera
 - **MetalLB**: L2 pool `192.168.1.40–192.168.1.49` for Traefik LAN access (`192.168.1.40`).
 - **Intel GPU Plugin**: Exposes `gpu.intel.com/i915` to Jellyfin for Quick Sync transcoding.
 
+### Data (`namespace: data`)
+- **PostgreSQL** (`postgres:17-alpine` `StatefulSet`, `postgres.data.svc.cluster.local:5432`): Shared lightweight database with isolated databases/roles for `hub` and `pocket_id`, tuned for `k3s-server-01` (`shared_buffers=128MB`, `max_wal_size=256MB`, `5Gi` PVC).
+- **Logical backups**: `postgres-backup` `CronJob` runs nightly at `02:15` (15 minutes before the `02:30` PBS VM backup) writing compressed `pg_dumpall` dumps with 7-day retention to `postgres-backups-pvc-lp`.
+
+### Auth (`namespace: auth`)
+- **Pocket ID** (`auth.nverk.me`, `ghcr.io/pocket-id/pocket-id:v3.5.0`): Self-hosted, passkey-only, invite-only OIDC identity provider backed by the `pocket_id` Postgres database.
+- **Family onboarding**: Admin creates users in Pocket ID (`admin` or `family` group) and sends a one-time access/signup link (no SMTP required). Users register a passkey via Face ID / Touch ID.
+
 ### Media (`namespace: media`)
 Real-Debrid-only streaming pipeline—no local torrenting or NFS:
 - **Request → Fetch → Stream**: `Jellyseerr` → `Radarr` / `Sonarr` + `Prowlarr` → `Decypharr` (Real-Debrid FUSE mount at `/mnt/debrid/rd` + symlink tree) → `Jellyfin`.
@@ -51,7 +59,7 @@ Real-Debrid-only streaming pipeline—no local torrenting or NFS:
 
 ## Storage (`k3s-server-01`)
 
-- **32 GB root disk (`/`)**: OS and k3s `local-path-wffc` PVCs for app configs (`jellyfin`, `jellyseerr`, `radarr`, `sonarr`, `prowlarr`, `decypharr`, `hub`).
+- **32 GB root disk (`/`)**: OS and k3s `local-path-wffc` PVCs for app configs (`jellyfin`, `jellyseerr`, `radarr`, `sonarr`, `prowlarr`, `decypharr`, `hub`, `ntfy`, `postgres`, `pocket-id`).
 - **100 GB data disk (`/mnt/longhorn/`)**: Shared local symlink tree (`/mnt/longhorn/media`, mounted at `/data`), Decypharr read cache (`/mnt/longhorn/decypharr-cache`, 40 GB cap), and Jellyfin transcode cache (`/mnt/longhorn/jellyfin-cache`).
 
 ## Backups
@@ -69,7 +77,8 @@ Proxmox Backup Server runs on `athena` (`https://192.168.1.13:8007`) with a 110 
 | `tv.nverk.me`, `jellyfin.nverk.me` | Jellyfin | Shared externally; Quick Sync transcoding |
 | `requests.nverk.me`, `jellyseerr.nverk.me` | Jellyseerr | Media requests |
 | `radarr.nverk.me`, `sonarr.nverk.me`, `prowlarr.nverk.me` | `*arr` stack | Media management |
-| `notify.nverk.me`, `hub.nverk.me` | `homelab-hub` | Scoped Bearer token (`NOTIFY_API_TOKEN`: `notify`, `mcp`) or Cloudflare Access (`admin`), except `/healthz` |
+| `notify.nverk.me`, `hub.nverk.me` | `homelab-hub` | Pocket ID OIDC passkey login + Postgres sliding sessions (`HttpOnly` cookie for web, `Bearer` session via `/api/auth/exchange` for future Expo mobile app), plus scoped Bearer token (`NOTIFY_API_TOKEN`: `notify`, `mcp`), except `/healthz` |
+| `auth.nverk.me` | `pocket-id` | Passkey-only, invite-only OIDC identity provider backed by PostgreSQL |
 | `ntfy.nverk.me` | `ntfy` | Private push notifications (`deny-all`, auth via `NTFY_TOKEN` or `admin` login; iOS APNs wake-ups via `ntfy.sh`) |
 | `192.168.1.21:31883` (LAN) | Mosquitto | Frigate MQTT ingest |
 | `kubectl -n media port-forward svc/decypharr 8282:8282` | Decypharr | Cluster-internal UI |

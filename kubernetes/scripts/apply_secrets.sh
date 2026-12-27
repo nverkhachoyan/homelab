@@ -43,10 +43,28 @@ require_env BACKUP_TOKEN
 require_env PVE_HUB_TOKEN
 require_env NTFY_TOKEN
 require_env NTFY_ADMIN_HASH
+require_env POSTGRES_PASSWORD
+require_env HUB_DB_PASSWORD
+require_env POCKET_ID_DB_PASSWORD
+require_env POCKET_ID_ENCRYPTION_KEY
 
+kubectl create namespace auth --dry-run=client -o yaml | kubectl apply -f -
 kubectl create namespace automation --dry-run=client -o yaml | kubectl apply -f -
 kubectl create namespace cloudflared --dry-run=client -o yaml | kubectl apply -f -
+kubectl create namespace data --dry-run=client -o yaml | kubectl apply -f -
 kubectl create namespace media --dry-run=client -o yaml | kubectl apply -f -
+
+HUB_DB_URL="postgres://hub:${HUB_DB_PASSWORD}@postgres.data.svc.cluster.local:5432/hub?sslmode=disable"
+POCKET_ID_DB_URL="postgres://pocket_id:${POCKET_ID_DB_PASSWORD}@postgres.data.svc.cluster.local:5432/pocket_id?sslmode=disable"
+
+apply_secret data postgres-secrets \
+  --from-file=postgres_password=<(printf '%s' "$POSTGRES_PASSWORD") \
+  --from-file=hub_db_password=<(printf '%s' "$HUB_DB_PASSWORD") \
+  --from-file=pocket_id_db_password=<(printf '%s' "$POCKET_ID_DB_PASSWORD")
+
+apply_secret auth auth-secrets \
+  --from-file=pocket_id_db_url=<(printf '%s' "$POCKET_ID_DB_URL") \
+  --from-file=pocket_id_encryption_key=<(printf '%s' "$POCKET_ID_ENCRYPTION_KEY")
 
 apply_secret cloudflared homelab-secrets \
   --from-file=cloudflare_tunnel_token=<(printf '%s' "$CLOUDFLARE_TUNNEL_TOKEN")
@@ -71,6 +89,13 @@ apply_secret automation automation-secrets \
   --from-file=pve_hub_token=<(printf '%s' "$PVE_HUB_TOKEN") \
   --from-file=ntfy_token=<(printf '%s' "$NTFY_TOKEN") \
   --from-file=ntfy_auth_users=<(printf 'admin:%s:admin' "$NTFY_ADMIN_HASH") \
-  --from-file=ntfy_auth_tokens=<(printf 'admin:%s:hub' "$NTFY_TOKEN")
+  --from-file=ntfy_auth_tokens=<(printf 'admin:%s:hub' "$NTFY_TOKEN") \
+  --from-file=hub_db_url=<(printf '%s' "$HUB_DB_URL") \
+  --from-file=hub_oidc_client_id=<(printf '%s' "${HUB_OIDC_CLIENT_ID:-}") \
+  --from-file=hub_oidc_client_secret=<(printf '%s' "${HUB_OIDC_CLIENT_SECRET:-}")
+
+if [[ -z "${HUB_OIDC_CLIENT_ID:-}" || -z "${HUB_OIDC_CLIENT_SECRET:-}" ]]; then
+  echo "Note: HUB_OIDC_CLIENT_ID / HUB_OIDC_CLIENT_SECRET are not set yet. Bootstrap Pocket ID at https://auth.nverk.me, register the hub OIDC client, set both in .env, and re-run this script before rolling out hub."
+fi
 
 echo "Secrets applied."

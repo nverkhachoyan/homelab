@@ -42,6 +42,8 @@ echo "[5/6] Applying storage + workloads"
 kubectl apply -k "${REPO_ROOT}/kubernetes/workloads"
 
 echo "[6/6] Waiting for workload deployments"
+kubectl -n data rollout status statefulset/postgres --timeout=300s
+kubectl -n auth rollout status deployment/pocket-id --timeout=300s
 for app in decypharr jellyfin jellyseerr prowlarr radarr sonarr; do
   kubectl -n media rollout status "deployment/${app}" --timeout=300s
 done
