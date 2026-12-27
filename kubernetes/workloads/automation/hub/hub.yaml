@@ -73,6 +73,10 @@ plugins:
   sunpower:
     url: https://192.168.1.235
     password: ${SOLAR_PASSWORD}
+    enphase:
+      url: https://192.168.1.204
+      certificateName: 202243017089.800-00647-r09._mDevice.enphaseenergy.com
+      token: ${ENPHASE_TOKEN}
 
   proxmox-backup:
     url: https://192.168.1.13:8007

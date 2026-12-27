@@ -1,3 +1,16 @@
+export interface SolarArrayStatus {
+  id: "sunpower" | "enphase";
+  name: string;
+  online: boolean;
+  error?: string;
+  productionKw: number | null;
+  todayKwh: number | null;
+  lifetimeKwh: number | null;
+  panelCount: number;
+  activePanels: number;
+  updatedAt?: string;
+}
+
 export interface SolarStatus {
   online: boolean;
   error?: string;
@@ -8,6 +21,7 @@ export interface SolarStatus {
   houseMeterKw: number | null;
   panelCount: number;
   activePanels: number;
+  arrays?: SolarArrayStatus[];
   updatedAt?: string;
 }
 

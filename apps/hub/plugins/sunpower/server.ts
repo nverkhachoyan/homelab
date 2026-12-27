@@ -4,8 +4,18 @@ import { SolarMonitor } from "./monitor.js";
 
 const POLL_INTERVAL_MS = 5 * 60_000;
 
+const enphaseSettings = z.strictObject({
+  url: z.url(),
+  certificateName: z.string().min(1),
+  token: z.string().min(1),
+});
+
 export default definePlugin({
-  settings: z.strictObject({ url: z.url(), password: z.string() }),
+  settings: z.strictObject({
+    url: z.url(),
+    password: z.string(),
+    enphase: enphaseSettings.optional(),
+  }),
 
   setup({ settings, store, log, every }) {
     const monitor = new SolarMonitor(settings, store("history"), log);
@@ -16,6 +26,7 @@ export default definePlugin({
         app
           .get("/status", (c) => c.json(monitor.getStatus()))
           .get("/history", (c) => c.json(monitor.getHistory())),
+      alerts: () => monitor.getAlerts(),
       tools: createSolarTools(monitor),
     };
   },

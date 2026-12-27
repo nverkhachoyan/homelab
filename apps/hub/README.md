@@ -68,7 +68,7 @@ live reload.
 | `nut-ups` | A NUT `upsd` UPS server over TCP | Announces power loss and low battery |
 | `proxmox-backup` | Proxmox Backup Server | A read-only token is enough |
 | `proxmox-ve` | A Proxmox VE cluster | Read-only `PVEAuditor` token |
-| `sunpower` | A SunPower PVS6 solar monitor | |
+| `sunpower` | SunPower PVS6 solar monitor (plus optional Enphase IQ Gateway) | |
 | `unifi` | A UniFi router | Read-only |
 | `vangogh-diffuser` | A Vangogh Bluetooth scent diffuser | Needs the program in `bridge/` near the diffuser |
 

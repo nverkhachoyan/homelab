@@ -38,6 +38,7 @@ require_env MQTT_FRIGATE_PASSWORD
 require_env MQTT_HUB_PASSWORD
 require_env UNIFI_API_KEY
 require_env SOLAR_PASSWORD
+require_env ENPHASE_TOKEN
 require_env BACKUP_TOKEN
 require_env PVE_HUB_TOKEN
 
@@ -63,6 +64,7 @@ apply_secret automation automation-secrets \
   --from-file=notion_api_token=<(printf '%s' "$NOTION_API_TOKEN") \
   --from-file=unifi_api_key=<(printf '%s' "$UNIFI_API_KEY") \
   --from-file=solar_password=<(printf '%s' "$SOLAR_PASSWORD") \
+  --from-file=enphase_token=<(printf '%s' "$ENPHASE_TOKEN") \
   --from-file=backup_token=<(printf '%s' "$BACKUP_TOKEN") \
   --from-file=pve_hub_token=<(printf '%s' "$PVE_HUB_TOKEN")
 

@@ -87,6 +87,11 @@ spec:
                 secretKeyRef:
                   name: automation-secrets
                   key: solar_password
+            - name: ENPHASE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: automation-secrets
+                  key: enphase_token
             - name: BACKUP_TOKEN
               valueFrom:
                 secretKeyRef:

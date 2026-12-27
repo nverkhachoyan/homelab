@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createMemoryStore, HttpStatusError, type Logger } from "../../server/sdk.js";
+import { enphaseTokenAlert, parseEnphaseReading } from "./enphase.js";
 import {
+  combineDays,
   energyOn,
   recordDay,
   type SolarDay,
@@ -127,4 +129,171 @@ test("empty history summarizes to empty lists", () => {
     samples: [],
     days: [],
   });
+});
+
+test("parses Enphase production meter and active microinverters", () => {
+  const reading = parseEnphaseReading(
+    {
+      production: [
+        { type: "inverters", activeCount: 12, wNow: 3100, whLifetime: 7_061_562 },
+        {
+          type: "eim",
+          measurementType: "production",
+          activeCount: 1,
+          wNow: 3250,
+          whLifetime: 28_868_500,
+        },
+      ],
+    },
+    [
+      { serialNumber: "1", lastReportDate: Math.floor(NOW / 1000) - 60, lastReportWatts: 280 },
+      { serialNumber: "2", lastReportDate: Math.floor(NOW / 1000) - 60, lastReportWatts: 0 },
+      { serialNumber: "3", lastReportDate: Math.floor(NOW / 1000) - 7200, lastReportWatts: 250 },
+    ],
+    NOW,
+  );
+  assert.deepEqual(reading, {
+    productionKw: 3.25,
+    lifetimeKwh: 28868.5,
+    panelCount: 3,
+    activePanels: 1,
+  });
+});
+
+test("falls back to Enphase inverter summary when production CT is inactive", () => {
+  const reading = parseEnphaseReading(
+    {
+      production: [
+        { type: "inverters", activeCount: 12, wNow: -1, whLifetime: 7_000_000 },
+        { type: "eim", measurementType: "production", activeCount: 0, wNow: 0, whLifetime: 0 },
+      ],
+    },
+    [],
+    NOW,
+  );
+  assert.deepEqual(reading, {
+    productionKw: 0,
+    lifetimeKwh: 7000,
+    panelCount: 12,
+    activePanels: 0,
+  });
+});
+
+test("combines SunPower and Enphase readings and keeps separate daily history", async () => {
+  const store = createMemoryStore<SolarHistory>();
+  store.write({
+    days: [{ date: "2026-03-19", startKwh: 10320, endKwh: 10326, complete: true }],
+    samples: [],
+  });
+  const combinedSettings = {
+    ...settings,
+    enphase: {
+      url: "https://envoy.invalid",
+      certificateName: "envoy.local",
+      token: "not-a-jwt",
+    },
+  };
+  const monitor = new SolarMonitor(combinedSettings, store, log);
+
+  Object.assign(monitor, {
+    fetchVariables: async () =>
+      new Map([
+        ["/sys/livedata/pv_p", "1.1"],
+        ["/sys/livedata/pv_en", "10331.5"],
+        ["/sys/devices/meter/1/prodMdlNm", "PVS6M0400c"],
+        ["/sys/devices/meter/1/p3phsumKw", "-3.0"],
+      ]),
+    fetchEnphase: async () => ({
+      productionKw: 3.2,
+      lifetimeKwh: 28868.5,
+      panelCount: 12,
+      activePanels: 12,
+    }),
+  });
+
+  await monitor.poll();
+  const status = monitor.getStatus();
+  assert.equal(status.online, true);
+  assert.equal(status.error, undefined);
+  assert.equal(Number(status.productionKw?.toFixed(2)), 4.3);
+  assert.equal(status.lifetimeKwh, 39200);
+  assert.equal(status.houseMeterKw, -3);
+  assert.equal(status.panelCount, 12);
+  assert.equal(status.activePanels, 12);
+  assert.equal(status.arrays?.length, 2);
+  assert.equal(status.arrays?.[0].id, "sunpower");
+  assert.equal(status.arrays?.[1].id, "enphase");
+
+  // Enphase's first day starts in its own series without inflating SunPower's daily delta.
+  const persisted = store.read();
+  assert.equal(persisted?.enphaseDays?.length, 1);
+  assert.equal(persisted?.enphaseDays?.[0].startKwh, 28868.5);
+});
+
+test("stays online with partial error if one solar gateway fails", async () => {
+  const combinedSettings = {
+    ...settings,
+    enphase: {
+      url: "https://envoy.invalid",
+      certificateName: "envoy.local",
+      token: "not-a-jwt",
+    },
+  };
+  const monitor = new SolarMonitor(combinedSettings, createMemoryStore<SolarHistory>(), log);
+
+  Object.assign(monitor, {
+    fetchVariables: async () => {
+      throw new HttpStatusError(503);
+    },
+    fetchEnphase: async () => ({
+      productionKw: 2.5,
+      lifetimeKwh: 28870,
+      panelCount: 12,
+      activePanels: 10,
+    }),
+  });
+
+  await monitor.poll();
+  const status = monitor.getStatus();
+  assert.equal(status.online, true);
+  assert.equal(status.error, "SunPower: HTTP 503");
+  assert.equal(status.productionKw, 2.5);
+  assert.equal(status.arrays?.[0].online, false);
+  assert.equal(status.arrays?.[1].online, true);
+});
+
+test("combines daily energy across SunPower and Enphase by date", () => {
+  const combined = combineDays([
+    [
+      { date: "2026-03-19", startKwh: 100, endKwh: 106, complete: true },
+      { date: "2026-03-20", startKwh: 106, endKwh: 111.5, complete: true },
+    ],
+    [{ date: "2026-03-20", startKwh: 28800, endKwh: 28818.25, complete: false }],
+  ]);
+  assert.deepEqual(combined, [
+    { date: "2026-03-19", kwh: 6, complete: true },
+    { date: "2026-03-20", kwh: 23.75, complete: false },
+  ]);
+});
+
+test("alerts when Enphase JWT is expiring soon or expired", () => {
+  const makeJwt = (expSec: number) => {
+    const header = Buffer.from(JSON.stringify({ alg: "ES256" })).toString("base64url");
+    const payload = Buffer.from(JSON.stringify({ exp: expSec })).toString("base64url");
+    return `${header}.${payload}.sig`;
+  };
+  const nowMs = Date.parse("2027-12-01T00:00:00Z");
+  const in10Days = Math.floor(Date.parse("2027-12-11T00:00:00Z") / 1000);
+  const in60Days = Math.floor(Date.parse("2028-01-30T00:00:00Z") / 1000);
+  const expired = Math.floor(Date.parse("2027-11-25T00:00:00Z") / 1000);
+
+  assert.equal(enphaseTokenAlert(makeJwt(in60Days), { nowMs }), null);
+  assert.equal(
+    enphaseTokenAlert(makeJwt(in10Days), { nowMs }),
+    "Enphase IQ Gateway token expires in 10 days (2027-12-11).",
+  );
+  assert.equal(
+    enphaseTokenAlert(makeJwt(expired), { nowMs }),
+    "Enphase IQ Gateway token expired on 2027-11-25.",
+  );
 });

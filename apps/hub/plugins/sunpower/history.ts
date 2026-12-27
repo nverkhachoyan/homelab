@@ -1,4 +1,4 @@
-import type { SolarHistoryResponse } from "./types.js";
+import type { SolarHistoryDay, SolarHistoryResponse } from "./types.js";
 
 export interface SolarDay {
   date: string;
@@ -17,6 +17,7 @@ export interface SolarSample {
 
 export interface SolarHistory {
   days: SolarDay[];
+  enphaseDays?: SolarDay[];
   samples: SolarSample[];
 }
 
@@ -57,17 +58,38 @@ export function energyOn(days: SolarDay[], date: string): number | null {
   return day?.complete ? Math.max(0, day.endKwh - day.startKwh) : null;
 }
 
+export function combineDays(series: readonly (readonly SolarDay[])[]): SolarHistoryDay[] {
+  const byDate = new Map<string, { kwh: number; complete: boolean }>();
+  for (const days of series) {
+    for (const day of days) {
+      const kwh = Math.max(0, day.endKwh - day.startKwh);
+      const existing = byDate.get(day.date);
+      if (existing) {
+        existing.kwh += kwh;
+        existing.complete = existing.complete && day.complete;
+      } else {
+        byDate.set(day.date, { kwh, complete: day.complete });
+      }
+    }
+  }
+  return [...byDate.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .slice(-SUMMARY_DAYS)
+    .map(([date, { kwh, complete }]) => ({
+      date,
+      kwh: Number(kwh.toFixed(2)),
+      complete,
+    }));
+}
+
 export function summarizeHistory(history: SolarHistory, now: Date): SolarHistoryResponse {
   const today = localDate(now);
+  const series = history.enphaseDays?.length ? [history.days, history.enphaseDays] : [history.days];
   return {
     samples: history.samples
       .filter((sample) => localDate(new Date(sample.at)) === today)
       .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
       .map(({ at, productionKw, houseMeterKw }) => ({ at, productionKw, houseMeterKw })),
-    days: history.days.slice(-SUMMARY_DAYS).map(({ date, startKwh, endKwh, complete }) => ({
-      date,
-      kwh: Math.max(0, Number((endKwh - startKwh).toFixed(2))),
-      complete,
-    })),
+    days: combineDays(series),
   };
 }

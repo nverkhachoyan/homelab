@@ -8,7 +8,12 @@ import {
   Tile,
   usePolling,
 } from "../../web/sdk";
-import type { SolarHistoryDay, SolarHistoryResponse, SolarStatus } from "./types.js";
+import type {
+  SolarArrayStatus,
+  SolarHistoryDay,
+  SolarHistoryResponse,
+  SolarStatus,
+} from "./types.js";
 import "./sunpower.css";
 
 const GRID_DEADBAND_KW = 0.05;
@@ -142,6 +147,30 @@ function DailyTotals({ days }: { days: SolarHistoryDay[] }) {
   );
 }
 
+function ArrayRow({ array }: { array: SolarArrayStatus }) {
+  const details = [
+    array.todayKwh !== null ? `${formatKwh(array.todayKwh)} today` : null,
+    array.lifetimeKwh !== null ? formatKwh(array.lifetimeKwh) : null,
+    array.panelCount > 0 ? `${array.activePanels}/${array.panelCount} panels` : "0 panels",
+  ].filter((part): part is string => part !== null);
+
+  return (
+    <div className="feed-item">
+      <div className="feed-main">
+        <span className="feed-text">{array.name}</span>
+        <span className="feed-meta">{array.error ?? details.join(" · ")}</span>
+      </div>
+      {!array.online ? (
+        <Badge tone="err">Offline</Badge>
+      ) : (
+        <Badge tone={array.activePanels > 0 ? "ok" : "muted"}>
+          {array.productionKw === null ? "—" : `${array.productionKw.toFixed(1)} kW`}
+        </Badge>
+      )}
+    </div>
+  );
+}
+
 const getStatus = () => pluginApi("sunpower").get<SolarStatus>("status");
 const getHistory = () => pluginApi("sunpower").get<SolarHistoryResponse>("history");
 
@@ -202,6 +231,16 @@ function SolarCard() {
               : "No panels reporting yet"}
             {data.updatedAt && ` · Updated ${formatTimeAgo(data.updatedAt)}`}
           </div>
+          {data.arrays && data.arrays.length > 1 && (
+            <div className="subsection">
+              <span className="sub-label">Arrays</span>
+              <div className="feed-list">
+                {data.arrays.map((array) => (
+                  <ArrayRow key={array.id} array={array} />
+                ))}
+              </div>
+            </div>
+          )}
         </>
       ) : (
         !error && !data?.error && <p className="empty">Waiting for the first solar reading…</p>
