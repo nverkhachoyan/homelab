@@ -8,9 +8,11 @@ import { z } from "zod";
 import { ActivityLog } from "./activity.js";
 import { createApp } from "./app.js";
 import { parseConfig } from "./config.js";
+import { type AuthStore, MemoryAuthStore } from "./db/auth-store.js";
 import { EventBus, type EventListener, type HubEvents } from "./events.js";
 import { defineTool } from "./mcp/rpc.js";
 import { Notifier } from "./notifier.js";
+import type { OidcClient } from "./oidc.js";
 import type { PluginParts } from "./plugin.js";
 import { PluginHost } from "./plugin-host.js";
 import { createMemoryStore } from "./store.js";
@@ -38,6 +40,8 @@ interface SetupOptions {
   authYaml?: string;
   events?: EventBus;
   activity?: ActivityLog;
+  authStore?: AuthStore;
+  oidcClient?: OidcClient;
 }
 
 async function setup({
@@ -51,6 +55,8 @@ async function setup({
   authYaml = "apiToken: secret",
   events = new EventBus(),
   activity,
+  authStore,
+  oidcClient,
 }: SetupOptions = {}) {
   const { hub: config } = parseConfig(`
 ${authYaml}
@@ -86,6 +92,8 @@ links:
     notifier,
     activity,
     events,
+    authStore,
+    oidcClient,
     isMqttConnected: () => mqttConnected,
     isShuttingDown,
     systemAlerts,
@@ -636,5 +644,168 @@ test("serves filtered recent activity over HTTP and MCP", async () => {
   assert.deepEqual(
     parsed.events.map((e) => e.title),
     ["Person on front"],
+  );
+});
+
+test("supports Pocket ID OIDC web login, cookie sessions, CSRF protection, and mobile exchange", async (t) => {
+  const webDir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-oidc-web-"));
+  t.after(() => fs.rmSync(webDir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(webDir, "index.html"), "<!doctype html><title>Hub</title>");
+
+  const authStore = new MemoryAuthStore();
+  let lastAuthParams: { state: string; nonce: string } | undefined;
+  const oidcClient: OidcClient = {
+    async buildAuthorizationUrl({ state, nonce, redirectUri }) {
+      lastAuthParams = { state, nonce };
+      return `https://auth.example.com/authorize?state=${state}&redirect_uri=${encodeURIComponent(redirectUri)}`;
+    },
+    async exchangeCode({ code, expectedNonce }) {
+      assert.equal(code, "provider-code");
+      assert.equal(expectedNonce, lastAuthParams?.nonce);
+      return {
+        sub: "pocket-user-1",
+        email: "family@example.com",
+        name: "Family Member",
+        role: "member",
+      };
+    },
+  };
+
+  const controllable: PluginParts = {
+    routes(app) {
+      app.post("/toggle", (c) => c.json({ ok: true }));
+    },
+  };
+
+  const { app } = await setup({
+    webDir,
+    plugins: { lamp: controllable },
+    authStore,
+    oidcClient,
+    authYaml: `
+tokens:
+  notify:
+    token: tok-notify
+    scopes: [notify, mcp]
+database:
+  url: postgres://hub:pw@postgres:5432/hub
+oidc:
+  issuer: https://auth.example.com
+  clientId: hub-client
+  clientSecret: hub-secret
+  publicUrl: https://hub.example.com
+`,
+  });
+
+  // Unauthenticated SPA shell renders publicly when OIDC is enabled, while /api/status returns 401.
+  assert.equal((await app.request("/")).status, 200);
+  assert.equal((await app.request("/api/status")).status, 401);
+  assert.deepEqual(await (await app.request("/api/auth/me")).json(), {
+    authenticated: false,
+    oidcEnabled: true,
+  });
+
+  // Web login -> callback -> cookie session.
+  const loginRes = await app.request("/api/auth/login?returnTo=/%23devices");
+  assert.equal(loginRes.status, 302);
+  const txCookie = (loginRes.headers.get("set-cookie") ?? "").split(";")[0];
+  assert.ok(txCookie.startsWith("hub_oidc_tx="));
+  assert.ok(lastAuthParams);
+
+  const cbRes = await app.request(
+    `/api/auth/callback?code=provider-code&state=${lastAuthParams.state}`,
+    {
+      headers: {
+        cookie: txCookie,
+        "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1",
+      },
+    },
+  );
+  assert.equal(cbRes.status, 302);
+  assert.equal(cbRes.headers.get("location"), "/#devices");
+  const setCookies = cbRes.headers.getSetCookie();
+  const sessionCookie = setCookies.find((item) => item.startsWith("hub_session="))?.split(";")[0];
+  assert.ok(sessionCookie);
+
+  // Authenticated GET + mutation with matching Origin succeed for member role.
+  const statusRes = await app.request("/api/status", { headers: { cookie: sessionCookie } });
+  assert.equal(statusRes.status, 200);
+  const status = (await statusRes.json()) as HubStatus;
+  assert.equal(status.user?.name, "Family Member");
+  assert.equal(status.user?.role, "member");
+
+  const okToggle = await app.request("/api/plugins/lamp/toggle", {
+    method: "POST",
+    headers: { cookie: sessionCookie, origin: "https://hub.example.com" },
+  });
+  assert.equal(okToggle.status, 200);
+
+  // Cross-site POST with cookie is rejected by CSRF protection.
+  const badCsrf = await app.request("/api/plugins/lamp/toggle", {
+    method: "POST",
+    headers: { cookie: sessionCookie, origin: "https://evil.example.com" },
+  });
+  assert.equal(badCsrf.status, 403);
+
+  // Sessions list includes current device; logout revokes it immediately.
+  const sessionsBody = (await (
+    await app.request("/api/auth/sessions", { headers: { cookie: sessionCookie } })
+  ).json()) as { sessions: Array<{ id: string; deviceName?: string; current: boolean }> };
+  assert.equal(sessionsBody.sessions.length, 1);
+  assert.equal(sessionsBody.sessions[0].deviceName, "Safari on iPhone");
+  assert.equal(sessionsBody.sessions[0].current, true);
+
+  const logoutRes = await app.request("/api/auth/logout", {
+    method: "POST",
+    headers: { cookie: sessionCookie, origin: "https://hub.example.com" },
+  });
+  assert.equal(logoutRes.status, 200);
+  assert.equal(
+    (await app.request("/api/status", { headers: { cookie: sessionCookie } })).status,
+    401,
+  );
+
+  // Mobile OIDC handoff flow -> /api/auth/exchange -> Bearer session token.
+  const mobileLogin = await app.request("/api/auth/login?redirectUri=hub%3A%2F%2Fauth%2Fcallback");
+  assert.equal(mobileLogin.status, 302);
+  const mobileTxCookie = (mobileLogin.headers.get("set-cookie") ?? "").split(";")[0];
+  const mobileCb = await app.request(
+    `/api/auth/callback?code=provider-code&state=${lastAuthParams.state}`,
+    { headers: { cookie: mobileTxCookie } },
+  );
+  assert.equal(mobileCb.status, 302);
+  const handoffUrl = new URL(mobileCb.headers.get("location") ?? "");
+  assert.equal(handoffUrl.protocol, "hub:");
+  const handoffCode = handoffUrl.searchParams.get("code");
+  assert.ok(handoffCode);
+
+  const exchangeRes = await app.request("/api/auth/exchange", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code: handoffCode, deviceName: "Nver's iPhone" }),
+  });
+  assert.equal(exchangeRes.status, 200);
+  const exchanged = (await exchangeRes.json()) as { token: string; user: { name: string } };
+  assert.equal(exchanged.user.name, "Family Member");
+
+  // Reusing handoff code fails; using exchanged Bearer session token succeeds.
+  assert.equal(
+    (
+      await app.request("/api/auth/exchange", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ code: handoffCode }),
+      })
+    ).status,
+    401,
+  );
+  assert.equal(
+    (
+      await app.request("/api/plugins/lamp/toggle", {
+        method: "POST",
+        headers: { authorization: `Bearer ${exchanged.token}` },
+      })
+    ).status,
+    200,
   );
 });

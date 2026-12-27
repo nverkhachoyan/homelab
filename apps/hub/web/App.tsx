@@ -1,12 +1,14 @@
-import { useEffect } from "react";
-import { hubApi } from "./api";
+import { useCallback, useEffect, useState } from "react";
+import type { AuthMeResponse } from "../server/types.js";
+import { authApi, hubApi } from "./api";
 import { AlertBanners } from "./components/AlertBanners";
 import { Header } from "./components/Header";
+import { LoginScreen } from "./components/LoginScreen";
 import { SectionView } from "./components/SectionView";
 import { type SectionHealth, Sidebar } from "./components/Sidebar";
 import { useHash } from "./hooks/useHash";
 import { HubContext } from "./hooks/useHub";
-import { usePolling, useRefreshAll } from "./hooks/usePolling";
+import { RefreshProvider, usePolling, useRefreshAll } from "./hooks/usePolling";
 import { useTheme } from "./hooks/useTheme";
 import { findPluginSection } from "./plugin";
 import { SECTIONS, type SectionId, sectionUrl } from "./sections";
@@ -19,7 +21,12 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
 }
 
-export function App() {
+interface HubShellProps {
+  auth: AuthMeResponse;
+  onSignedOut(): void;
+}
+
+function HubShell({ auth, onSignedOut }: HubShellProps) {
   const { data: status, error, loading } = usePolling(hubApi.getStatus, REFRESH_MS);
   const refreshAll = useRefreshAll();
   const { preference: theme, cycleTheme } = useTheme();
@@ -56,6 +63,17 @@ export function App() {
     window.scrollTo(0, 0);
   }, [current.id]);
 
+  // If a session is revoked from another device, drop back to the sign-in screen.
+  useEffect(() => {
+    if (error !== "unauthorized") return;
+    void authApi
+      .getMe()
+      .then((next) => {
+        if (!next.authenticated) onSignedOut();
+      })
+      .catch(() => {});
+  }, [error, onSignedOut]);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey || isEditableTarget(event.target)) return;
@@ -91,6 +109,9 @@ export function App() {
           refreshing={loading}
           theme={theme}
           onCycleTheme={cycleTheme}
+          user={status?.user ?? auth.user}
+          oidcEnabled={auth.oidcEnabled}
+          onSignedOut={onSignedOut}
         />
         {status && (
           <HubContext value={status}>
@@ -100,5 +121,46 @@ export function App() {
         )}
       </div>
     </div>
+  );
+}
+
+export function App() {
+  const [auth, setAuth] = useState<AuthMeResponse | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void authApi
+      .getMe()
+      .then((me) => {
+        if (active) setAuth(me);
+      })
+      .catch(() => {
+        if (active) setAuth({ authenticated: false, oidcEnabled: false });
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSignedOut = useCallback(() => {
+    setAuth((prev) => ({ authenticated: false, oidcEnabled: prev?.oidcEnabled ?? true }));
+  }, []);
+
+  if (!auth) {
+    return (
+      <main className="login-shell">
+        <p className="empty">Loading…</p>
+      </main>
+    );
+  }
+
+  if (!auth.authenticated) {
+    return <LoginScreen oidcEnabled={auth.oidcEnabled} />;
+  }
+
+  return (
+    <RefreshProvider>
+      <HubShell auth={auth} onSignedOut={handleSignedOut} />
+    </RefreshProvider>
   );
 }

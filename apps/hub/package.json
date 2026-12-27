@@ -20,12 +20,14 @@
     "hono": "^4.7.10",
     "jose": "^6.0.11",
     "mqtt": "^5.13.0",
+    "pg": "^8.23.1",
     "yaml": "^2.8.0",
     "zod": "^4.1.0"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",
     "@types/node": "^22.15.29",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
     "@vitejs/plugin-react": "^4.4.1",

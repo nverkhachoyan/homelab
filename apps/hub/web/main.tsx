@@ -1,7 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import { RefreshProvider } from "./hooks/usePolling";
 import { ToastProvider } from "./hooks/useToast";
 import "./styles/base.css";
 import "./styles/layout.css";
@@ -14,9 +13,7 @@ if (!root) throw new Error("Missing #root element");
 createRoot(root).render(
   <StrictMode>
     <ToastProvider>
-      <RefreshProvider>
-        <App />
-      </RefreshProvider>
+      <App />
     </ToastProvider>
   </StrictMode>,
 );

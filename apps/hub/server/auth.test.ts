@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
-import { createAuthenticator, hasScope } from "./auth.js";
+import { checkCookieCsrf, createAuthenticator, hasScope, SESSION_COOKIE_NAME } from "./auth.js";
+import { MemoryAuthStore } from "./db/auth-store.js";
 
 const apiToken = "secret-token";
 const cloudflareAccess = { teamDomain: "team.example.com", audience: "hub-audience" };
@@ -65,6 +66,7 @@ test("accepts the API token, whatever the case of the header name", async (t) =>
     assert.deepStrictEqual(await authenticate(new Headers({ [name]: `Bearer ${apiToken}` })), {
       ok: true,
       scopes: ["admin"],
+      method: "token",
     });
   }
 });
@@ -99,6 +101,7 @@ test("accepts a Cloudflare Access JWT and takes the email from its claim", async
     ok: true,
     email: "user@example.com",
     scopes: ["admin"],
+    method: "cloudflare",
   });
   assert.deepEqual(requested, [`${issuer}/cdn-cgi/access/certs`]);
 });
@@ -108,13 +111,19 @@ test("falls back to the email header when the JWT has no email claim", async (t)
   mockCerts(t);
   const authenticate = createAuthenticator({ apiToken, cloudflareAccess });
   const headers = new Headers({ "cf-access-jwt-assertion": await signToken({ claims: {} }) });
-  assert.deepEqual(await authenticate(headers), { ok: true, email: undefined, scopes: ["admin"] });
+  assert.deepEqual(await authenticate(headers), {
+    ok: true,
+    email: undefined,
+    scopes: ["admin"],
+    method: "cloudflare",
+  });
 
   headers.set("cf-access-authenticated-user-email", "header@example.com");
   assert.deepEqual(await authenticate(headers), {
     ok: true,
     email: "header@example.com",
     scopes: ["admin"],
+    method: "cloudflare",
   });
 });
 
@@ -157,7 +166,13 @@ test("ignores Access headers when Cloudflare Access is not configured", async (t
 
 test("bypasses auth only when asked to outside production", async (t) => {
   const authenticate = createAuthenticator({ apiToken });
-  const bypassed = { ok: true, email: "dev@localhost", scopes: ["admin"] };
+  const bypassed = {
+    ok: true,
+    email: "dev@localhost",
+    user: { id: "dev", email: "dev@localhost", name: "Developer", role: "admin" },
+    scopes: ["admin"],
+    method: "dev",
+  };
   const cases = [
     { env: { DEV_BYPASS_AUTH: "true" }, expected: bypassed },
     { env: { DEV_BYPASS_AUTH: "true", NODE_ENV: "development" }, expected: bypassed },
@@ -186,14 +201,17 @@ test("matches named scoped tokens alongside legacy apiToken", async (t) => {
   assert.deepEqual(await authenticate(new Headers({ authorization: "Bearer notify-tok" })), {
     ok: true,
     scopes: ["notify", "mcp"],
+    method: "token",
   });
   assert.deepEqual(await authenticate(new Headers({ authorization: "Bearer reader-tok" })), {
     ok: true,
     scopes: ["read"],
+    method: "token",
   });
   assert.deepEqual(await authenticate(new Headers({ authorization: `Bearer ${apiToken}` })), {
     ok: true,
     scopes: ["admin"],
+    method: "token",
   });
   assert.deepEqual(await authenticate(new Headers({ authorization: "Bearer unknown-tok" })), {
     ok: false,
@@ -209,4 +227,84 @@ test("checks scopes with admin granting full access", () => {
   assert.equal(hasScope(["admin"], "admin"), true);
   assert.equal(hasScope([], "read"), false);
   assert.equal(hasScope(undefined, "read"), false);
+});
+
+test("authenticates database cookie and bearer sessions and validates CSRF origins", async (t) => {
+  setEnv(t);
+  const store = new MemoryAuthStore();
+  const member = await store.upsertUserFromOidc({
+    sub: "sub-member",
+    email: "family@example.com",
+    name: "Family",
+    role: "member",
+  });
+  const cookieSession = await store.createSession({
+    userId: member.id,
+    kind: "cookie",
+    ttlMs: 3_600_000,
+  });
+  const bearerSession = await store.createSession({
+    userId: member.id,
+    kind: "bearer",
+    ttlMs: 3_600_000,
+  });
+
+  const authenticate = createAuthenticator({ apiToken }, store);
+
+  const cookieAuth = await authenticate(
+    new Headers({ cookie: `${SESSION_COOKIE_NAME}=${cookieSession.token}` }),
+  );
+  assert.equal(cookieAuth.ok, true);
+  assert.equal(cookieAuth.method, "cookie");
+  assert.equal(cookieAuth.user?.role, "member");
+  assert.deepEqual(cookieAuth.scopes, ["read", "control", "notify"]);
+
+  // Cookie token cannot be presented as Bearer session.
+  assert.deepEqual(
+    await authenticate(new Headers({ authorization: `Bearer ${cookieSession.token}` })),
+    { ok: false },
+  );
+
+  const bearerAuth = await authenticate(
+    new Headers({ authorization: `Bearer ${bearerSession.token}` }),
+  );
+  assert.equal(bearerAuth.ok, true);
+  assert.equal(bearerAuth.method, "bearer-session");
+  assert.equal(bearerAuth.sessionId, bearerSession.sessionId);
+
+  const oidc = { publicUrl: "https://hub.example.com" };
+  assert.equal(
+    checkCookieCsrf(
+      new Request("https://hub.example.com/api/test", {
+        method: "POST",
+        headers: { origin: "https://hub.example.com" },
+      }),
+      oidc,
+    ),
+    true,
+  );
+  assert.equal(
+    checkCookieCsrf(
+      new Request("https://hub.example.com/api/test", {
+        method: "POST",
+        headers: { origin: "https://evil.example.com" },
+      }),
+      oidc,
+    ),
+    false,
+  );
+  assert.equal(
+    checkCookieCsrf(
+      new Request("https://hub.example.com/api/test", {
+        method: "POST",
+        headers: { "sec-fetch-site": "same-origin" },
+      }),
+      oidc,
+    ),
+    true,
+  );
+  assert.equal(
+    checkCookieCsrf(new Request("https://hub.example.com/api/test", { method: "POST" }), oidc),
+    false,
+  );
 });

@@ -1,7 +1,8 @@
 import { Monitor, Moon, RefreshCw, Sun } from "lucide-react";
-import type { HubStatus } from "../../server/types.js";
+import type { AuthUser, HubStatus } from "../../server/types.js";
 import { useRefreshAll } from "../hooks/usePolling";
 import type { ThemePreference } from "../hooks/useTheme";
+import { AccountMenu } from "./AccountMenu";
 import { Badge } from "./Badge";
 
 interface HeaderProps {
@@ -11,6 +12,9 @@ interface HeaderProps {
   refreshing: boolean;
   theme: ThemePreference;
   onCycleTheme(): void;
+  user?: AuthUser;
+  oidcEnabled: boolean;
+  onSignedOut(): void;
 }
 
 const THEME_LABELS: Record<ThemePreference, string> = {
@@ -26,7 +30,17 @@ function ThemeIcon({ theme }: { theme: ThemePreference }) {
 }
 
 /** Shows only what needs attention. The System page lists every connection. */
-export function Header({ title, status, error, refreshing, theme, onCycleTheme }: HeaderProps) {
+export function Header({
+  title,
+  status,
+  error,
+  refreshing,
+  theme,
+  onCycleTheme,
+  user,
+  oidcEnabled,
+  onSignedOut,
+}: HeaderProps) {
   const refreshAll = useRefreshAll();
   return (
     <header className="topbar">
@@ -71,6 +85,7 @@ export function Header({ title, status, error, refreshing, theme, onCycleTheme }
         >
           <RefreshCw size={16} className={refreshing ? "spin" : ""} />
         </button>
+        {user && <AccountMenu user={user} oidcEnabled={oidcEnabled} onSignedOut={onSignedOut} />}
       </div>
     </header>
   );

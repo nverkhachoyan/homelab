@@ -5,6 +5,9 @@ import { ActivityLog, notificationToActivity } from "./activity.js";
 import { collectHubAlerts, createApp } from "./app.js";
 import { createCertMonitor } from "./certs.js";
 import { loadConfig } from "./config.js";
+import { PostgresAuthStore } from "./db/auth-store.js";
+import { createDbPool, type DbPool } from "./db/client.js";
+import { runMigrations } from "./db/migrations.js";
 import { EventBus } from "./events.js";
 import { MqttConnection } from "./mqtt.js";
 import { Notifier } from "./notifier.js";
@@ -14,7 +17,27 @@ import { isInQuietHours } from "./quiet-hours.js";
 import { createFileStore } from "./store.js";
 import type { ActivityEntry, NotificationLogEntry } from "./types.js";
 
+const PRUNE_INTERVAL_MS = 6 * 60 * 60_000;
+
 const { hub: config, plugins } = loadConfig(process.env.HUB_CONFIG ?? "hub.yaml");
+
+let db: DbPool | undefined;
+let authStore: PostgresAuthStore | undefined;
+let pruneTimer: ReturnType<typeof setInterval> | undefined;
+
+if (config.database) {
+  db = createDbPool(config.database.url);
+  await runMigrations(db);
+  authStore = new PostgresAuthStore(db);
+  await authStore.pruneExpired();
+  pruneTimer = setInterval(() => {
+    void authStore?.pruneExpired().catch((err) => {
+      console.warn("[db] failed pruning expired auth rows:", err);
+    });
+  }, PRUNE_INTERVAL_MS);
+  pruneTimer.unref?.();
+}
+
 const mqtt = config.mqtt ? new MqttConnection(config.mqtt) : null;
 const events = new EventBus();
 const push = config.push ? createPushSink(config.push) : undefined;
@@ -68,6 +91,7 @@ const app = createApp({
   notifier,
   activity,
   events,
+  authStore,
   isMqttConnected: () => mqtt?.connected ?? null,
   isShuttingDown: () => shuttingDown,
   systemAlerts,
@@ -87,21 +111,21 @@ function shutdown(signal: string) {
   shuttingDown = true;
   console.log(`[hub] received ${signal}, shutting down`);
   events.emit("shutdown", {});
-  const stopServices = () => {
+  const stopServices = async () => {
+    clearInterval(pruneTimer);
     alertWatcher?.stop();
     host.stop();
     mqtt?.stop();
+    await db?.close();
   };
   const forceExit = setTimeout(() => {
     console.error("[hub] forced exit after shutdown timeout");
-    stopServices();
-    process.exit(1);
+    void stopServices().finally(() => process.exit(1));
   }, SHUTDOWN_TIMEOUT_MS);
   forceExit.unref();
   server.close(() => {
     clearTimeout(forceExit);
-    stopServices();
-    process.exit(0);
+    void stopServices().finally(() => process.exit(0));
   });
   if ("closeIdleConnections" in server) server.closeIdleConnections();
 }

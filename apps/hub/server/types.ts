@@ -21,9 +21,38 @@ export interface HubLink {
   url: string;
 }
 
+export type UserRole = "admin" | "member";
+
+export interface AuthUser {
+  id: string;
+  email?: string;
+  name: string;
+  role: UserRole;
+}
+
+export type SessionKind = "cookie" | "bearer";
+
+export interface AuthSessionSummary {
+  id: string;
+  kind: SessionKind;
+  deviceName?: string;
+  createdAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+  current: boolean;
+}
+
+export interface AuthMeResponse {
+  authenticated: boolean;
+  oidcEnabled: boolean;
+  user?: AuthUser;
+  sessionId?: string;
+}
+
 export interface HubStatus {
   title: string;
   userEmail?: string;
+  user?: AuthUser;
   uptimeSeconds: number;
   quietHours: { range: string; active: boolean };
   mqttConnected: boolean | null;

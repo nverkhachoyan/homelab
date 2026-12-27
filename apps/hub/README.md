@@ -35,11 +35,21 @@ docker run -p 8080:8080 --env-file secrets.env \
 
 Set `dataDir: /data` there. The data folder must be writable by user 1000.
 
-Every request (except `/healthz`) needs `Authorization: Bearer <token>` or a Cloudflare Access
-sign-in. Configure either a single full-access `apiToken` or named scoped `tokens` (`notify` for
-`/speak` and `/announce`, `mcp` for `/mcp` and all MCP tools including speech tools, `read` for
-`GET /api/*` and the dashboard, `admin` for everything; Cloudflare Access sessions have full
-access). For local work, `DEV_BYPASS_AUTH=true pnpm start` turns auth off (and uses a dev-safe MQTT
+Every request (except `/healthz`, `/api/auth/*`, and the SPA shell when OIDC is enabled) requires
+one of:
+
+- **Pocket ID / OIDC passkey sign-in** (when `database:` and `oidc:` are configured): standard
+  Authorization Code + PKCE flow via `/api/auth/login` → `/api/auth/callback`, backed by PostgreSQL
+  `users` and sliding `sessions` tables (`HttpOnly; SameSite=Lax` cookie for web, with `Origin` /
+  `Sec-Fetch-Site` CSRF protection). For a native mobile (Expo) client, pass
+  `?redirectUri=hub://auth/callback` to `/api/auth/login` and exchange the returned single-use
+  handoff code at `POST /api/auth/exchange` for a long-lived `Bearer` session token.
+- **Scoped Bearer tokens**: configure either a single full-access `apiToken` or named scoped
+  `tokens` (`notify` for `/speak` and `/announce`, `mcp` for `/mcp` and all MCP tools including
+  speech tools, `read` for `GET /api/*`, `control` for mutating `/api/*`, `admin` for everything).
+- **Cloudflare Access** (optional / transitional): verified via `Cf-Access-Jwt-Assertion`.
+
+For local work, `DEV_BYPASS_AUTH=true pnpm start` turns auth off (and uses a dev-safe MQTT
 `clientId`, also overridable via `MQTT_CLIENT_ID`), and `pnpm dev:web` serves the dashboard with
 live reload.
 

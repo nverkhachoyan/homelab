@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 
-export const AUTH_SCOPES = ["notify", "mcp", "read", "admin"] as const;
+export const AUTH_SCOPES = ["notify", "mcp", "read", "control", "admin"] as const;
 export type AuthScope = (typeof AUTH_SCOPES)[number];
 
 const tokenEntrySchema = z.strictObject({
@@ -25,6 +25,20 @@ const pushSchema = z.discriminatedUnion("type", [
   }),
 ]);
 
+const databaseSchema = z.strictObject({
+  url: z.string().min(1),
+});
+
+const oidcSchema = z.strictObject({
+  issuer: z.url(),
+  clientId: z.string().min(1),
+  clientSecret: z.string().min(1),
+  publicUrl: z.url(),
+  adminGroup: z.string().min(1).default("admin"),
+  sessionTtlDays: z.number().int().min(1).max(365).default(60),
+  mobileRedirectSchemes: z.array(z.string().regex(/^[a-z][a-z0-9+.-]*$/i)).default(["hub"]),
+});
+
 const configSchema = z
   .strictObject({
     title: z.string().default("Homelab Hub"),
@@ -46,14 +60,23 @@ const configSchema = z
       })
       .optional(),
     cloudflareAccess: z.strictObject({ teamDomain: z.string(), audience: z.string() }).optional(),
+    database: databaseSchema.optional(),
+    oidc: oidcSchema.optional(),
     push: pushSchema.optional(),
   })
   .refine(
-    (config) => Boolean(config.apiToken || (config.tokens && Object.keys(config.tokens).length)),
-    { message: "configure apiToken or at least one token under tokens" },
-  );
+    (config) =>
+      Boolean(
+        config.apiToken || (config.tokens && Object.keys(config.tokens).length) || config.oidc,
+      ),
+    { message: "configure apiToken, tokens, or oidc" },
+  )
+  .refine((config) => !config.oidc || Boolean(config.database), {
+    message: "configure database when oidc is enabled",
+  });
 
 export type HubConfig = z.output<typeof configSchema>;
+export type OidcConfig = z.output<typeof oidcSchema>;
 
 export interface LoadedConfig {
   hub: HubConfig;

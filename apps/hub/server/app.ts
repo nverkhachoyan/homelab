@@ -5,20 +5,25 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import type { ActivityLog } from "./activity.js";
-import { createAuthenticator, hasScope } from "./auth.js";
+import { type AuthMethod, checkCookieCsrf, createAuthenticator, hasScope } from "./auth.js";
+import { createAuthRoutes } from "./auth-routes.js";
 import type { AuthScope, HubConfig } from "./config.js";
+import type { AuthStore } from "./db/auth-store.js";
 import type { EventBus, HubEvents } from "./events.js";
 import { errorResponse, readBody } from "./http.js";
 import { createActivityTools } from "./mcp/activity-tools.js";
 import { createMcpRoutes } from "./mcp/routes.js";
 import { createSpeechTools } from "./mcp/speech-tools.js";
 import type { Notifier } from "./notifier.js";
+import type { OidcClient } from "./oidc.js";
 import type { PluginHost } from "./plugin-host.js";
 import { isInQuietHours } from "./quiet-hours.js";
-import type { ActivityCategory, HubAlert, HubStatus, NotifyMode } from "./types.js";
+import type { ActivityCategory, AuthUser, HubAlert, HubStatus, NotifyMode } from "./types.js";
 
 /** Keeps proxies and tunnels from dropping an event stream that is quiet. */
 const HEARTBEAT_MS = 25_000;
+
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 const notifySchema = z.object({
   message: z.string().trim().min(1),
@@ -28,7 +33,10 @@ const notifySchema = z.object({
 
 interface AppVariables {
   userEmail?: string;
+  user?: AuthUser;
   scopes: readonly AuthScope[];
+  authMethod?: AuthMethod;
+  sessionId?: string;
 }
 
 interface AppOptions {
@@ -37,6 +45,8 @@ interface AppOptions {
   notifier: Notifier;
   activity?: ActivityLog;
   events?: EventBus;
+  authStore?: AuthStore;
+  oidcClient?: OidcClient;
   isMqttConnected(): boolean | null;
   isShuttingDown?(): boolean;
   systemAlerts?(): HubAlert[];
@@ -67,35 +77,65 @@ export function createApp({
   notifier,
   activity,
   events,
+  authStore,
+  oidcClient,
   isMqttConnected,
   isShuttingDown,
   systemAlerts,
   webDir,
 }: AppOptions) {
   const app = new Hono<{ Variables: AppVariables }>();
-  const authenticate = createAuthenticator(config);
+  const authenticate = createAuthenticator(config, authStore);
   const startedAtMs = Date.now();
   const { title, links, quietHours } = config;
+  const oidcEnabled = Boolean(config.oidc && authStore);
 
   app.onError(errorResponse);
   app.get("/healthz", (c) =>
     isShuttingDown?.() ? c.json({ status: "shutting_down" }, 503) : c.json({ status: "ok" }),
   );
 
-  app.use("*", async (c, next) => {
+  app.route(
+    "/api/auth",
+    createAuthRoutes({ oidc: config.oidc, oidcClient, authStore, authenticate }),
+  );
+
+  const requireAuth: MiddlewareHandler<{ Variables: AppVariables }> = async (c, next) => {
     const auth = await authenticate(c.req.raw.headers);
     if (!auth.ok) {
       console.warn(`[http] rejected unauthenticated ${c.req.method} ${c.req.path}`);
       return c.json({ error: "unauthorized" }, 401);
     }
+    if (
+      auth.method === "cookie" &&
+      !SAFE_METHODS.has(c.req.method) &&
+      !checkCookieCsrf(c.req.raw, config.oidc)
+    ) {
+      console.warn(`[http] rejected CSRF check for ${c.req.method} ${c.req.path}`);
+      return c.json({ error: "csrf check failed" }, 403);
+    }
     c.set("userEmail", auth.email);
+    c.set("user", auth.user);
     c.set("scopes", auth.scopes ?? []);
+    c.set("authMethod", auth.method);
+    c.set("sessionId", auth.sessionId);
     return next();
-  });
+  };
+
+  // When OIDC is disabled, gate everything (including static assets) behind auth as before.
+  // When OIDC is enabled, static SPA assets load publicly so unauthenticated users see the sign-in screen.
+  if (!oidcEnabled) {
+    app.use("*", requireAuth);
+  } else {
+    app.use("/api/*", requireAuth);
+    app.use("/speak", requireAuth);
+    app.use("/announce", requireAuth);
+    app.use("/mcp", requireAuth);
+  }
 
   app.use("/api/*", async (c, next) => {
     const required: AuthScope =
-      c.req.method === "GET" || c.req.method === "HEAD" ? "read" : "admin";
+      c.req.method === "GET" || c.req.method === "HEAD" ? "read" : "control";
     if (!hasScope(c.get("scopes"), required)) {
       console.warn(`[http] rejected insufficient scope for ${c.req.method} ${c.req.path}`);
       return c.json({ error: "forbidden" }, 403);
@@ -104,10 +144,12 @@ export function createApp({
   });
 
   app.get("/api/status", (c) => {
+    const user = c.get("user");
     const status: HubStatus = {
       title,
       links,
       userEmail: c.get("userEmail"),
+      ...(user ? { user } : {}),
       uptimeSeconds: Math.floor((Date.now() - startedAtMs) / 1000),
       quietHours: { range: quietHours, active: isInQuietHours(quietHours) },
       mqttConnected: isMqttConnected(),
@@ -191,7 +233,7 @@ export function createApp({
   const indexFile = path.join(webDir, "index.html");
   if (fs.existsSync(indexFile)) {
     const indexHtml = fs.readFileSync(indexFile, "utf8");
-    app.use("/*", requireScope("read"));
+    if (!oidcEnabled) app.use("/*", requireScope("read"));
     app.get("/", (c) => c.html(indexHtml));
     app.use("/*", serveStatic({ root: path.relative(process.cwd(), webDir) || "." }));
     app.get("*", (c) => c.html(indexHtml));

@@ -77,3 +77,31 @@ test("accepts optional ntfy and webhook push sinks", () => {
     /push/,
   );
 });
+
+test("validates database and oidc configuration", () => {
+  assert.throws(
+    () =>
+      parseConfig(`
+oidc:
+  issuer: https://auth.example.com
+  clientId: cid
+  clientSecret: csec
+  publicUrl: https://hub.example.com
+`),
+    /database/,
+  );
+
+  const { hub } = parseConfig(`
+database:
+  url: postgres://hub:pw@postgres:5432/hub
+oidc:
+  issuer: https://auth.example.com
+  clientId: cid
+  clientSecret: csec
+  publicUrl: https://hub.example.com
+`);
+  assert.equal(hub.database?.url, "postgres://hub:pw@postgres:5432/hub");
+  assert.equal(hub.oidc?.adminGroup, "admin");
+  assert.equal(hub.oidc?.sessionTtlDays, 60);
+  assert.deepEqual(hub.oidc?.mobileRedirectSchemes, ["hub"]);
+});
