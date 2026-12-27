@@ -62,6 +62,7 @@ go2rtc:
     candidates:
       - {{ ansible_host }}:8555
       - {{ frigate_tailscale_ip }}:8555
+      - stun:8555
 
 cameras:
   doorbell:

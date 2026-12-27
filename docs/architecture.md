@@ -7,7 +7,7 @@ Compact reference for the cluster layout, workloads, storage, and networking.
 Five-node Proxmox cluster (`zeus` `.11`, `poseidon` `.12`, `athena` `.13`, `hera` `.14`, `apollo` `.15` on `192.168.1.0/24`) managed via OpenTofu (`proxmox/`) and Ansible (`proxmox/ansible/`):
 
 - **`zeus` (`192.168.1.11`)**: `k3s-server-01` (`192.168.1.21`, 4 vCPU, 16 GB RAM, Intel GVT-g vGPU `i915-GVTg_V5_4` for Quick Sync), NUT UPS server, and `pfsense` (retired and powered off after moving to the UniFi Dream Router 7).
-- **`poseidon` (`192.168.1.12`)**: `frigate` NVR VM (`192.168.1.22`, whole-iGPU passthrough for OpenVINO detection, doorbell webhook + face recognition, accessible over Tailscale).
+- **`poseidon` (`192.168.1.12`)**: `frigate` NVR VM (`192.168.1.22`, whole-iGPU passthrough for OpenVINO detection, doorbell webhook + face recognition, accessible at `frigate.nverk.me` via Cloudflare Tunnel + Access Service Token with direct TCP/UDP `8555` port forward + `stun:8555` for remote WebRTC/two-way talk, and over Tailscale).
 - **`hera` (`192.168.1.14`)**: `akademos` general VM (`192.168.1.23`).
 - **`apollo` (`192.168.1.15`)**: `home-assistant` VM (retired and powered off as a temporary fallback).
 
@@ -79,6 +79,7 @@ Proxmox Backup Server runs on `athena` (`https://192.168.1.13:8007`) with a 110 
 | `radarr.nverk.me`, `sonarr.nverk.me`, `prowlarr.nverk.me` | `*arr` stack | Media management |
 | `notify.nverk.me`, `hub.nverk.me` | `homelab-hub` | Pocket ID OIDC passkey login + Postgres sliding sessions (`HttpOnly` cookie for web, `Bearer` session via `/api/auth/exchange` for future Expo mobile app), plus scoped Bearer token (`NOTIFY_API_TOKEN`: `notify`, `mcp`), except `/healthz` |
 | `auth.nverk.me` | `pocket-id` | Passkey-only, invite-only OIDC identity provider backed by PostgreSQL |
+| `frigate.nverk.me` | Frigate VM (`192.168.1.22:8971`) | Cloudflare Tunnel + Access Service Token (`Service Auth`) for Fregata iOS app; TCP/UDP `8555` forwarded on Dream Router 7 for remote WebRTC + two-way doorbell talk |
 | `ntfy.nverk.me` | `ntfy` | Private push notifications (`deny-all`, auth via `NTFY_TOKEN` or `admin` login; iOS APNs wake-ups via `ntfy.sh`) |
 | `192.168.1.21:31883` (LAN) | Mosquitto | Frigate MQTT ingest |
 | `kubectl -n media port-forward svc/decypharr 8282:8282` | Decypharr | Cluster-internal UI |
