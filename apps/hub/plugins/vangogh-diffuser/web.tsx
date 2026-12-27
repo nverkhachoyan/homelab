@@ -1,5 +1,5 @@
 import { Wind } from "lucide-react";
-import { Badge, Card, type PluginUi, Tile, usePolling } from "../../web/sdk";
+import { Badge, Card, CardSkeleton, type PluginUi, Tile, usePolling } from "../../web/sdk";
 import { getOverview } from "./api";
 import { DiffuserPanel } from "./DiffuserPanel";
 import { ScentAutomationPanel } from "./ScentAutomationPanel";
@@ -24,7 +24,7 @@ function DiffuserCard() {
           <ScentAutomationPanel polled={polled} automation={data.automation} />
         </>
       ) : (
-        !error && <p className="empty">Loading diffuser…</p>
+        !error && <CardSkeleton rows={2} />
       )}
     </Card>
   );

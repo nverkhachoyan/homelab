@@ -49,7 +49,7 @@ export function BlindsPanel({ blinds, onChange }: BlindsPanelProps) {
       <div className="blinds-buttons">
         <button
           type="button"
-          className="btn-secondary"
+          className={`btn-secondary ${!moving && openPercent === 100 ? "active" : ""}`}
           disabled={move.busy}
           onClick={() => void moveTo({ action: "open" })}
         >
@@ -65,7 +65,7 @@ export function BlindsPanel({ blinds, onChange }: BlindsPanelProps) {
         </button>
         <button
           type="button"
-          className="btn-secondary"
+          className={`btn-secondary ${!moving && openPercent === 0 ? "active" : ""}`}
           disabled={move.busy}
           onClick={() => void moveTo({ action: "close" })}
         >

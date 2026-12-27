@@ -2,6 +2,8 @@ export type { NotificationLogEntry, NotifyMode } from "../server/types.js";
 export { hubApi, pluginApi } from "./api";
 export { Badge, type BadgeTone } from "./components/Badge";
 export { Card } from "./components/Card";
+export { InlineMeter, Meter, type MeterTone } from "./components/Meter";
+export { CardSkeleton } from "./components/Skeleton";
 export { Switch } from "./components/Switch";
 export { Tile } from "./components/Tile";
 export { useAction } from "./hooks/useAction";

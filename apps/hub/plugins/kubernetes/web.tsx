@@ -2,7 +2,10 @@ import { Boxes } from "lucide-react";
 import {
   Badge,
   Card,
+  CardSkeleton,
   formatTimeAgo,
+  InlineMeter,
+  Meter,
   type PluginUi,
   pluginApi,
   Tile,
@@ -12,23 +15,20 @@ import type { K8sDiskUsage, K8sNodeStatus, K8sPodIssue, K8sStatus } from "./type
 
 const getStatus = () => pluginApi("kubernetes").get<K8sStatus>("status");
 
-const showPercent = (value: number | null) => (value === null ? "—" : `${value}%`);
-
 function NodeRow({ node }: { node: K8sNodeStatus }) {
   const healthy = node.ready && node.pressures.length === 0;
   return (
     <div className="feed-item">
       <div className="feed-main">
         <span className="feed-text">{node.name}</span>
-        <span className="feed-meta">
-          CPU {showPercent(node.cpuPercent)} · RAM {showPercent(node.memoryPercent)}
-          {node.memoryUsedGb !== null && node.memoryTotalGb !== null
-            ? ` (${node.memoryUsedGb}/${node.memoryTotalGb} GB)`
-            : ""}
-          {" · "}
-          {node.podCount}
-          {node.podCapacity !== null ? `/${node.podCapacity}` : ""} pods
-        </span>
+        <div className="inline-meters">
+          <InlineMeter label="CPU" percent={node.cpuPercent} />
+          <InlineMeter label="RAM" percent={node.memoryPercent} />
+          <span className="inline-meter">
+            {node.podCount}
+            {node.podCapacity !== null ? `/${node.podCapacity}` : ""} pods
+          </span>
+        </div>
       </div>
       {healthy ? (
         <Badge tone="ok">Ready</Badge>
@@ -43,27 +43,12 @@ function DiskRow({ disk, warnPercent }: { disk: K8sDiskUsage; warnPercent: numbe
   const tone =
     disk.usedPercent >= 95 ? "err" : disk.usedPercent >= warnPercent ? "warn" : undefined;
   return (
-    <div>
-      <div className="session-top">
-        <span>
-          {disk.label}
-          <span className="feed-meta">
-            {" "}
-            · {disk.availGb} GB free of {disk.totalGb} GB
-          </span>
-        </span>
-        <span style={tone && { color: `var(--${tone})` }}>{disk.usedPercent}%</span>
-      </div>
-      <div className="progress-track">
-        <div
-          className="progress-fill"
-          style={{
-            width: `${Math.min(disk.usedPercent, 100)}%`,
-            background: tone && `var(--${tone})`,
-          }}
-        />
-      </div>
-    </div>
+    <Meter
+      label={disk.label}
+      detail={`${disk.availGb} GB free of ${disk.totalGb} GB`}
+      percent={disk.usedPercent}
+      tone={tone}
+    />
   );
 }
 
@@ -144,7 +129,7 @@ function KubernetesCard() {
           </div>
         </>
       ) : (
-        !error && !data?.error && <p className="empty">Waiting for Kubernetes status…</p>
+        !error && !data?.error && <CardSkeleton rows={3} />
       )}
     </Card>
   );

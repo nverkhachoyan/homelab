@@ -4,6 +4,7 @@ import {
   Badge,
   type BadgeTone,
   Card,
+  CardSkeleton,
   type PluginUi,
   pluginApi,
   todayYmd,
@@ -29,6 +30,8 @@ const completeTask = (id: string) =>
 
 const PRIORITY_TONES: Record<TaskPriority, BadgeTone> = { High: "err", Medium: "warn", Low: "ok" };
 
+type TaskFilter = "all" | "high" | "due";
+
 function dueTone(dueDate: string, today: string): BadgeTone {
   if (dueDate < today) return "err";
   return dueDate === today ? "accent" : "muted";
@@ -45,7 +48,7 @@ function TaskRow({ task, onChanged }: { task: NotionTask; onChanged(): Promise<u
     }, "Failed updating task");
 
   return (
-    <div className="task-row">
+    <div className={`task-row ${busy ? "completing" : ""}`}>
       <button
         type="button"
         className={`check-btn ${busy ? "checked" : ""}`}
@@ -139,12 +142,22 @@ function AddTaskForm({ onAdded }: { onAdded(): Promise<unknown> }) {
 
 function DailyFocusCard() {
   const { data, error, refresh } = usePolling(getTasks, 60_000);
+  const [filter, setFilter] = useState<TaskFilter>("all");
+  const today = todayYmd();
+  const tasks = data?.tasks ?? [];
+  const highCount = tasks.filter((t) => t.priority === "High").length;
+  const dueCount = tasks.filter((t) => t.dueDate !== null && t.dueDate <= today).length;
+  const filtered = tasks.filter((task) => {
+    if (filter === "high") return task.priority === "High";
+    if (filter === "due") return task.dueDate !== null && task.dueDate <= today;
+    return true;
+  });
 
   return (
     <Card
       icon={CheckSquare}
       title="Daily Focus"
-      titleBadge={data?.online && <Badge tone="muted">{data.tasks.length} today</Badge>}
+      titleBadge={data?.online && <Badge tone="muted">{tasks.length} today</Badge>}
       error={error ?? data?.error}
       action={
         data?.databaseUrl && (
@@ -154,18 +167,51 @@ function DailyFocusCard() {
         )
       }
     >
-      {!data && !error && <p className="empty">Loading tasks…</p>}
+      {!data && !error && <CardSkeleton rows={3} />}
       {data?.online && (
         <>
           <AddTaskForm onAdded={refresh} />
-          {data.tasks.length > 0 ? (
+          {tasks.length > 0 && (highCount > 0 || dueCount > 0) && (
+            <div className="chip-row">
+              <button
+                type="button"
+                className={`chip ${filter === "all" ? "active" : ""}`}
+                onClick={() => setFilter("all")}
+              >
+                All ({tasks.length})
+              </button>
+              {dueCount > 0 && (
+                <button
+                  type="button"
+                  className={`chip ${filter === "due" ? "active" : ""}`}
+                  onClick={() => setFilter("due")}
+                >
+                  Due ({dueCount})
+                </button>
+              )}
+              {highCount > 0 && (
+                <button
+                  type="button"
+                  className={`chip ${filter === "high" ? "active" : ""}`}
+                  onClick={() => setFilter("high")}
+                >
+                  High ({highCount})
+                </button>
+              )}
+            </div>
+          )}
+          {filtered.length > 0 ? (
             <div className="task-list">
-              {data.tasks.map((task) => (
+              {filtered.map((task) => (
                 <TaskRow key={task.id} task={task} onChanged={refresh} />
               ))}
             </div>
           ) : (
-            <p className="empty">Nothing in Daily Focus right now.</p>
+            <p className="empty">
+              {tasks.length === 0
+                ? "Nothing in Daily Focus right now."
+                : "No tasks match this filter."}
+            </p>
           )}
         </>
       )}

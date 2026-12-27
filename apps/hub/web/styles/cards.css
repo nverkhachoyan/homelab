@@ -3,10 +3,34 @@
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 16px;
+  box-shadow: var(--shadow-card);
+  padding: 16px 18px;
   display: flex;
   flex-direction: column;
   gap: 14px;
+  transition: border-color 0.2s ease;
+}
+
+.card.tone-warn {
+  border-color: color-mix(in srgb, var(--warn) 38%, var(--border));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--warn) 6%, var(--surface)) 0%,
+    var(--surface) 42%
+  );
+}
+
+.card.tone-accent {
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--border));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--accent) 6%, var(--surface)) 0%,
+    var(--surface) 42%
+  );
+}
+
+.card.tone-err {
+  border-color: color-mix(in srgb, var(--err) 40%, var(--border));
 }
 
 .card-header {
@@ -14,7 +38,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  min-height: 26px;
+  min-height: 28px;
 }
 
 .card-title {
@@ -32,6 +56,9 @@
   align-items: center;
   gap: 6px;
   margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--control-radius);
+  background: var(--err-soft);
   font-size: 0.8125rem;
   color: var(--err);
 }
@@ -50,9 +77,9 @@
 .stat-box {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
-  padding: 2px 12px;
+  padding: 2px 14px;
   border-left: 1px solid var(--border);
 }
 
@@ -67,7 +94,10 @@
 
 .stat-label,
 .sub-label {
-  font-size: 0.75rem;
+  font-size: 0.7rem;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
   color: var(--muted);
 }
 
@@ -78,8 +108,10 @@
 }
 
 .stat-value {
-  font-size: 1.25rem;
+  font-size: 1.3125rem;
   font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
   font-variant-numeric: tabular-nums;
 }
 
@@ -96,6 +128,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
+  font-size: 0.875rem;
   font-weight: 600;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -159,7 +192,7 @@
 }
 
 .progress-track {
-  height: 4px;
+  height: 5px;
   border-radius: 999px;
   background: var(--surface-2);
   margin-top: 6px;
@@ -168,7 +201,100 @@
 
 .progress-fill {
   height: 100%;
+  border-radius: 999px;
   background: var(--accent-strong);
+  transition: width 0.25s ease;
+}
+
+.progress-fill.ok {
+  background: var(--ok);
+}
+
+.progress-fill.warn {
+  background: var(--warn);
+}
+
+.progress-fill.err {
+  background: var(--err);
+}
+
+.meter {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.meter-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.8125rem;
+}
+
+.meter-label {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.meter-value {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.meter-value.warn {
+  color: var(--warn);
+}
+
+.meter-value.err {
+  color: var(--err);
+}
+
+.meter .progress-track {
+  margin-top: 0;
+}
+
+.inline-meters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.inline-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.inline-meter-bar {
+  width: 44px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.inline-meter-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.inline-meter-bar > span.warn {
+  background: var(--warn);
+}
+
+.inline-meter-bar > span.err {
+  background: var(--err);
 }
 
 .control-name {
@@ -185,11 +311,12 @@
 .feed-main {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   min-width: 0;
 }
 
 .feed-text {
+  font-weight: 500;
   word-break: break-word;
 }
 
@@ -198,10 +325,12 @@
   align-items: center;
   gap: 4px;
   padding: 2px 8px;
-  border-radius: 4px;
-  font-size: 0.75rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
   font-weight: 500;
+  line-height: 1.4;
   flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
 }
 
 .badge.ok {

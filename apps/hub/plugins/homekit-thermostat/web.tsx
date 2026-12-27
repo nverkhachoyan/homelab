@@ -1,5 +1,5 @@
 import { Flame, Snowflake, Thermometer } from "lucide-react";
-import { Badge, Card, type PluginUi, Tile, usePolling } from "../../web/sdk";
+import { Badge, Card, CardSkeleton, type PluginUi, Tile, usePolling } from "../../web/sdk";
 import { getStatus } from "./api";
 import { HistoryList } from "./HistoryList";
 import { ThermostatPanel } from "./ThermostatPanel";
@@ -32,10 +32,14 @@ function HvacBadge({ thermostat }: { thermostat: ThermostatStatus }) {
 
 function ThermostatCard() {
   const { data, error, setData } = usePolling(getStatus, REFRESH_MS, TOPIC);
+  const cardTone =
+    data?.action === "heating" ? "warn" : data?.action === "cooling" ? "accent" : undefined;
+
   return (
     <Card
       icon={Thermometer}
       title="Climate"
+      tone={cardTone}
       error={error ?? data?.error}
       action={data && <HvacBadge thermostat={data} />}
     >
@@ -45,7 +49,7 @@ function ThermostatCard() {
           <HistoryList />
         </>
       ) : (
-        !error && <p className="empty">Loading climate…</p>
+        !error && <CardSkeleton rows={2} />
       )}
     </Card>
   );

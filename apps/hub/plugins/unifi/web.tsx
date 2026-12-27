@@ -2,6 +2,7 @@ import { ArrowDown, ArrowUp, Router } from "lucide-react";
 import {
   Badge,
   Card,
+  CardSkeleton,
   formatBitrate,
   formatTimeAgo,
   formatUptime,
@@ -81,7 +82,7 @@ function NetworkCard() {
       action={data && <NetworkBadge status={data} />}
     >
       {data?.online && <NetworkStats status={data} />}
-      {!data && !error && <p className="empty">Loading network…</p>}
+      {!data && !error && <CardSkeleton stats rows={1} />}
     </Card>
   );
 }

@@ -2,43 +2,55 @@ import { Activity, ExternalLink } from "lucide-react";
 import type { HubLink } from "../../server/types.js";
 import { type Section, type SectionId, sectionUrl } from "../sections";
 
+export type SectionHealth = "warn" | "err";
+
 interface SidebarProps {
   title: string;
   sections: Section[];
   current: SectionId;
-  /** Sections with a plugin that could not start. */
-  failing: Set<SectionId>;
+  /** Sections with an active warning or error. */
+  health: Map<SectionId, SectionHealth>;
   links: HubLink[];
 }
 
 /** A sidebar on wide screens. On phones only the sections remain, as a tab bar at the bottom. */
-export function Sidebar({ title, sections, current, failing, links }: SidebarProps) {
+export function Sidebar({ title, sections, current, health, links }: SidebarProps) {
   return (
     <aside className="sidebar">
       <div className="brand">
         <span className="logo">
-          <Activity size={16} />
+          <Activity size={15} />
         </span>
         {title}
       </div>
 
       <nav className="tabs" aria-label="Sections">
-        {sections.map(({ id, label, icon: Icon }) => (
-          <a
-            key={id}
-            href={sectionUrl(id)}
-            className="tab"
-            aria-current={id === current ? "page" : undefined}
-          >
-            <span className="tab-icon">
-              <Icon size={19} />
-              {failing.has(id) && (
-                <span className="dot err" role="img" aria-label="Has a problem" />
-              )}
-            </span>
-            {label}
-          </a>
-        ))}
+        {sections.map(({ id, label, icon: Icon }, index) => {
+          const state = health.get(id);
+          return (
+            <a
+              key={id}
+              href={sectionUrl(id)}
+              className="tab"
+              aria-current={id === current ? "page" : undefined}
+            >
+              <span className="tab-icon">
+                <Icon size={18} />
+                {state && (
+                  <span
+                    className={`dot ${state}`}
+                    role="img"
+                    aria-label={state === "err" ? "Has an error" : "Has a warning"}
+                  />
+                )}
+              </span>
+              {label}
+              <span className="kbd tab-shortcut" aria-hidden="true">
+                {index + 1}
+              </span>
+            </a>
+          );
+        })}
       </nav>
 
       {links.length > 0 && (

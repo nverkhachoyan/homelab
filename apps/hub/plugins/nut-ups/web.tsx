@@ -2,6 +2,7 @@ import { BatteryCharging } from "lucide-react";
 import {
   Badge,
   Card,
+  CardSkeleton,
   formatTimeAgo,
   formatUptime,
   type PluginUi,
@@ -65,7 +66,7 @@ function UpsCard() {
           </div>
         </>
       ) : (
-        !error && !data?.error && <p className="empty">Waiting for the first UPS reading…</p>
+        !error && !data?.error && <CardSkeleton stats rows={1} />
       )}
     </Card>
   );

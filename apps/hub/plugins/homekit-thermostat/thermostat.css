@@ -6,10 +6,18 @@
 }
 
 .temp-readout {
-  font-size: 1.75rem;
+  font-size: 2rem;
   font-weight: 600;
-  letter-spacing: -0.02em;
-  line-height: 1.1;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+}
+
+.temp-stepper-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
 }
 
 .temp-stepper {
@@ -19,10 +27,15 @@
 }
 
 .temp-target {
-  min-width: 34px;
+  min-width: 38px;
   text-align: center;
   font-weight: 600;
-  font-size: 0.95rem;
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.temp-target.pending {
+  color: var(--accent);
 }
 
 .history summary {
@@ -38,6 +51,10 @@
 
 .history summary::-webkit-details-marker {
   display: none;
+}
+
+.history summary svg {
+  transition: transform 0.14s ease;
 }
 
 .history[open] summary svg {

@@ -30,6 +30,11 @@
   gap: 11px;
   padding: 12px 0;
   border-top: 1px solid var(--border);
+  transition: opacity 0.2s ease;
+}
+
+.task-row.completing {
+  opacity: 0.45;
 }
 
 .task-row:last-child {
@@ -50,6 +55,9 @@
   cursor: pointer;
   flex-shrink: 0;
   padding: 0;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease;
 }
 
 /* A larger area to tap than the box itself. */
@@ -88,6 +96,10 @@
   font-weight: 550;
   line-height: 1.35;
   word-break: break-word;
+}
+
+.task-row.completing .task-title {
+  text-decoration: line-through;
 }
 
 .task-desc {

@@ -1,6 +1,6 @@
 import { Blinds, Lightbulb } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Card, formatWhen, type PluginUi, Tile, usePolling } from "../../web/sdk";
+import { Card, CardSkeleton, formatWhen, type PluginUi, Tile, usePolling } from "../../web/sdk";
 import { getOverview } from "./api";
 import { BlindsPanel } from "./BlindsPanel";
 import { LightPanel } from "./LightPanel";
@@ -36,7 +36,7 @@ function BlindsCard() {
         ? data.blinds.map((blinds) => (
             <BlindsPanel key={blinds.id} blinds={blinds} onChange={update} />
           ))
-        : !error && <p className="empty">Loading blinds…</p>}
+        : !error && <CardSkeleton rows={2} />}
     </Card>
   );
 }
@@ -62,7 +62,7 @@ function LightsCard() {
     >
       {data
         ? data.lights.map((light) => <LightPanel key={light.id} light={light} onChange={update} />)
-        : !error && <p className="empty">Loading lights…</p>}
+        : !error && <CardSkeleton rows={2} />}
     </Card>
   );
 }

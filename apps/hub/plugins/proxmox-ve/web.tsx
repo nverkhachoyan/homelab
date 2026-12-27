@@ -1,24 +1,30 @@
 import { Server } from "lucide-react";
-import { Badge, Card, type PluginUi, pluginApi, Tile, usePolling } from "../../web/sdk";
+import {
+  Badge,
+  Card,
+  CardSkeleton,
+  InlineMeter,
+  Meter,
+  type PluginUi,
+  pluginApi,
+  Tile,
+  usePolling,
+} from "../../web/sdk";
 import type { PveNode, PveStatus, PveStorage } from "./types.js";
 
 const getStatus = () => pluginApi("proxmox-ve").get<PveStatus>("status");
 
-const showPercent = (value: number | null) => (value === null ? "—" : `${value}%`);
-
 function NodeRow({ node, warnPercent }: { node: PveNode; warnPercent: number }) {
-  const diskFull = node.diskPercent !== null && node.diskPercent >= warnPercent;
   return (
     <div className="feed-item">
       <div className="feed-main">
         <span className="feed-text">{node.name}</span>
         {node.online && (
-          <span className="feed-meta">
-            CPU {showPercent(node.cpuPercent)} · RAM {showPercent(node.memoryPercent)} ·{" "}
-            <span style={diskFull ? { color: "var(--warn)" } : undefined}>
-              Disk {showPercent(node.diskPercent)}
-            </span>
-          </span>
+          <div className="inline-meters">
+            <InlineMeter label="CPU" percent={node.cpuPercent} />
+            <InlineMeter label="RAM" percent={node.memoryPercent} />
+            <InlineMeter label="Disk" percent={node.diskPercent} warnAt={warnPercent} />
+          </div>
         )}
       </div>
       {node.online ? <Badge tone="ok">Online</Badge> : <Badge tone="err">Offline</Badge>}
@@ -30,24 +36,12 @@ function StorageRow({ storage, warnPercent }: { storage: PveStorage; warnPercent
   const tone =
     storage.usedPercent >= 95 ? "err" : storage.usedPercent >= warnPercent ? "warn" : undefined;
   return (
-    <div>
-      <div className="session-top">
-        <span>
-          {storage.storage}
-          <span className="feed-meta"> · {storage.shared ? "shared" : storage.node}</span>
-        </span>
-        <span style={tone && { color: `var(--${tone})` }}>{storage.usedPercent}%</span>
-      </div>
-      <div className="progress-track">
-        <div
-          className="progress-fill"
-          style={{
-            width: `${Math.min(storage.usedPercent, 100)}%`,
-            background: tone && `var(--${tone})`,
-          }}
-        />
-      </div>
-    </div>
+    <Meter
+      label={storage.storage}
+      detail={storage.shared ? "shared" : storage.node}
+      percent={storage.usedPercent}
+      tone={tone}
+    />
   );
 }
 
@@ -70,7 +64,9 @@ function ProxmoxCard() {
         )
       }
     >
-      {data && nodes.length > 0 ? (
+      {!data && !error ? (
+        <CardSkeleton rows={3} />
+      ) : data && nodes.length > 0 ? (
         <div className="feed-list">
           {nodes.map((node) => (
             <NodeRow key={node.name} node={node} warnPercent={data.diskWarnPercent} />

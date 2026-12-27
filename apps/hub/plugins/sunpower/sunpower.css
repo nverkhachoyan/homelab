@@ -1,7 +1,7 @@
 .solar-chart {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
   min-width: 0;
   margin: 0;
 }
@@ -9,22 +9,33 @@
 .solar-chart svg {
   display: block;
   width: 100%;
-  height: 80px;
+  height: 88px;
   border-bottom: 1px solid var(--border);
+  cursor: crosshair;
+  touch-action: pan-y;
 }
 
 .solar-chart-head,
 .solar-chart-axis {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   gap: 10px;
   font-size: 0.75rem;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
-.solar-area {
-  fill: var(--accent-soft);
+.solar-chart-readout {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.solar-grid-line {
+  stroke: var(--border);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+  vector-effect: non-scaling-stroke;
 }
 
 .solar-line {
@@ -44,6 +55,26 @@
   stroke-linecap: round;
   stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
+}
+
+.solar-cursor {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.solar-dot {
+  stroke: var(--surface);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.solar-dot.solar {
+  fill: var(--accent);
+}
+
+.solar-dot.home {
+  fill: var(--warn);
 }
 
 .solar-legend {
@@ -75,10 +106,17 @@
 
 .solar-bar {
   fill: var(--accent);
+  opacity: 0.85;
+  transition: opacity 0.12s ease;
+  cursor: pointer;
 }
 
 .solar-bar.partial {
-  opacity: 0.45;
+  opacity: 0.4;
+}
+
+.solar-bar.active {
+  opacity: 1;
 }
 
 .solar-bar-labels {
@@ -87,4 +125,9 @@
   text-align: center;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+
+.solar-bar-labels .active {
+  color: var(--text);
+  font-weight: 600;
 }

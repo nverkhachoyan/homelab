@@ -7,22 +7,119 @@
 .snapshot {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--text);
-  text-decoration: none;
+  text-align: left;
+  font: inherit;
   font-size: 0.8125rem;
+  cursor: pointer;
 }
 
-.snapshot img {
-  width: 100%;
-  aspect-ratio: 4 / 3;
-  object-fit: cover;
+.snapshot-frame {
+  position: relative;
+  overflow: hidden;
   border-radius: var(--control-radius);
   border: 1px solid var(--border);
   background: var(--surface-2);
 }
 
+.snapshot img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  transition: transform 0.2s ease;
+}
+
+.snapshot:hover img {
+  transform: scale(1.03);
+}
+
+.snapshot:hover .snapshot-frame {
+  border-color: var(--border-strong);
+}
+
 .snapshot-label {
   font-weight: 600;
   text-transform: capitalize;
+}
+
+.lightbox-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgb(0 0 0 / 80%);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.lightbox-scrim {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: default;
+}
+
+.lightbox-panel {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(880px, 100%);
+  max-height: 92dvh;
+  padding: 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+}
+
+.lightbox-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.lightbox-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.lightbox-title {
+  font-weight: 600;
+  text-transform: capitalize;
+}
+
+.lightbox-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.lightbox-media {
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--control-radius);
+  background: #000;
+}
+
+.lightbox-img {
+  display: block;
+  max-width: 100%;
+  max-height: 74dvh;
+  object-fit: contain;
 }

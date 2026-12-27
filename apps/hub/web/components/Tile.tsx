@@ -1,4 +1,4 @@
-import type { LucideIcon } from "lucide-react";
+import { ChevronRight, type LucideIcon } from "lucide-react";
 import { createContext, type ReactNode, useContext } from "react";
 import { type SectionId, sectionUrl } from "../sections";
 
@@ -16,10 +16,13 @@ interface TileProps {
 export function Tile({ icon: Icon, label, value, detail, tone }: TileProps) {
   const section = useContext(TileSectionContext);
   return (
-    <a className="tile" href={sectionUrl(section)}>
-      <span className="tile-label">
-        <Icon size={14} />
-        {label}
+    <a className={`tile ${tone ? `tone-${tone}` : ""}`} href={sectionUrl(section)}>
+      <span className="tile-head">
+        <span className="tile-label">
+          <Icon size={13} />
+          {label}
+        </span>
+        <ChevronRight size={13} className="tile-chevron" aria-hidden="true" />
       </span>
       <strong className={`tile-value ${tone ?? ""}`}>{value}</strong>
       <span className="tile-detail">{detail}</span>
