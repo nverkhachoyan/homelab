@@ -17,11 +17,6 @@ mqtt:
   username: hub
   password: ${MQTT_PASSWORD}
 
-# Keep Cloudflare Access active during Pocket ID cutover; remove once hub.nverk.me CF Access policy is deleted.
-cloudflareAccess:
-  teamDomain: nverk.cloudflareaccess.com
-  audience: 402f712ea5ec848cfd490f771b731094e82bc1458a47f931206659ad6d1daf8e
-
 database:
   url: ${HUB_DB_URL}
 
