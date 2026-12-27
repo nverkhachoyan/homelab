@@ -93,20 +93,32 @@ export function createPushSink(config: PushConfig, fetchImpl: typeof fetch = fet
   };
 }
 
+export interface AlertTransition {
+  kind: "raised" | "resolved";
+  alert: HubAlert;
+}
+
 /** Watches active hub alerts and forwards newly-raised alerts to the push sink once per transition. */
 export class AlertWatcher {
   private readonly active: Set<string>;
+  private readonly activeAlerts = new Map<string, HubAlert>();
   private timer?: ReturnType<typeof setInterval>;
   private running = false;
+  private readonly onTransition?: (transition: AlertTransition) => void;
 
   constructor(
     private readonly collectAlerts: () => HubAlert[],
-    private readonly sink: PushSink,
+    private readonly sink: PushSink | undefined,
     private readonly title: string,
-    options: { intervalMs?: number; store?: Store<string[]> } = {},
+    options: {
+      intervalMs?: number;
+      store?: Store<string[]>;
+      onTransition?: (transition: AlertTransition) => void;
+    } = {},
   ) {
     this.intervalMs = options.intervalMs ?? 60_000;
     this.store = options.store;
+    this.onTransition = options.onTransition;
     const saved = this.store?.read();
     this.active = new Set(
       Array.isArray(saved) ? saved.filter((item): item is string => typeof item === "string") : [],
@@ -144,28 +156,37 @@ export class AlertWatcher {
       for (const key of [...this.active]) {
         if (!currentKeys.has(key)) {
           this.active.delete(key);
+          const previous = this.activeAlerts.get(key);
+          this.activeAlerts.delete(key);
+          if (previous) this.onTransition?.({ kind: "resolved", alert: previous });
           changed = true;
         }
       }
 
       for (const alert of current) {
         const key = alertKey(alert);
+        this.activeAlerts.set(key, alert);
         if (this.active.has(key)) continue;
         this.active.add(key);
         changed = true;
-        try {
-          await this.sink.send({
-            title: `${this.title}: ${alert.plugin}`,
-            message: alert.message,
-            urgent: true,
-            source: alert.plugin,
-          });
-        } catch (err) {
-          // Allow retry on the next tick if delivery failed.
-          this.active.delete(key);
-          changed = true;
-          log.warn(`failed to push alert from ${alert.plugin}: ${errorMessage(err)}`);
+        if (this.sink) {
+          try {
+            await this.sink.send({
+              title: `${this.title}: ${alert.plugin}`,
+              message: alert.message,
+              urgent: true,
+              source: alert.plugin,
+            });
+          } catch (err) {
+            // Allow retry on the next tick if delivery failed.
+            this.active.delete(key);
+            this.activeAlerts.delete(key);
+            changed = true;
+            log.warn(`failed to push alert from ${alert.plugin}: ${errorMessage(err)}`);
+            continue;
+          }
         }
+        this.onTransition?.({ kind: "raised", alert });
       }
 
       if (changed) this.persist();

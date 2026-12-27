@@ -8,7 +8,7 @@ import { createLogger, type Logger } from "./logger.js";
 import type { MqttClient } from "./mqtt.js";
 import type { Plugin, PluginContext, PluginParts } from "./plugin.js";
 import type { Store } from "./store.js";
-import type { NotifyRequest, NotifyResponse } from "./types.js";
+import type { ActivityInput, NotifyRequest, NotifyResponse } from "./types.js";
 
 const PLUGINS_DIR = fileURLToPath(new URL("../plugins", import.meta.url));
 
@@ -17,6 +17,7 @@ export interface HostServices {
   mqtt: MqttClient | null;
   store<T>(name: string): Store<T>;
   notify(request: NotifyRequest & { source: string }): Promise<NotifyResponse>;
+  recordActivity?(source: string, entry: ActivityInput): void;
   inQuietHours(): boolean;
 }
 
@@ -117,7 +118,7 @@ export class PluginHost {
     log: Logger,
     tasks: Task[],
   ): PluginContext<Settings> {
-    const { events, mqtt, store, notify, inQuietHours } = this.services;
+    const { events, mqtt, store, notify, recordActivity, inQuietHours } = this.services;
     return {
       settings,
       log,
@@ -129,6 +130,7 @@ export class PluginHost {
       store: (name) => store(`${id}-${name}`),
       every: (intervalMs, task) => void tasks.push(createTask(intervalMs, task, log)),
       notify: (request) => notify({ ...request, source: id }),
+      recordActivity: (entry) => recordActivity?.(id, entry),
       inQuietHours,
     };
   }

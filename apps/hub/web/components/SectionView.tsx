@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 import type { HubStatus, PluginStatus } from "../../server/types.js";
 import { findPluginSection, findPluginUi } from "../plugin";
 import { SECTIONS, type SectionId } from "../sections";
+import { ActivityCard } from "./ActivityCard";
 import { Boundary } from "./Boundary";
 import { Card } from "./Card";
 import { ConnectionsCard, ServicesCard } from "./SystemCards";
@@ -69,6 +70,7 @@ export function SectionView({ section, status }: { section: SectionId; status: H
   const cards = status.plugins
     .filter(({ id }) => findPluginSection(id) === section)
     .flatMap(listCards);
+  if (section === "overview") cards.push(<ActivityCard key="activity" />);
   if (section === "system") cards.push(<ConnectionsCard key="connections" />);
 
   return (

@@ -4,16 +4,18 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type MiddlewareHandler } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
+import type { ActivityLog } from "./activity.js";
 import { createAuthenticator, hasScope } from "./auth.js";
 import type { AuthScope, HubConfig } from "./config.js";
 import type { EventBus, HubEvents } from "./events.js";
 import { errorResponse, readBody } from "./http.js";
+import { createActivityTools } from "./mcp/activity-tools.js";
 import { createMcpRoutes } from "./mcp/routes.js";
 import { createSpeechTools } from "./mcp/speech-tools.js";
 import type { Notifier } from "./notifier.js";
 import type { PluginHost } from "./plugin-host.js";
 import { isInQuietHours } from "./quiet-hours.js";
-import type { HubAlert, HubStatus, NotifyMode } from "./types.js";
+import type { ActivityCategory, HubAlert, HubStatus, NotifyMode } from "./types.js";
 
 /** Keeps proxies and tunnels from dropping an event stream that is quiet. */
 const HEARTBEAT_MS = 25_000;
@@ -33,6 +35,7 @@ interface AppOptions {
   config: HubConfig;
   host: PluginHost;
   notifier: Notifier;
+  activity?: ActivityLog;
   events?: EventBus;
   isMqttConnected(): boolean | null;
   isShuttingDown?(): boolean;
@@ -62,6 +65,7 @@ export function createApp({
   config,
   host,
   notifier,
+  activity,
   events,
   isMqttConnected,
   isShuttingDown,
@@ -115,6 +119,28 @@ export function createApp({
 
   app.get("/api/notifications", (c) => c.json({ notifications: notifier.getLog() }));
 
+  app.get("/api/activity", (c) => {
+    const rawLimit = c.req.query("limit");
+    const parsedLimit = rawLimit ? Number.parseInt(rawLimit, 10) : undefined;
+    const rawCategory = c.req.query("category");
+    const category =
+      rawCategory === "home" ||
+      rawCategory === "security" ||
+      rawCategory === "system" ||
+      rawCategory === "notify"
+        ? (rawCategory as ActivityCategory)
+        : undefined;
+    const source = c.req.query("source") || undefined;
+    return c.json({
+      events:
+        activity?.list({
+          limit: Number.isFinite(parsedLimit) ? parsedLimit : undefined,
+          category,
+          source,
+        }) ?? [],
+    });
+  });
+
   app.get("/api/events", (c) =>
     streamSSE(c, async (stream) => {
       // Ending at once makes the browser try again later, when the new hub is up.
@@ -150,8 +176,9 @@ export function createApp({
 
   app.use("/mcp", requireScope("mcp"));
   const speechTools = notifier.speaker ? createSpeechTools(quietHours, notifier) : [];
+  const activityTools = activity ? createActivityTools(activity) : [];
   const pluginTools = host.plugins.flatMap(({ parts }) => parts.tools ?? []);
-  app.route("/", createMcpRoutes([...speechTools, ...pluginTools]));
+  app.route("/", createMcpRoutes([...speechTools, ...activityTools, ...pluginTools]));
 
   for (const { id, parts } of host.plugins) {
     const pluginApp = new Hono();

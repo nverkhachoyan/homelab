@@ -1,4 +1,5 @@
 import type {
+  ActivityEntry,
   HubStatus,
   NotificationLogEntry,
   NotifyRequest,
@@ -23,6 +24,7 @@ export const hubApi = {
   getStatus: () => request<HubStatus>("GET", "/api/status"),
   getNotifications: () =>
     request<{ notifications: NotificationLogEntry[] }>("GET", "/api/notifications"),
+  getActivity: () => request<{ events: ActivityEntry[] }>("GET", "/api/activity?limit=100"),
   notify: ({ mode, ...body }: NotifyRequest) => request<NotifyResponse>("POST", `/${mode}`, body),
 };
 

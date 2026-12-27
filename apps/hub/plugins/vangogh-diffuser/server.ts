@@ -24,7 +24,7 @@ const automationSchema = z
 export default definePlugin({
   settings: z.strictObject({ name: z.string().default("Diffuser") }),
 
-  setup({ settings, mqtt, log, store, events, every, notify, inQuietHours }) {
+  setup({ settings, mqtt, log, store, events, every, notify, inQuietHours, recordActivity }) {
     const automation = new ScentAutomation(store("automation"));
     const changed = () => events.emit("invalidate", { topic: "vangogh-diffuser" });
     const diffuser = new Diffuser({
@@ -34,6 +34,7 @@ export default definePlugin({
       log,
       inQuietHours,
       onChange: changed,
+      recordActivity,
     });
     const oilReminder = new OilReminder({
       store: store("oil"),
@@ -55,9 +56,23 @@ export default definePlugin({
           };
           return c.json(overview);
         });
-        app.post("/command", async (c) =>
-          c.json({ id: diffuser.sendCommand(await readBody(c, commandSchema)) }, 202),
-        );
+        app.post("/command", async (c) => {
+          const command = await readBody(c, commandSchema);
+          const id = diffuser.sendCommand(command);
+          if (command.action !== "refresh") {
+            const label =
+              command.action === "burst"
+                ? `${command.durationSeconds ?? 60}s burst`
+                : `turned ${command.action}`;
+            recordActivity({
+              category: "home",
+              title: `${settings.name}: ${label}`,
+              detail: "Manual",
+              tone: command.action === "off" ? "muted" : "ok",
+            });
+          }
+          return c.json({ id }, 202);
+        });
         app.patch("/automation", async (c) => {
           const saved = automation.update(await readBody(c, automationSchema));
           changed();

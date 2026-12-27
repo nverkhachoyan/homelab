@@ -89,6 +89,7 @@ export class ThermostatHistory {
   constructor(
     private readonly store: Store<ThermostatEvent[]>,
     private readonly log: Logger,
+    private readonly onEvent?: (event: ThermostatEvent) => void,
   ) {
     this.events = store.read() ?? [];
   }
@@ -107,6 +108,7 @@ export class ThermostatHistory {
     for (const event of added) {
       const source = event.kind === "action" ? "" : ` (${event.source})`;
       this.log.info(`${event.kind} ${event.from} -> ${event.to}${source}`);
+      this.onEvent?.(event);
     }
     this.events = [...this.events, ...added].slice(-MAX_EVENTS);
     this.store.write(this.events);

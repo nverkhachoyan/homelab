@@ -1,4 +1,9 @@
-import { errorMessage, type Logger, type MqttClient } from "../../server/sdk.js";
+import {
+  type ActivityInput,
+  errorMessage,
+  type Logger,
+  type MqttClient,
+} from "../../server/sdk.js";
 import { findSkipReason, type ScentAutomation } from "./scent-automation.js";
 import type {
   DiffuserCommandRequest,
@@ -26,6 +31,7 @@ interface DiffuserOptions {
   inQuietHours(): boolean;
   /** Called when the bridge reports something or an automatic burst is recorded. */
   onChange?(): void;
+  recordActivity?(entry: ActivityInput): void;
 }
 
 export class Diffuser {
@@ -102,6 +108,12 @@ export class Diffuser {
       await this.runCommand({ action: "burst", durationSeconds: burstSeconds });
       this.options.automation.recordTrigger(`HVAC ${action} (${burstSeconds}s burst)`);
       this.options.onChange?.();
+      this.options.recordActivity?.({
+        category: "home",
+        title: `${this.options.name}: ${burstSeconds}s scent burst`,
+        detail: `Auto-triggered by HVAC ${action}`,
+        tone: "ok",
+      });
       this.options.log.info(`${burstSeconds}s scent burst confirmed for HVAC ${action}`);
     } catch (err) {
       this.options.log.error(`HVAC scent burst failed: ${errorMessage(err)}`);

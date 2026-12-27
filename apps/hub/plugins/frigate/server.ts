@@ -13,7 +13,7 @@ export default definePlugin({
       .optional(),
   }),
 
-  setup({ settings, events, mqtt, log, notify }) {
+  setup({ settings, events, mqtt, log, notify, recordActivity }) {
     const changed = () => events.emit("invalidate", { topic: "frigate" });
     /** Changes whenever there is a new event or snapshot. */
     const revision = () => {
@@ -34,6 +34,7 @@ export default definePlugin({
       },
       // An event is marked as announced only after this has finished.
       notify: (request) => notify(request).finally(changed),
+      recordActivity,
     });
 
     return {

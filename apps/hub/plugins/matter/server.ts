@@ -59,7 +59,7 @@ export default definePlugin({
     lights: deviceList,
   }),
 
-  setup({ settings, every, events, log, store }) {
+  setup({ settings, every, events, log, store, recordActivity }) {
     const changed = () => events.emit("invalidate", { topic: "matter" });
     /** Also reports a failed change, as it may have got part of the way. */
     const reporting = <T>(change: Promise<T>) => change.finally(changed);
@@ -70,7 +70,17 @@ export default definePlugin({
         name: device.name,
         store: store(`schedule-${blinds.id}`),
         log,
-        moveTo: (openPercent) => reporting(blinds.control({ action: "position", openPercent })),
+        moveTo: (openPercent) =>
+          reporting(
+            blinds.control({ action: "position", openPercent }).then(() => {
+              recordActivity({
+                category: "home",
+                title: `${device.name} blinds → ${openPercent}%`,
+                detail: "Scheduled",
+                tone: "muted",
+              });
+            }),
+          ),
       });
       every(BLINDS_REFRESH_MS, () => (client.isConnecting() ? undefined : blinds.refresh()));
       every(SCHEDULE_INTERVAL_MS, () => scheduler.check());
@@ -133,13 +143,38 @@ export default definePlugin({
         });
         app.post("/blinds/:id", async (c) => {
           const device = findDevice(c.req.param("id"));
-          await reporting(device.blinds.control(await readBody(c, commandSchema)));
+          const command = await readBody(c, commandSchema);
+          await reporting(device.blinds.control(command));
+          const actionText =
+            command.action === "position" ? `→ ${command.openPercent}%` : command.action;
+          recordActivity({
+            category: "home",
+            title: `${device.blinds.getStatus().name} blinds ${actionText}`,
+            detail: "Manual",
+            tone: "muted",
+          });
           return c.json(describe(device));
         });
         app.post("/lights/:id", async (c) => {
           const light = lights.find(({ light }) => light.id === c.req.param("id"))?.light;
           if (!light) throw new HTTPException(404, { message: "There is no light with this id" });
-          return c.json(await reporting(light.control(await readBody(c, lightCommandSchema))));
+          const command = await readBody(c, lightCommandSchema);
+          const result = await reporting(light.control(command));
+          const actionText =
+            command.action === "brightness"
+              ? `brightness ${command.brightness}%`
+              : command.action === "color"
+                ? `color ${command.hue}°`
+                : command.action === "white"
+                  ? `${command.kelvin}K`
+                  : `turned ${command.action}`;
+          recordActivity({
+            category: "home",
+            title: `${result.name} ${actionText}`,
+            detail: "Manual",
+            tone: command.action === "off" ? "muted" : "ok",
+          });
+          return c.json(result);
         });
         app.patch("/blinds/:id/schedule", async (c) => {
           const device = findDevice(c.req.param("id"));

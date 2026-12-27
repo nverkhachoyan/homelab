@@ -5,7 +5,13 @@ import type { Logger } from "./logger.js";
 import type { McpTool } from "./mcp/rpc.js";
 import type { MqttClient } from "./mqtt.js";
 import type { Store } from "./store.js";
-import type { NotifyMode, NotifyRequest, NotifyResponse, StatusPill } from "./types.js";
+import type {
+  ActivityInput,
+  NotifyMode,
+  NotifyRequest,
+  NotifyResponse,
+  StatusPill,
+} from "./types.js";
 
 export interface PluginContext<Settings> {
   settings: Settings;
@@ -15,6 +21,7 @@ export interface PluginContext<Settings> {
   store<T>(name: string): Store<T>;
   every(intervalMs: number, task: () => unknown): void;
   notify(request: NotifyRequest): Promise<NotifyResponse>;
+  recordActivity(entry: ActivityInput): void;
   inQuietHours(): boolean;
 }
 

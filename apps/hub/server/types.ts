@@ -46,6 +46,26 @@ export interface NotifyResponse {
   reason?: string;
 }
 
+export type ActivityCategory = "home" | "security" | "system" | "notify";
+
+export interface ActivityEntry {
+  id: string;
+  timestamp: string;
+  source: string;
+  category: ActivityCategory;
+  title: string;
+  detail?: string;
+  tone: Tone;
+}
+
+export interface ActivityInput {
+  category: ActivityCategory;
+  title: string;
+  detail?: string;
+  tone?: Tone;
+  timestamp?: string;
+}
+
 export interface NotificationLogEntry {
   id: string;
   mode: NotifyMode;

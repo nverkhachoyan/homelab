@@ -1,4 +1,10 @@
-import type { Logger, MqttClient, MqttMessage, NotifyRequest } from "../../server/sdk.js";
+import type {
+  ActivityInput,
+  Logger,
+  MqttClient,
+  MqttMessage,
+  NotifyRequest,
+} from "../../server/sdk.js";
 import type { FrigateActivity, FrigateEventSummary } from "./types.js";
 
 const MAX_RECENT_EVENTS = 50;
@@ -38,6 +44,7 @@ interface FrigateOptions {
   mqtt: Pick<MqttClient, "subscribe">;
   log: Logger;
   notify(request: NotifyRequest): Promise<unknown>;
+  recordActivity?(entry: ActivityInput): void;
 }
 
 export class FrigateFeed {
@@ -104,9 +111,17 @@ export class FrigateFeed {
     this.events.length = Math.min(this.events.length, MAX_RECENT_EVENTS);
 
     const { doorbell } = this.options;
-    if (after.camera === doorbell?.camera && after.label === doorbell.label) {
+    const isDoorbell = after.camera === doorbell?.camera && after.label === doorbell.label;
+    if (isDoorbell) {
       summary.announced = await this.announce(doorbell.message);
     }
+    const subject = summary.subLabel ? `${summary.label} (${summary.subLabel})` : summary.label;
+    this.options.recordActivity?.({
+      category: "security",
+      title: `${subject[0].toUpperCase()}${subject.slice(1)} on ${summary.camera}`,
+      detail: summary.announced ? "Doorbell announced" : undefined,
+      tone: isDoorbell ? "warn" : "muted",
+    });
   }
 
   private async announce(message: string): Promise<boolean> {

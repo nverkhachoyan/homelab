@@ -13,6 +13,7 @@ export interface NotifierOptions {
   store?: Store<NotificationLogEntry[]>;
   push?: PushSink;
   onChange?: () => void;
+  onRecord?: (entry: NotificationLogEntry) => void;
 }
 
 export class Notifier {
@@ -21,6 +22,7 @@ export class Notifier {
   private readonly store?: Store<NotificationLogEntry[]>;
   private readonly push?: PushSink;
   private readonly onChange?: () => void;
+  private readonly onRecord?: (entry: NotificationLogEntry) => void;
 
   constructor(
     private readonly quietHours: string,
@@ -29,6 +31,7 @@ export class Notifier {
     this.store = options.store;
     this.push = options.push;
     this.onChange = options.onChange;
+    this.onRecord = options.onRecord;
     const saved = this.store?.read();
     if (Array.isArray(saved)) {
       this.entries = saved
@@ -99,17 +102,19 @@ export class Notifier {
   }
 
   private record(entry: Omit<NotificationLogEntry, "id" | "timestamp">): void {
-    this.entries.unshift({
+    const saved: NotificationLogEntry = {
       ...entry,
       id: crypto.randomUUID(),
       timestamp: new Date().toISOString(),
-    });
+    };
+    this.entries.unshift(saved);
     this.entries.length = Math.min(this.entries.length, MAX_LOG_ENTRIES);
     try {
       this.store?.write(this.entries);
     } catch (err) {
       log.warn(`could not persist notification log: ${errorMessage(err)}`);
     }
+    this.onRecord?.(saved);
     this.onChange?.();
   }
 }

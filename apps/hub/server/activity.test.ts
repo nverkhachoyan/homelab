@@ -1,0 +1,94 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { ActivityLog, notificationToActivity } from "./activity.js";
+import { createMemoryStore } from "./store.js";
+import type { ActivityEntry, NotificationLogEntry } from "./types.js";
+
+test("records, filters, caps, and persists activity entries", () => {
+  const store = createMemoryStore<ActivityEntry[]>();
+  let changes = 0;
+  let tick = Date.parse("2026-12-27T12:00:00Z");
+  const activity = new ActivityLog({
+    store,
+    onChange: () => {
+      changes += 1;
+    },
+    now: () => {
+      tick += 1000;
+      return tick;
+    },
+  });
+
+  activity.record("homekit-thermostat", {
+    category: "home",
+    title: "HVAC started cooling",
+    detail: "74°F → 72°F (Hub)",
+    tone: "ok",
+  });
+  activity.record("frigate", {
+    category: "security",
+    title: "Person detected on front",
+    tone: "warn",
+  });
+  activity.record("kubernetes", {
+    category: "system",
+    title: "Kubernetes pod media/radarr is CrashLoopBackOff.",
+    tone: "err",
+  });
+
+  assert.equal(changes, 3);
+  assert.equal(activity.list().length, 3);
+  assert.equal(activity.list()[0].source, "kubernetes");
+  assert.equal(activity.list({ category: "security" }).length, 1);
+  assert.equal(activity.list({ source: "homekit-thermostat" })[0].detail, "74°F → 72°F (Hub)");
+
+  // Reloading from store keeps persisted entries intact.
+  const reloaded = new ActivityLog({ store });
+  assert.equal(reloaded.list().length, 3);
+  assert.equal(reloaded.list()[2].title, "HVAC started cooling");
+
+  // Caps at 100 entries.
+  for (let i = 0; i < 110; i += 1) {
+    reloaded.record("test", { category: "system", title: `Event ${i}` });
+  }
+  assert.equal(reloaded.list({ limit: 200 }).length, 100);
+  assert.equal(reloaded.list()[0].title, "Event 109");
+});
+
+test("seeds empty activity log from existing notification history", () => {
+  const notifications: NotificationLogEntry[] = [
+    {
+      id: "n1",
+      mode: "announce",
+      device: "Nver's Echo",
+      message: "Someone is at the front door",
+      urgent: true,
+      status: "sent",
+      source: "frigate",
+      timestamp: "2026-12-27T11:00:00Z",
+    },
+    {
+      id: "n2",
+      mode: "speak",
+      device: "Nver's Echo",
+      message: "Diffuser oil low",
+      urgent: false,
+      status: "skipped",
+      reason: "quiet hours (22-8)",
+      source: "vangogh-diffuser",
+      timestamp: "2026-12-27T08:00:00Z",
+    },
+  ];
+  const activity = new ActivityLog();
+  activity.seedFromNotifications(notifications);
+  assert.equal(activity.list().length, 2);
+  assert.deepEqual(notificationToActivity(notifications[0]), {
+    timestamp: "2026-12-27T11:00:00Z",
+    source: "frigate",
+    category: "notify",
+    title: "Someone is at the front door",
+    detail: "Announced on Nver's Echo",
+    tone: "ok",
+  });
+  assert.equal(activity.list()[1].tone, "muted");
+});

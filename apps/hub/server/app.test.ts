@@ -5,6 +5,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
+import { ActivityLog } from "./activity.js";
 import { createApp } from "./app.js";
 import { parseConfig } from "./config.js";
 import { EventBus, type EventListener, type HubEvents } from "./events.js";
@@ -36,6 +37,7 @@ interface SetupOptions {
   webDir?: string;
   authYaml?: string;
   events?: EventBus;
+  activity?: ActivityLog;
 }
 
 async function setup({
@@ -48,6 +50,7 @@ async function setup({
   webDir = "/nonexistent",
   authYaml = "apiToken: secret",
   events = new EventBus(),
+  activity,
 }: SetupOptions = {}) {
   const { hub: config } = parseConfig(`
 ${authYaml}
@@ -81,6 +84,7 @@ links:
     config,
     host,
     notifier,
+    activity,
     events,
     isMqttConnected: () => mqttConnected,
     isShuttingDown,
@@ -588,4 +592,49 @@ test("ends event streams when the hub shuts down", async () => {
 
   events.emit("shutdown", {});
   assert.equal((await reader.read()).done, true);
+});
+
+test("serves filtered recent activity over HTTP and MCP", async () => {
+  const activity = new ActivityLog();
+  activity.record("homekit-thermostat", {
+    category: "home",
+    title: "HVAC started cooling",
+    tone: "ok",
+  });
+  activity.record("frigate", {
+    category: "security",
+    title: "Person on front",
+    tone: "warn",
+  });
+
+  const { request, post } = await setup({ activity });
+  const all = (await (await request("/api/activity")).json()) as {
+    events: Array<{ title: string; category: string }>;
+  };
+  assert.equal(all.events.length, 2);
+  assert.equal(all.events[0].title, "Person on front");
+
+  const homeOnly = (await (await request("/api/activity?category=home")).json()) as {
+    events: Array<{ title: string }>;
+  };
+  assert.deepEqual(
+    homeOnly.events.map((e) => e.title),
+    ["HVAC started cooling"],
+  );
+
+  const mcpRes = await post("/mcp", {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name: "get_recent_activity", arguments: { category: "security" } },
+  });
+  assert.equal(mcpRes.status, 200);
+  const mcpBody = (await mcpRes.json()) as { result: { content: Array<{ text: string }> } };
+  const parsed = JSON.parse(mcpBody.result.content[0].text) as {
+    events: Array<{ title: string }>;
+  };
+  assert.deepEqual(
+    parsed.events.map((e) => e.title),
+    ["Person on front"],
+  );
 });
