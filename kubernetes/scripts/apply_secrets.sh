@@ -41,6 +41,8 @@ require_env SOLAR_PASSWORD
 require_env ENPHASE_TOKEN
 require_env BACKUP_TOKEN
 require_env PVE_HUB_TOKEN
+require_env NTFY_TOKEN
+require_env NTFY_ADMIN_HASH
 
 kubectl create namespace automation --dry-run=client -o yaml | kubectl apply -f -
 kubectl create namespace cloudflared --dry-run=client -o yaml | kubectl apply -f -
@@ -66,6 +68,9 @@ apply_secret automation automation-secrets \
   --from-file=solar_password=<(printf '%s' "$SOLAR_PASSWORD") \
   --from-file=enphase_token=<(printf '%s' "$ENPHASE_TOKEN") \
   --from-file=backup_token=<(printf '%s' "$BACKUP_TOKEN") \
-  --from-file=pve_hub_token=<(printf '%s' "$PVE_HUB_TOKEN")
+  --from-file=pve_hub_token=<(printf '%s' "$PVE_HUB_TOKEN") \
+  --from-file=ntfy_token=<(printf '%s' "$NTFY_TOKEN") \
+  --from-file=ntfy_auth_users=<(printf 'admin:%s:admin' "$NTFY_ADMIN_HASH") \
+  --from-file=ntfy_auth_tokens=<(printf 'admin:%s:hub' "$NTFY_TOKEN")
 
 echo "Secrets applied."

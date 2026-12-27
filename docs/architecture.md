@@ -26,6 +26,7 @@ Real-Debrid-only streaming pipeline—no local torrenting or NFS:
 
 ### Automation (`namespace: automation`)
 - **Mosquitto**: Authenticated MQTT broker (`mosquitto:1883` in-cluster, `NodePort 31883` at `192.168.1.21:31883` for Frigate).
+- **`ntfy`**: Self-hosted push notification server (`ntfy.nverk.me`, `auth-default-access: deny-all`, `upstream-base-url: https://ntfy.sh` for iOS APNs poll wake-ups). `homelab-hub` pushes urgent notifications and new alerts to `http://ntfy:8080/homelab` using `NTFY_TOKEN`.
 - **`homelab-hub`** (`apps/hub`): Node 24 + TypeScript + Hono API (`ghcr.io/nverkhachoyan/homelab-hub`, auto-built via `.github/workflows/build-hub.yml`):
   - A small core loads plugins from `apps/hub/plugins/`. `kubernetes/workloads/automation/hub/hub.yaml` lists the enabled plugins and their settings; secrets come from `automation-secrets`. See `apps/hub/README.md`.
   - Serves `notify.nverk.me` (`/speak`, `/announce`, `/mcp`, quiet hours `22-8`) and `hub.nverk.me` (dashboard, `/api/status`, `/api/plugins/<id>/…`).
@@ -69,5 +70,6 @@ Proxmox Backup Server runs on `athena` (`https://192.168.1.13:8007`) with a 110 
 | `requests.nverk.me`, `jellyseerr.nverk.me` | Jellyseerr | Media requests |
 | `radarr.nverk.me`, `sonarr.nverk.me`, `prowlarr.nverk.me` | `*arr` stack | Media management |
 | `notify.nverk.me`, `hub.nverk.me` | `homelab-hub` | Scoped Bearer token (`NOTIFY_API_TOKEN`: `notify`, `mcp`) or Cloudflare Access (`admin`), except `/healthz` |
+| `ntfy.nverk.me` | `ntfy` | Private push notifications (`deny-all`, auth via `NTFY_TOKEN` or `admin` login; iOS APNs wake-ups via `ntfy.sh`) |
 | `192.168.1.21:31883` (LAN) | Mosquitto | Frigate MQTT ingest |
 | `kubectl -n media port-forward svc/decypharr 8282:8282` | Decypharr | Cluster-internal UI |

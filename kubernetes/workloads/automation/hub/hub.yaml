@@ -21,6 +21,11 @@ cloudflareAccess:
   teamDomain: nverk.cloudflareaccess.com
   audience: 402f712ea5ec848cfd490f771b731094e82bc1458a47f931206659ad6d1daf8e
 
+push:
+  type: ntfy
+  url: http://ntfy:8080/homelab
+  token: ${NTFY_TOKEN}
+
 plugins:
   notion-tasks:
     databaseId: 2760f4bc-1b52-806b-9055-e46a94a8b5cc

@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ntfy-data-pvc-lp
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: local-path-wffc
+  resources:
+    requests:
+      storage: 128Mi

@@ -6,4 +6,5 @@ namespace: automation
 resources:
   - namespace.yaml
   - mosquitto
+  - ntfy
   - hub
