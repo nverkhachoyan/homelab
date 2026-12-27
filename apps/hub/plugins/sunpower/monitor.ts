@@ -16,16 +16,25 @@ import {
   localDate,
   recordDay,
   recordSample,
+  resolvePower,
   type SolarHistory,
   summarizeHistory,
 } from "./history.js";
-import type { SolarArrayStatus, SolarHistoryResponse, SolarStatus } from "./types.js";
+import type {
+  HouseMeterMode,
+  SolarArrayStatus,
+  SolarHistoryResponse,
+  SolarStatus,
+} from "./types.js";
 
 const CERTIFICATE_NAME = "pvs.local";
 const LOGIN_USER = "ssm_owner";
 const PANEL_READING_MAX_AGE_MS = 30 * 60_000;
 const MIN_PANEL_OUTPUT_KW = 0.002;
 const PRODUCTION_METER_SUFFIX = "p";
+const SILENT_ARRAY_PEER_KW = 1.0;
+const SILENT_ARRAY_MAX_KW = 0.05;
+const PANEL_HEALTH_MIN_KW = 0.8;
 
 type Variables = Map<string, string>;
 type Variable = { name: string; value: string };
@@ -96,6 +105,7 @@ function latestTimestamp(timestamps: ReadonlyArray<string | undefined>): string 
 export interface SolarSettings {
   url: string;
   password: string;
+  houseMeterMode?: HouseMeterMode;
   enphase?: EnphaseSettings;
 }
 
@@ -117,18 +127,36 @@ export class SolarMonitor {
     this.history = store.read() ?? { days: [], samples: [] };
   }
 
+  private get meterMode(): HouseMeterMode {
+    return this.settings.houseMeterMode ?? "net-grid";
+  }
+
   getStatus(now: Date = new Date()): SolarStatus {
     const today = localDate(now);
     const sunpowerToday = energyOn(this.history.days, today);
+    const todayConsumedKwh = energyOn(this.history.consumptionDays ?? [], today);
 
     if (!this.settings.enphase) {
+      const productionKw = this.reading?.productionKw ?? null;
+      const { houseMeterKw, consumptionKw } = resolvePower(
+        productionKw,
+        this.reading?.houseMeterKw ?? null,
+        this.meterMode,
+      );
+      const todayNetGridKwh =
+        todayConsumedKwh !== null && sunpowerToday !== null
+          ? Number((todayConsumedKwh - sunpowerToday).toFixed(2))
+          : null;
       return {
         online: Boolean(this.reading) && !this.error,
         error: this.error,
-        productionKw: this.reading?.productionKw ?? null,
+        productionKw,
         todayKwh: sunpowerToday,
         lifetimeKwh: this.reading?.lifetimeKwh ?? null,
-        houseMeterKw: this.reading?.houseMeterKw ?? null,
+        houseMeterKw,
+        consumptionKw,
+        todayConsumedKwh,
+        todayNetGridKwh,
         panelCount: this.reading?.panelCount ?? 0,
         activePanels: this.reading?.activePanels ?? 0,
         updatedAt: this.updatedAt,
@@ -166,14 +194,29 @@ export class SolarMonitor {
       this.enphaseError ? `Enphase: ${this.enphaseError}` : null,
     ].filter((value): value is string => value !== null);
 
+    const productionKw = sumNullable(arrays.map((array) => array.productionKw));
+    const { houseMeterKw, consumptionKw } = resolvePower(
+      productionKw,
+      this.reading?.houseMeterKw ?? null,
+      this.meterMode,
+    );
+    const todayKwh =
+      sunpowerToday !== null && enphaseToday !== null ? sunpowerToday + enphaseToday : null;
+    const todayNetGridKwh =
+      todayConsumedKwh !== null && todayKwh !== null
+        ? Number((todayConsumedKwh - todayKwh).toFixed(2))
+        : null;
+
     return {
       online: arrays.some((array) => array.online),
       error: errors.length > 0 ? errors.join(" · ") : undefined,
-      productionKw: sumNullable(arrays.map((array) => array.productionKw)),
-      todayKwh:
-        sunpowerToday !== null && enphaseToday !== null ? sunpowerToday + enphaseToday : null,
+      productionKw,
+      todayKwh,
       lifetimeKwh: sumNullable(arrays.map((array) => array.lifetimeKwh)),
-      houseMeterKw: this.reading?.houseMeterKw ?? null,
+      houseMeterKw,
+      consumptionKw,
+      todayConsumedKwh,
+      todayNetGridKwh,
       panelCount: arrays.reduce((sum, array) => sum + array.panelCount, 0),
       activePanels: arrays.reduce((sum, array) => sum + array.activePanels, 0),
       arrays,
@@ -182,13 +225,60 @@ export class SolarMonitor {
   }
 
   getHistory(now: Date = new Date()): SolarHistoryResponse {
-    return summarizeHistory(this.history, now);
+    return summarizeHistory(this.history, now, this.meterMode);
   }
 
   getAlerts(nowMs: number = Date.now()): string[] {
-    if (!this.settings.enphase) return [];
-    const alert = enphaseTokenAlert(this.settings.enphase.token, { nowMs });
-    return alert ? [alert] : [];
+    const alerts: string[] = [];
+    if (this.settings.enphase) {
+      const tokenAlert = enphaseTokenAlert(this.settings.enphase.token, { nowMs });
+      if (tokenAlert) alerts.push(tokenAlert);
+    }
+
+    const status = this.getStatus(new Date(nowMs));
+    const arrays = status.arrays ?? [
+      {
+        id: "sunpower" as const,
+        name: "SunPower",
+        online: status.online,
+        productionKw: status.productionKw,
+        todayKwh: status.todayKwh,
+        lifetimeKwh: status.lifetimeKwh,
+        panelCount: status.panelCount,
+        activePanels: status.activePanels,
+      },
+    ];
+
+    const onlineArrays = arrays.filter((array) => array.online && array.productionKw !== null);
+    if (onlineArrays.length >= 2) {
+      const strongest = onlineArrays.reduce((best, item) =>
+        (item.productionKw ?? 0) > (best.productionKw ?? 0) ? item : best,
+      );
+      if ((strongest.productionKw ?? 0) >= SILENT_ARRAY_PEER_KW) {
+        for (const array of onlineArrays) {
+          if (array.id !== strongest.id && (array.productionKw ?? 0) < SILENT_ARRAY_MAX_KW) {
+            alerts.push(
+              `${array.name} solar array is producing 0.0 kW while ${strongest.name} is at ${(strongest.productionKw ?? 0).toFixed(1)} kW.`,
+            );
+          }
+        }
+      }
+    }
+
+    for (const array of onlineArrays) {
+      if (
+        array.panelCount > 0 &&
+        (array.productionKw ?? 0) >= PANEL_HEALTH_MIN_KW &&
+        array.activePanels > 0 &&
+        array.activePanels < array.panelCount
+      ) {
+        alerts.push(
+          `${array.name} solar: only ${array.activePanels} of ${array.panelCount} panels producing (${(array.productionKw ?? 0).toFixed(1)} kW).`,
+        );
+      }
+    }
+
+    return alerts;
   }
 
   async poll(): Promise<void> {
@@ -241,6 +331,12 @@ export class SolarMonitor {
       enphaseOk && this.enphaseReading && this.enphaseReading.lifetimeKwh !== null
         ? recordDay(this.history.enphaseDays ?? [], date, this.enphaseReading.lifetimeKwh)
         : this.history.enphaseDays;
+    const isConsumptionMeter =
+      this.meterMode === "consumption" || this.meterMode === "consumption-inverted";
+    const consumptionDays =
+      sunpowerOk && isConsumptionMeter && this.reading && this.reading.houseMeterKwh !== null
+        ? recordDay(this.history.consumptionDays ?? [], date, Math.abs(this.reading.houseMeterKwh))
+        : this.history.consumptionDays;
 
     const productionKw = sumNullable([
       this.reading?.productionKw ?? null,
@@ -250,16 +346,23 @@ export class SolarMonitor {
       this.reading?.lifetimeKwh ?? null,
       this.settings.enphase ? (this.enphaseReading?.lifetimeKwh ?? null) : null,
     ]);
+    const { houseMeterKw, consumptionKw } = resolvePower(
+      productionKw,
+      this.reading?.houseMeterKw ?? null,
+      this.meterMode,
+    );
 
     this.history = {
       days,
       ...(enphaseDays ? { enphaseDays } : {}),
+      ...(consumptionDays ? { consumptionDays } : {}),
       samples: recordSample(this.history.samples, {
         at,
         productionKw,
         productionKwh,
-        houseMeterKw: this.reading?.houseMeterKw ?? null,
+        houseMeterKw,
         houseMeterKwh: this.reading?.houseMeterKwh ?? null,
+        consumptionKw,
       }),
     };
     this.store.write(this.history);

@@ -116,8 +116,18 @@ test("history keeps today's samples in order and the last 14 days", () => {
   const history = new SolarMonitor(settings, store, log).getHistory(now);
 
   assert.deepEqual(history.samples, [
-    { at: new Date(2026, 2, 20, 8).toISOString(), productionKw: null, houseMeterKw: -1 },
-    { at: new Date(2026, 2, 20, 12).toISOString(), productionKw: 3, houseMeterKw: -1 },
+    {
+      at: new Date(2026, 2, 20, 8).toISOString(),
+      productionKw: null,
+      houseMeterKw: -1,
+      consumptionKw: null,
+    },
+    {
+      at: new Date(2026, 2, 20, 12).toISOString(),
+      productionKw: 3,
+      houseMeterKw: -1,
+      consumptionKw: 2,
+    },
   ]);
   assert.equal(history.days.length, 14);
   assert.deepEqual(history.days[0], { date: "2026-03-07", kwh: 10.46, complete: true });
@@ -296,4 +306,81 @@ test("alerts when Enphase JWT is expiring soon or expired", () => {
     enphaseTokenAlert(makeJwt(expired), { nowMs }),
     "Enphase IQ Gateway token expired on 2027-11-25.",
   );
+});
+
+test("supports consumption-inverted meter mode and computes net grid power", async () => {
+  const store = createMemoryStore<SolarHistory>();
+  const monitor = new SolarMonitor(
+    {
+      ...settings,
+      houseMeterMode: "consumption-inverted",
+      enphase: {
+        url: "https://envoy.invalid",
+        certificateName: "envoy.local",
+        token: "not-a-jwt",
+      },
+    },
+    store,
+    log,
+  );
+
+  Object.assign(monitor, {
+    fetchVariables: async () =>
+      new Map([
+        ["/sys/livedata/pv_p", "1.0"],
+        ["/sys/livedata/pv_en", "10331.0"],
+        ["/sys/devices/meter/1/prodMdlNm", "PVS6M0400c"],
+        ["/sys/devices/meter/1/p3phsumKw", "-0.8"],
+        ["/sys/devices/meter/1/netLtea3phsumKwh", "-12790.5"],
+      ]),
+    fetchEnphase: async () => ({
+      productionKw: 3.0,
+      lifetimeKwh: 28868.5,
+      panelCount: 12,
+      activePanels: 12,
+    }),
+  });
+
+  await monitor.poll();
+  const status = monitor.getStatus();
+  assert.equal(status.productionKw, 4.0);
+  assert.equal(status.consumptionKw, 0.8);
+  assert.equal(Number(status.houseMeterKw?.toFixed(2)), -3.2);
+  assert.equal(store.read()?.consumptionDays?.[0].startKwh, 12790.5);
+});
+
+test("raises alerts for a silent array or missing panels during midday production", async () => {
+  const monitor = new SolarMonitor(
+    {
+      ...settings,
+      enphase: {
+        url: "https://envoy.invalid",
+        certificateName: "envoy.local",
+        token: "not-a-jwt",
+      },
+    },
+    createMemoryStore<SolarHistory>(),
+    log,
+  );
+
+  Object.assign(monitor, {
+    fetchVariables: async () =>
+      new Map([
+        ["/sys/livedata/pv_p", "0.01"],
+        ["/sys/livedata/pv_en", "10331.0"],
+      ]),
+    fetchEnphase: async () => ({
+      productionKw: 2.8,
+      lifetimeKwh: 28868.5,
+      panelCount: 12,
+      activePanels: 11,
+    }),
+  });
+
+  await monitor.poll();
+  const alerts = monitor.getAlerts();
+  assert.deepEqual(alerts, [
+    "SunPower solar array is producing 0.0 kW while Enphase is at 2.8 kW.",
+    "Enphase solar: only 11 of 12 panels producing (2.8 kW).",
+  ]);
 });

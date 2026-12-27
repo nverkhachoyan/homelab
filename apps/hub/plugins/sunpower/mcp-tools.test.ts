@@ -10,6 +10,9 @@ const status: SolarStatus = {
   todayKwh: 12.5,
   lifetimeKwh: 4200,
   houseMeterKw: -1.4,
+  consumptionKw: 1.8,
+  todayConsumedKwh: 14.2,
+  todayNetGridKwh: 1.7,
   panelCount: 20,
   activePanels: 19,
 };

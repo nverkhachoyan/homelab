@@ -36,6 +36,43 @@
   vector-effect: non-scaling-stroke;
 }
 
+.solar-home-line {
+  fill: none;
+  stroke: var(--warn);
+  stroke-width: 1.75;
+  stroke-dasharray: 4 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.solar-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.solar-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.solar-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 2px;
+  border-radius: 1px;
+}
+
+.solar-swatch.solar {
+  background: var(--accent);
+}
+
+.solar-swatch.home {
+  background: var(--warn);
+}
+
 .solar-bar {
   fill: var(--accent);
 }

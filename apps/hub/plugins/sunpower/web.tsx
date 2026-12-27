@@ -41,6 +41,12 @@ function describeGrid(kw: number): string {
   return "Balanced 0.0 kW";
 }
 
+function describeNetKwh(kwh: number): string {
+  if (kwh < -0.05) return `Net -${formatKwh(Math.abs(kwh))} today`;
+  if (kwh > 0.05) return `Net +${formatKwh(kwh)} today`;
+  return "Balanced today";
+}
+
 function formatClock(ms: number): string {
   return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
@@ -49,42 +55,75 @@ function formatDay(date: string): string {
   return new Date(`${date}T00:00:00`).toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
-function ProductionCurve({ samples }: { samples: SolarHistoryResponse["samples"] }) {
-  const readings = samples.flatMap(({ at, productionKw }) =>
-    productionKw === null ? [] : [{ ms: Date.parse(at), kw: productionKw }],
-  );
-  if (readings.length === 0) return <p className="empty">No production readings yet today.</p>;
-
-  const start = readings[0].ms;
-  const end = readings[readings.length - 1].ms;
-  const peak = Math.max(...readings.map((r) => r.kw));
+function toPolyline(
+  readings: ReadonlyArray<{ ms: number; kw: number }>,
+  start: number,
+  end: number,
+  scaleMax: number,
+): string {
   const points = readings.map((r) => {
     const x = end > start ? ((r.ms - start) / (end - start)) * CURVE_WIDTH : CURVE_WIDTH / 2;
-    const y = CHART_HEIGHT - (peak > 0 ? r.kw / peak : 0) * (CHART_HEIGHT - 4) - 2;
+    const y = CHART_HEIGHT - (scaleMax > 0 ? r.kw / scaleMax : 0) * (CHART_HEIGHT - 4) - 2;
     return `${x.toFixed(1)},${y.toFixed(1)}`;
   });
-  // A lone point is drawn twice so the round line cap shows it as a dot.
-  const line = points.length === 1 ? `${points[0]} ${points[0]}` : points.join(" ");
-  const firstX = points[0].split(",")[0];
-  const lastX = points[points.length - 1].split(",")[0];
+  return points.length === 1 ? `${points[0]} ${points[0]}` : points.join(" ");
+}
+
+function EnergyCurve({ samples }: { samples: SolarHistoryResponse["samples"] }) {
+  const solarReadings = samples.flatMap(({ at, productionKw }) =>
+    productionKw === null ? [] : [{ ms: Date.parse(at), kw: productionKw }],
+  );
+  const homeReadings = samples.flatMap(({ at, consumptionKw }) =>
+    consumptionKw === null ? [] : [{ ms: Date.parse(at), kw: consumptionKw }],
+  );
+  const allTimes = [...solarReadings, ...homeReadings].map((r) => r.ms);
+  if (allTimes.length === 0) return <p className="empty">No production readings yet today.</p>;
+
+  const start = Math.min(...allTimes);
+  const end = Math.max(...allTimes);
+  const peakSolar = solarReadings.length > 0 ? Math.max(...solarReadings.map((r) => r.kw)) : 0;
+  const peakHome = homeReadings.length > 0 ? Math.max(...homeReadings.map((r) => r.kw)) : 0;
+  const scaleMax = Math.max(peakSolar, peakHome);
+
+  const solarLine =
+    solarReadings.length > 0 ? toPolyline(solarReadings, start, end, scaleMax) : null;
+  const homeLine = homeReadings.length > 0 ? toPolyline(homeReadings, start, end, scaleMax) : null;
+  const solarCoords = solarLine?.split(" ") ?? [];
+  const firstX = solarCoords[0]?.split(",")[0];
+  const lastX = solarCoords.at(-1)?.split(",")[0];
 
   return (
     <figure className="solar-chart">
       <figcaption className="solar-chart-head">
-        <span>Today</span>
-        <span>Peak {peak.toFixed(1)} kW</span>
+        <span className="solar-legend">
+          <span className="solar-legend-item">
+            <span className="solar-swatch solar" />
+            Solar · peak {peakSolar.toFixed(1)} kW
+          </span>
+          {homeLine && (
+            <span className="solar-legend-item">
+              <span className="solar-swatch home" />
+              Home · peak {peakHome.toFixed(1)} kW
+            </span>
+          )}
+        </span>
       </figcaption>
       <svg
         viewBox={`0 0 ${CURVE_WIDTH} ${CHART_HEIGHT}`}
         preserveAspectRatio="none"
         role="img"
-        aria-label={`Solar production today, peaking at ${peak.toFixed(1)} kW`}
+        aria-label={`Solar production peaking at ${peakSolar.toFixed(1)} kW${homeLine ? `, home usage peaking at ${peakHome.toFixed(1)} kW` : ""}`}
       >
-        <polygon
-          className="solar-area"
-          points={`${firstX},${CHART_HEIGHT} ${line} ${lastX},${CHART_HEIGHT}`}
-        />
-        <polyline className="solar-line" points={line} />
+        {solarLine && firstX && lastX && (
+          <>
+            <polygon
+              className="solar-area"
+              points={`${firstX},${CHART_HEIGHT} ${solarLine} ${lastX},${CHART_HEIGHT}`}
+            />
+            <polyline className="solar-line" points={solarLine} />
+          </>
+        )}
+        {homeLine && <polyline className="solar-home-line" points={homeLine} />}
       </svg>
       <div className="solar-chart-axis">
         <span>{formatClock(start)}</span>
@@ -122,6 +161,8 @@ function DailyTotals({ days }: { days: SolarHistoryDay[] }) {
       >
         {days.map((day, i) => {
           const height = max > 0 ? Math.max(1, (day.kwh / max) * CHART_HEIGHT) : 1;
+          const usedNote =
+            day.consumedKwh !== undefined ? ` · Used ${formatKwh(day.consumedKwh)}` : "";
           return (
             <rect
               key={day.date}
@@ -132,7 +173,7 @@ function DailyTotals({ days }: { days: SolarHistoryDay[] }) {
               height={height}
             >
               <title>
-                {`${formatDay(day.date)}: ${formatKwh(day.kwh)}${day.complete ? "" : " (partial)"}`}
+                {`${formatDay(day.date)}: ${formatKwh(day.kwh)}${usedNote}${day.complete ? "" : " (partial)"}`}
               </title>
             </rect>
           );
@@ -209,18 +250,24 @@ function SolarCard() {
               </strong>
             </div>
           </div>
-          {data.houseMeterKw !== null && (
+          {(data.houseMeterKw !== null || data.consumptionKw !== null) && (
             <div className="stats-row">
-              <div className="stat-box">
-                <span className="stat-label">Grid</span>
-                <strong className="stat-value">{describeGrid(data.houseMeterKw)}</strong>
-              </div>
-              {data.productionKw !== null && (
+              {data.houseMeterKw !== null && (
+                <div className="stat-box">
+                  <span className="stat-label">Grid</span>
+                  <strong className="stat-value">{describeGrid(data.houseMeterKw)}</strong>
+                  {data.todayNetGridKwh !== null && (
+                    <span className="stat-sub">{describeNetKwh(data.todayNetGridKwh)}</span>
+                  )}
+                </div>
+              )}
+              {data.consumptionKw !== null && (
                 <div className="stat-box">
                   <span className="stat-label">Home using</span>
-                  <strong className="stat-value">
-                    {Math.max(0, data.productionKw + data.houseMeterKw).toFixed(1)} kW
-                  </strong>
+                  <strong className="stat-value">{data.consumptionKw.toFixed(1)} kW</strong>
+                  {data.todayConsumedKwh !== null && (
+                    <span className="stat-sub">{formatKwh(data.todayConsumedKwh)} today</span>
+                  )}
                 </div>
               )}
             </div>
@@ -247,7 +294,7 @@ function SolarCard() {
       )}
       {history && (
         <div className="subsection">
-          <ProductionCurve samples={history.samples} />
+          <EnergyCurve samples={history.samples} />
           <DailyTotals days={history.days} />
         </div>
       )}

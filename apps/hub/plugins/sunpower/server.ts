@@ -14,6 +14,7 @@ export default definePlugin({
   settings: z.strictObject({
     url: z.url(),
     password: z.string(),
+    houseMeterMode: z.enum(["net-grid", "consumption", "consumption-inverted"]).default("net-grid"),
     enphase: enphaseSettings.optional(),
   }),
 

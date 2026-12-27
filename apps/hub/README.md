@@ -62,6 +62,7 @@ live reload.
 | `alexa` | Speaks and announces on Echo speakers | Uses an unofficial API. [Sign-in](plugins/alexa/README.md) |
 | `frigate` | Frigate over MQTT | Can announce a doorbell |
 | `homekit-thermostat` | A HomeKit thermostat on your network | Fahrenheit only. [Pairing](plugins/homekit-thermostat/README.md) |
+| `kubernetes` | In-cluster Kubernetes (`k3s`) nodes, pods, and root disk space | Uses a read-only ServiceAccount |
 | `matter` | Matter lights and blinds, through a Matter server | [Adding devices](plugins/matter/README.md) |
 | `media` | Jellyfin, Real-Debrid, and optionally Jellyseerr / Radarr / Sonarr / Decypharr | |
 | `notion-tasks` | A Notion tasks database | Expects the property names in `tasks.ts` |

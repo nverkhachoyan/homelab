@@ -78,6 +78,8 @@ plugins:
   sunpower:
     url: https://192.168.1.235
     password: ${SOLAR_PASSWORD}
+    # PVS6M0400c CTs are clamped on the home load bus with inverted polarity (always negative).
+    houseMeterMode: consumption-inverted
     enphase:
       url: https://192.168.1.204
       certificateName: 202243017089.800-00647-r09._mDevice.enphaseenergy.com
@@ -100,3 +102,5 @@ plugins:
     name: Zeus UPS
     host: 192.168.1.11
     upsName: cyberpower
+
+  kubernetes: {}
