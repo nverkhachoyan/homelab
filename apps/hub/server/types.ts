@@ -49,10 +49,48 @@ export interface AuthMeResponse {
   sessionId?: string;
 }
 
+export type PluginAccessLevel = "none" | "read" | "control";
+
+export interface MemberPermissions {
+  plugins: Record<string, PluginAccessLevel>;
+  showSystemSection: boolean;
+  showActivity: boolean;
+  allowSpeech: boolean;
+  hiddenLinks: string[];
+}
+
+export interface HubCapabilities {
+  admin: boolean;
+  system: boolean;
+  activity: boolean;
+  speech: boolean;
+  plugins: Record<string, "read" | "control">;
+}
+
+export interface AdminUserSummary {
+  id: string;
+  email?: string;
+  name: string;
+  role: UserRole;
+  disabledAt: string | null;
+  createdAt: string;
+  activeSessionCount: number;
+  lastSeenAt: string | null;
+}
+
+export interface AdminOverviewResponse {
+  permissions: MemberPermissions;
+  plugins: string[];
+  links: HubLink[];
+  users: AdminUserSummary[];
+  oidcIssuer?: string;
+}
+
 export interface HubStatus {
   title: string;
   userEmail?: string;
   user?: AuthUser;
+  capabilities?: HubCapabilities;
   uptimeSeconds: number;
   quietHours: { range: string; active: boolean };
   mqttConnected: boolean | null;

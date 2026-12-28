@@ -1,9 +1,10 @@
-import { TriangleAlert } from "lucide-react";
+import { ChevronRight, Shield, TriangleAlert } from "lucide-react";
 import type { ReactElement } from "react";
 import type { HubStatus, PluginStatus } from "../../server/types.js";
 import { findPluginSection, findPluginUi } from "../plugin";
-import { SECTIONS, type SectionId } from "../sections";
+import { SECTIONS, type SectionId, sectionUrl } from "../sections";
 import { ActivityCard } from "./ActivityCard";
+import { AdminPanel } from "./AdminPanel";
 import { Boundary } from "./Boundary";
 import { Card } from "./Card";
 import { ConnectionsCard, ServicesCard } from "./SystemCards";
@@ -66,15 +67,41 @@ function Columns({ cards }: { cards: ReactElement[] }) {
   );
 }
 
+function AdminShortcutCard() {
+  return (
+    <a href={sectionUrl("admin")} className="admin-shortcut phone-only">
+      <span className="admin-shortcut-main">
+        <Shield size={17} />
+        <span>
+          <strong>Admin &amp; Family Access</strong>
+          <span className="admin-shortcut-sub">Manage permissions, users &amp; devices</span>
+        </span>
+      </span>
+      <ChevronRight size={16} aria-hidden="true" />
+    </a>
+  );
+}
+
 export function SectionView({ section, status }: { section: SectionId; status: HubStatus }) {
+  if (section === "admin") {
+    return (
+      <main className="content">
+        <AdminPanel />
+      </main>
+    );
+  }
+
   const cards = status.plugins
     .filter(({ id }) => findPluginSection(id) === section)
     .flatMap(listCards);
-  if (section === "overview") cards.push(<ActivityCard key="activity" />);
+  if (section === "overview" && status.capabilities?.activity !== false) {
+    cards.push(<ActivityCard key="activity" />);
+  }
   if (section === "system") cards.push(<ConnectionsCard key="connections" />);
 
   return (
     <main className="content">
+      {section === "system" && status.capabilities?.admin && <AdminShortcutCard />}
       {section === "overview" && <Tiles plugins={status.plugins} />}
       {cards.length > 0 && <Columns cards={cards} />}
       {section === "overview" && status.links.length > 0 && <ServicesCard links={status.links} />}

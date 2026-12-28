@@ -4,15 +4,18 @@ import {
   LayoutDashboard,
   type LucideIcon,
   Server,
+  Shield,
   SlidersHorizontal,
 } from "lucide-react";
 
-export type SectionId = "overview" | "devices" | "cameras" | "media" | "system";
+export type SectionId = "overview" | "devices" | "cameras" | "media" | "system" | "admin";
 
 export interface Section {
   id: SectionId;
   label: string;
   icon: LucideIcon;
+  /** Kept out of the phone bottom tab bar (which stays <= 5 tabs); reached from Account menu or System. */
+  desktopOnlyTab?: boolean;
 }
 
 export const SECTIONS: Section[] = [
@@ -21,6 +24,7 @@ export const SECTIONS: Section[] = [
   { id: "cameras", label: "Cameras", icon: Cctv },
   { id: "media", label: "Media", icon: Clapperboard },
   { id: "system", label: "System", icon: Server },
+  { id: "admin", label: "Admin", icon: Shield, desktopOnlyTab: true },
 ];
 
 export const sectionUrl = (id: SectionId) => `#/${id}`;

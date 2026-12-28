@@ -25,13 +25,13 @@ export function Sidebar({ title, sections, current, health, links }: SidebarProp
       </div>
 
       <nav className="tabs" aria-label="Sections">
-        {sections.map(({ id, label, icon: Icon }, index) => {
+        {sections.map(({ id, label, icon: Icon, desktopOnlyTab }, index) => {
           const state = health.get(id);
           return (
             <a
               key={id}
               href={sectionUrl(id)}
-              className="tab"
+              className={`tab${desktopOnlyTab ? " desktop-only-tab" : ""}`}
               aria-current={id === current ? "page" : undefined}
             >
               <span className="tab-icon">

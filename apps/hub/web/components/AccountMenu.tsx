@@ -1,9 +1,10 @@
-import { Laptop, LogOut, Smartphone, Trash2, User } from "lucide-react";
+import { ChevronRight, Laptop, LogOut, Shield, Smartphone, Trash2, User } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { AuthSessionSummary, AuthUser } from "../../server/types.js";
 import { authApi } from "../api";
 import { useToast } from "../hooks/useToast";
 import { errorMessage, formatTimeAgo } from "../lib/format";
+import { sectionUrl } from "../sections";
 import { Badge } from "./Badge";
 
 interface AccountMenuProps {
@@ -116,6 +117,20 @@ export function AccountMenu({ user, oidcEnabled, onSignedOut }: AccountMenuProps
               {user.role === "admin" ? "Admin" : "Family"}
             </Badge>
           </div>
+
+          {user.role === "admin" && (
+            <a
+              href={sectionUrl("admin")}
+              className="account-admin-link"
+              onClick={() => setOpen(false)}
+            >
+              <span className="account-admin-label">
+                <Shield size={14} />
+                Admin &amp; family access
+              </span>
+              <ChevronRight size={14} aria-hidden="true" />
+            </a>
+          )}
 
           {oidcEnabled && (
             <div className="account-sessions">

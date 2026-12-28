@@ -27,7 +27,13 @@ interface HubShellProps {
 }
 
 function HubShell({ auth, onSignedOut }: HubShellProps) {
-  const { data: status, error, loading } = usePolling(hubApi.getStatus, REFRESH_MS);
+  const {
+    data: status,
+    error,
+    loading,
+  } = usePolling(hubApi.getStatus, REFRESH_MS, {
+    topic: "status",
+  });
   const refreshAll = useRefreshAll();
   const { preference: theme, cycleTheme } = useTheme();
   const hash = useHash();
@@ -35,9 +41,13 @@ function HubShell({ auth, onSignedOut }: HubShellProps) {
   const plugins = status?.plugins ?? [];
 
   const used = new Set(plugins.map(({ id }) => findPluginSection(id)));
-  const sections = SECTIONS.filter(
-    ({ id }) => !status || id === "overview" || id === "system" || used.has(id),
-  );
+  const sections = SECTIONS.filter(({ id }) => {
+    if (!status) return id !== "admin";
+    if (id === "overview") return true;
+    if (id === "admin") return Boolean(status.capabilities?.admin);
+    if (id === "system") return status.capabilities?.system !== false;
+    return used.has(id);
+  });
   const current = sections.find(({ id }) => sectionUrl(id) === hash) ?? sections[0];
 
   const sectionHealth = new Map<SectionId, SectionHealth>();

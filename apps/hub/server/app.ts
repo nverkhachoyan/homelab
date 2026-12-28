@@ -5,6 +5,7 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import type { ActivityLog } from "./activity.js";
+import { createAdminRoutes } from "./admin-routes.js";
 import { type AuthMethod, checkCookieCsrf, createAuthenticator, hasScope } from "./auth.js";
 import { createAuthRoutes } from "./auth-routes.js";
 import type { AuthScope, HubConfig } from "./config.js";
@@ -16,6 +17,7 @@ import { createMcpRoutes } from "./mcp/routes.js";
 import { createSpeechTools } from "./mcp/speech-tools.js";
 import type { Notifier } from "./notifier.js";
 import type { OidcClient } from "./oidc.js";
+import { PermissionManager, type Principal } from "./permissions.js";
 import type { PluginHost } from "./plugin-host.js";
 import { isInQuietHours } from "./quiet-hours.js";
 import type { ActivityCategory, AuthUser, HubAlert, HubStatus, NotifyMode } from "./types.js";
@@ -47,6 +49,7 @@ interface AppOptions {
   events?: EventBus;
   authStore?: AuthStore;
   oidcClient?: OidcClient;
+  permissions?: PermissionManager;
   isMqttConnected(): boolean | null;
   isShuttingDown?(): boolean;
   systemAlerts?(): HubAlert[];
@@ -79,6 +82,7 @@ export function createApp({
   events,
   authStore,
   oidcClient,
+  permissions,
   isMqttConnected,
   isShuttingDown,
   systemAlerts,
@@ -89,6 +93,18 @@ export function createApp({
   const startedAtMs = Date.now();
   const { title, links, quietHours } = config;
   const oidcEnabled = Boolean(config.oidc && authStore);
+  const pluginIds = host.plugins.map(({ id }) => id);
+  const perms =
+    permissions ??
+    new PermissionManager(pluginIds, links, undefined, () =>
+      events?.emit("invalidate", { topic: "status" }),
+    );
+  const getPrincipal = (c: {
+    get: <K extends keyof AppVariables>(k: K) => AppVariables[K];
+  }): Principal => ({
+    user: c.get("user"),
+    scopes: c.get("scopes"),
+  });
 
   app.onError(errorResponse);
   app.get("/healthz", (c) =>
@@ -145,19 +161,42 @@ export function createApp({
 
   app.get("/api/status", (c) => {
     const user = c.get("user");
+    const principal = getPrincipal(c);
+    const canSystem = perms.canViewSystem(principal);
+    const visiblePlugins = host.plugins.filter(({ id }) =>
+      perms.canAccessPlugin(principal, id, "read"),
+    );
+    const visibleIds = new Set(visiblePlugins.map(({ id }) => id));
+    const allAlerts = collectHubAlerts(host, canSystem ? systemAlerts : undefined);
+    const visibleAlerts = allAlerts.filter(({ plugin }) =>
+      plugin === "system" ? canSystem : visibleIds.has(plugin),
+    );
     const status: HubStatus = {
       title,
-      links,
+      links: perms.filterLinks(principal, links),
       userEmail: c.get("userEmail"),
       ...(user ? { user } : {}),
+      capabilities: perms.capabilitiesFor(principal),
       uptimeSeconds: Math.floor((Date.now() - startedAtMs) / 1000),
       quietHours: { range: quietHours, active: isInQuietHours(quietHours) },
-      mqttConnected: isMqttConnected(),
-      plugins: host.plugins.map(({ id, error, parts }) => ({ id, error, pill: parts.pill?.() })),
-      alerts: collectHubAlerts(host, systemAlerts),
+      mqttConnected: canSystem ? isMqttConnected() : null,
+      plugins: visiblePlugins.map(({ id, error, parts }) => ({ id, error, pill: parts.pill?.() })),
+      alerts: visibleAlerts,
     };
     return c.json(status);
   });
+
+  app.use("/api/admin/*", requireScope("admin"));
+  app.route(
+    "/api/admin",
+    createAdminRoutes({
+      permissions: perms,
+      pluginIds,
+      links,
+      authStore,
+      oidcIssuer: config.oidc?.issuer,
+    }),
+  );
 
   app.get("/api/notifications", async (c) => {
     const rawLimit = c.req.query("limit");
@@ -168,6 +207,10 @@ export function createApp({
   });
 
   app.get("/api/activity", async (c) => {
+    const principal = getPrincipal(c);
+    if (!perms.canViewActivity(principal)) {
+      return c.json({ error: "forbidden" }, 403);
+    }
     const rawLimit = c.req.query("limit");
     const parsedLimit = rawLimit ? Number.parseInt(rawLimit, 10) : undefined;
     const rawCategory = c.req.query("category");
@@ -180,15 +223,25 @@ export function createApp({
         : undefined;
     const source = c.req.query("source") || undefined;
     const q = c.req.query("q") || undefined;
-    return c.json({
-      events:
-        (await activity?.query({
-          limit: Number.isFinite(parsedLimit) ? parsedLimit : undefined,
-          category,
-          source,
-          q,
-        })) ?? [],
-    });
+    const fetched =
+      (await activity?.query({
+        limit: Number.isFinite(parsedLimit) ? parsedLimit : undefined,
+        category,
+        source,
+        q,
+      })) ?? [];
+    const canSystem = perms.canViewSystem(principal);
+    const knownPlugins = new Set(pluginIds);
+    const filtered = perms.isAdmin(principal)
+      ? fetched
+      : fetched.filter((entry) => {
+          if (entry.category === "system" && !canSystem) return false;
+          if (knownPlugins.has(entry.source)) {
+            return perms.canAccessPlugin(principal, entry.source, "read");
+          }
+          return true;
+        });
+    return c.json({ events: filtered });
   });
 
   app.get("/api/events", (c) =>
@@ -219,6 +272,9 @@ export function createApp({
 
   for (const mode of ["speak", "announce"] satisfies NotifyMode[]) {
     app.post(`/${mode}`, requireScope("notify"), async (c) => {
+      if (!perms.canSpeak(getPrincipal(c))) {
+        return c.json({ error: "forbidden" }, 403);
+      }
       const request = await readBody(c, notifySchema);
       return c.json(await notifier.send({ ...request, mode, source: "http" }));
     });
@@ -231,6 +287,16 @@ export function createApp({
   app.route("/", createMcpRoutes([...speechTools, ...activityTools, ...pluginTools]));
 
   for (const { id, parts } of host.plugins) {
+    app.use(`/api/plugins/${id}/*`, async (c, next) => {
+      const required = SAFE_METHODS.has(c.req.method) ? "read" : "control";
+      if (!perms.canAccessPlugin(getPrincipal(c), id, required)) {
+        console.warn(
+          `[http] rejected plugin ${id} ${required} access for ${c.req.method} ${c.req.path}`,
+        );
+        return c.json({ error: "forbidden" }, 403);
+      }
+      return next();
+    });
     const pluginApp = new Hono();
     pluginApp.onError(errorResponse);
     parts.routes?.(pluginApp);

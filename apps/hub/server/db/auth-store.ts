@@ -1,5 +1,11 @@
 import crypto from "node:crypto";
-import type { AuthSessionSummary, AuthUser, SessionKind, UserRole } from "../types.js";
+import type {
+  AdminUserSummary,
+  AuthSessionSummary,
+  AuthUser,
+  SessionKind,
+  UserRole,
+} from "../types.js";
 import type { SqlExecutor } from "./client.js";
 
 /** Minimum interval between DB writes when sliding a session's last_seen_at / expires_at. */
@@ -57,7 +63,10 @@ export interface AuthStore {
   ): Promise<ValidatedSession | null>;
   revokeSessionByToken(token: string): Promise<boolean>;
   revokeSessionById(sessionId: string, userId: string): Promise<boolean>;
+  revokeAllUserSessions(userId: string): Promise<number>;
   listUserSessions(userId: string, currentSessionId?: string): Promise<AuthSessionSummary[]>;
+  listUsers(): Promise<AdminUserSummary[]>;
+  setUserDisabled(userId: string, disabled: boolean): Promise<boolean>;
   createHandoffCode(input: CreateHandoffInput): Promise<string>;
   consumeHandoffCode(code: string): Promise<ConsumedHandoff | null>;
   pruneExpired(): Promise<void>;
@@ -108,6 +117,17 @@ interface HandoffConsumeRow {
   name: string;
   role: UserRole;
   disabled_at: Date | string | null;
+}
+
+interface AdminUserRow {
+  id: string;
+  email: string | null;
+  name: string;
+  role: UserRole;
+  disabled_at: Date | string | null;
+  created_at: Date | string;
+  active_session_count: string | number;
+  last_seen_at: Date | string | null;
 }
 
 function toDate(value: Date | string): Date {
@@ -233,6 +253,54 @@ export class PostgresAuthStore implements AuthStore {
     return (result.rowCount ?? 0) > 0;
   }
 
+  async revokeAllUserSessions(userId: string): Promise<number> {
+    const result = await this.db.query("DELETE FROM sessions WHERE user_id = $1", [userId]);
+    return result.rowCount ?? 0;
+  }
+
+  async listUsers(): Promise<AdminUserSummary[]> {
+    const result = await this.db.query<AdminUserRow>(
+      `
+      SELECT
+        u.id,
+        u.email,
+        u.name,
+        u.role,
+        u.disabled_at,
+        u.created_at,
+        COUNT(s.id) FILTER (WHERE s.expires_at > $1) AS active_session_count,
+        MAX(s.last_seen_at) AS last_seen_at
+      FROM users u
+      LEFT JOIN sessions s ON s.user_id = u.id
+      GROUP BY u.id
+      ORDER BY u.role ASC, u.created_at ASC
+      `,
+      [new Date(this.now())],
+    );
+    return result.rows.map((row) => ({
+      id: row.id,
+      ...(row.email ? { email: row.email } : {}),
+      name: row.name,
+      role: row.role,
+      disabledAt: row.disabled_at ? toDate(row.disabled_at).toISOString() : null,
+      createdAt: toDate(row.created_at).toISOString(),
+      activeSessionCount: Number(row.active_session_count ?? 0),
+      lastSeenAt: row.last_seen_at ? toDate(row.last_seen_at).toISOString() : null,
+    }));
+  }
+
+  async setUserDisabled(userId: string, disabled: boolean): Promise<boolean> {
+    const result = await this.db.query(
+      "UPDATE users SET disabled_at = $2, updated_at = now() WHERE id = $1",
+      [userId, disabled ? new Date(this.now()) : null],
+    );
+    if ((result.rowCount ?? 0) === 0) return false;
+    if (disabled) {
+      await this.revokeAllUserSessions(userId);
+    }
+    return true;
+  }
+
   async listUserSessions(userId: string, currentSessionId?: string): Promise<AuthSessionSummary[]> {
     const result = await this.db.query<SessionListRow>(
       `
@@ -327,7 +395,7 @@ interface MemoryHandoffRecord {
 
 /** In-memory AuthStore for fast deterministic tests without a live PostgreSQL instance. */
 export class MemoryAuthStore implements AuthStore {
-  private readonly users = new Map<string, StoredUser>();
+  private readonly users = new Map<string, StoredUser & { createdAt: Date }>();
   private readonly usersBySub = new Map<string, string>();
   private readonly sessions = new Map<string, MemorySessionRecord>();
   private readonly handoffs = new Map<string, MemoryHandoffRecord>();
@@ -344,28 +412,31 @@ export class MemoryAuthStore implements AuthStore {
     if (existingId) {
       const existing = this.users.get(existingId);
       if (existing) {
-        const updated: StoredUser = {
+        const updated = {
           ...existing,
           name: input.name,
           role: input.role,
           ...(input.email ? { email: input.email } : { email: undefined }),
         };
         this.users.set(existingId, updated);
-        return { ...updated };
+        const { createdAt: _createdAt, ...stored } = updated;
+        return stored;
       }
     }
     const id = crypto.randomUUID();
-    const user: StoredUser = {
+    const user: StoredUser & { createdAt: Date } = {
       id,
       oidcSub: input.sub,
       ...(input.email ? { email: input.email } : {}),
       name: input.name,
       role: input.role,
       disabledAt: null,
+      createdAt: new Date(this.now()),
     };
     this.users.set(id, user);
     this.usersBySub.set(input.sub, id);
-    return { ...user };
+    const { createdAt: _createdAt, ...stored } = user;
+    return stored;
   }
 
   async createSession(input: CreateSessionInput): Promise<CreatedSession> {
@@ -429,6 +500,51 @@ export class MemoryAuthStore implements AuthStore {
       }
     }
     return false;
+  }
+
+  async revokeAllUserSessions(userId: string): Promise<number> {
+    let removed = 0;
+    for (const [hash, record] of this.sessions) {
+      if (record.userId === userId) {
+        this.sessions.delete(hash);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
+  async listUsers(): Promise<AdminUserSummary[]> {
+    const nowMs = this.now();
+    return [...this.users.values()]
+      .sort((a, b) => a.role.localeCompare(b.role) || a.createdAt.getTime() - b.createdAt.getTime())
+      .map((user) => {
+        const userSessions = [...this.sessions.values()].filter((s) => s.userId === user.id);
+        const active = userSessions.filter((s) => s.expiresAt.getTime() > nowMs);
+        const latest = userSessions.reduce<Date | null>(
+          (best, s) => (!best || s.lastSeenAt > best ? s.lastSeenAt : best),
+          null,
+        );
+        return {
+          id: user.id,
+          ...(user.email ? { email: user.email } : {}),
+          name: user.name,
+          role: user.role,
+          disabledAt: user.disabledAt ? user.disabledAt.toISOString() : null,
+          createdAt: user.createdAt.toISOString(),
+          activeSessionCount: active.length,
+          lastSeenAt: latest ? latest.toISOString() : null,
+        };
+      });
+  }
+
+  async setUserDisabled(userId: string, disabled: boolean): Promise<boolean> {
+    const user = this.users.get(userId);
+    if (!user) return false;
+    user.disabledAt = disabled ? new Date(this.now()) : null;
+    if (disabled) {
+      await this.revokeAllUserSessions(userId);
+    }
+    return true;
   }
 
   async listUserSessions(userId: string, currentSessionId?: string): Promise<AuthSessionSummary[]> {

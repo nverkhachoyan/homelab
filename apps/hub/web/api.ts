@@ -1,8 +1,10 @@
 import type {
   ActivityEntry,
+  AdminOverviewResponse,
   AuthMeResponse,
   AuthSessionSummary,
   HubStatus,
+  MemberPermissions,
   NotificationLogEntry,
   NotifyRequest,
   NotifyResponse,
@@ -40,6 +42,19 @@ export const authApi = {
   listSessions: () => request<{ sessions: AuthSessionSummary[] }>("GET", "/api/auth/sessions"),
   revokeSession: (id: string) =>
     request<{ ok: boolean }>("DELETE", `/api/auth/sessions/${encodeURIComponent(id)}`),
+};
+
+export const adminApi = {
+  getOverview: () => request<AdminOverviewResponse>("GET", "/api/admin/overview"),
+  updatePermissions: (permissions: MemberPermissions) =>
+    request<{ permissions: MemberPermissions }>("PUT", "/api/admin/permissions", permissions),
+  setUserDisabled: (id: string, disabled: boolean) =>
+    request<{ ok: boolean }>("PATCH", `/api/admin/users/${encodeURIComponent(id)}`, { disabled }),
+  revokeUserSessions: (id: string) =>
+    request<{ ok: boolean; revoked: number }>(
+      "DELETE",
+      `/api/admin/users/${encodeURIComponent(id)}/sessions`,
+    ),
 };
 
 export const hubApi = {

@@ -13,11 +13,12 @@ import { runMigrations } from "./db/migrations.js";
 import { EventBus } from "./events.js";
 import { MqttConnection } from "./mqtt.js";
 import { Notifier } from "./notifier.js";
+import { PermissionManager } from "./permissions.js";
 import { PluginHost } from "./plugin-host.js";
 import { AlertWatcher, createPushSink } from "./push.js";
 import { isInQuietHours } from "./quiet-hours.js";
 import { createFileStore, type Store } from "./store.js";
-import type { ActivityEntry, NotificationLogEntry } from "./types.js";
+import type { ActivityEntry, MemberPermissions, NotificationLogEntry } from "./types.js";
 
 const PRUNE_INTERVAL_MS = 6 * 60 * 60_000;
 
@@ -84,6 +85,13 @@ const host = new PluginHost({
 await host.loadAll(plugins);
 notifier.speaker = host.plugins.find(({ parts }) => parts.speaker)?.parts.speaker;
 
+const permissions = new PermissionManager(
+  host.plugins.map(({ id }) => id),
+  config.links,
+  openStore<MemberPermissions>("role-permissions"),
+  () => events.emit("invalidate", { topic: "status" }),
+);
+
 const alertWatcher = new AlertWatcher(
   () => collectHubAlerts(host, systemAlerts),
   push,
@@ -110,6 +118,7 @@ const app = createApp({
   activity,
   events,
   authStore,
+  permissions,
   isMqttConnected: () => mqtt?.connected ?? null,
   isShuttingDown: () => shuttingDown,
   systemAlerts,

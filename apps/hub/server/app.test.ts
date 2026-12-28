@@ -679,7 +679,7 @@ test("supports Pocket ID OIDC web login, cookie sessions, CSRF protection, and m
 
   const { app } = await setup({
     webDir,
-    plugins: { lamp: controllable },
+    plugins: { matter: controllable },
     authStore,
     oidcClient,
     authYaml: `
@@ -734,14 +734,14 @@ oidc:
   assert.equal(status.user?.name, "Family Member");
   assert.equal(status.user?.role, "member");
 
-  const okToggle = await app.request("/api/plugins/lamp/toggle", {
+  const okToggle = await app.request("/api/plugins/matter/toggle", {
     method: "POST",
     headers: { cookie: sessionCookie, origin: "https://hub.example.com" },
   });
   assert.equal(okToggle.status, 200);
 
   // Cross-site POST with cookie is rejected by CSRF protection.
-  const badCsrf = await app.request("/api/plugins/lamp/toggle", {
+  const badCsrf = await app.request("/api/plugins/matter/toggle", {
     method: "POST",
     headers: { cookie: sessionCookie, origin: "https://evil.example.com" },
   });
@@ -801,11 +801,142 @@ oidc:
   );
   assert.equal(
     (
-      await app.request("/api/plugins/lamp/toggle", {
+      await app.request("/api/plugins/matter/toggle", {
         method: "POST",
         headers: { authorization: `Bearer ${exchanged.token}` },
       })
     ).status,
     200,
   );
+});
+
+test("enforces role-based plugin/system permissions and admin user management API", async () => {
+  const authStore = new MemoryAuthStore();
+  const adminUser = await authStore.upsertUserFromOidc({
+    sub: "sub-admin",
+    email: "admin@example.com",
+    name: "Admin",
+    role: "admin",
+  });
+  const memberUser = await authStore.upsertUserFromOidc({
+    sub: "sub-member",
+    email: "family@example.com",
+    name: "Family",
+    role: "member",
+  });
+  const adminSess = await authStore.createSession({
+    userId: adminUser.id,
+    kind: "bearer",
+    ttlMs: 3_600_000,
+  });
+  const memberSess = await authStore.createSession({
+    userId: memberUser.id,
+    kind: "bearer",
+    ttlMs: 3_600_000,
+  });
+
+  const makePlugin = (alertText?: string): PluginParts => ({
+    routes(app) {
+      app.get("/state", (c) => c.json({ ok: true }));
+      app.post("/action", (c) => c.json({ ok: true }));
+    },
+    ...(alertText ? { alerts: () => [alertText] } : {}),
+  });
+
+  const activity = new ActivityLog();
+  activity.record("matter", { category: "home", title: "Blinds opened", tone: "ok" });
+  activity.record("proxmox-ve", { category: "system", title: "Node rebooted", tone: "warn" });
+
+  const { app } = await setup({
+    authStore,
+    activity,
+    mqttConnected: true,
+    systemAlerts: () => [{ plugin: "system", message: "Cert expiring" }],
+    plugins: {
+      matter: makePlugin("Blind offline"),
+      frigate: makePlugin(),
+      "proxmox-ve": makePlugin("Proxmox node down"),
+    },
+  });
+
+  const asAdmin = (method: string, url: string, body?: unknown) =>
+    app.request(url, {
+      method,
+      headers: {
+        authorization: `Bearer ${adminSess.token}`,
+        ...(body !== undefined ? { "content-type": "application/json" } : {}),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  const asMember = (method: string, url: string, body?: unknown) =>
+    app.request(url, {
+      method,
+      headers: {
+        authorization: `Bearer ${memberSess.token}`,
+        ...(body !== undefined ? { "content-type": "application/json" } : {}),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+
+  // Family member defaults: sees matter (control) + frigate (read), NOT proxmox-ve or system alerts.
+  const memberStatus = (await (await asMember("GET", "/api/status")).json()) as HubStatus;
+  assert.deepEqual(
+    memberStatus.plugins.map((p) => p.id),
+    ["matter", "frigate"],
+  );
+  assert.deepEqual(memberStatus.alerts, [{ plugin: "matter", message: "Blind offline" }]);
+  assert.equal(memberStatus.mqttConnected, null);
+  assert.equal(memberStatus.capabilities?.admin, false);
+  assert.equal(memberStatus.capabilities?.system, false);
+
+  assert.equal((await asMember("POST", "/api/plugins/matter/action")).status, 200);
+  assert.equal((await asMember("GET", "/api/plugins/frigate/state")).status, 200);
+  assert.equal((await asMember("POST", "/api/plugins/frigate/action")).status, 403);
+  assert.equal((await asMember("GET", "/api/plugins/proxmox-ve/state")).status, 403);
+  assert.equal((await asMember("GET", "/api/admin/overview")).status, 403);
+
+  // Activity feed hides system/proxmox events from family member.
+  const memberActivity = (await (await asMember("GET", "/api/activity")).json()) as {
+    events: Array<{ title: string }>;
+  };
+  assert.deepEqual(
+    memberActivity.events.map((e) => e.title),
+    ["Blinds opened"],
+  );
+
+  // Admin can inspect overview & grant read access to proxmox-ve + disable speech.
+  const overviewRes = await asAdmin("GET", "/api/admin/overview");
+  assert.equal(overviewRes.status, 200);
+  const overview = (await overviewRes.json()) as {
+    permissions: {
+      plugins: Record<string, string>;
+      showSystemSection: boolean;
+      showActivity: boolean;
+      allowSpeech: boolean;
+      hiddenLinks: string[];
+    };
+    users: Array<{ id: string; activeSessionCount: number }>;
+  };
+  assert.equal(overview.users.length, 2);
+
+  const updateRes = await asAdmin("PUT", "/api/admin/permissions", {
+    ...overview.permissions,
+    plugins: { ...overview.permissions.plugins, "proxmox-ve": "read" },
+    allowSpeech: false,
+  });
+  assert.equal(updateRes.status, 200);
+  assert.equal((await asMember("GET", "/api/plugins/proxmox-ve/state")).status, 200);
+  assert.equal((await asMember("POST", "/api/plugins/proxmox-ve/action")).status, 403);
+  assert.equal((await asMember("POST", "/speak", { message: "hi" })).status, 403);
+
+  // Admin cannot disable self; disabling member immediately revokes member's session.
+  assert.equal(
+    (await asAdmin("PATCH", `/api/admin/users/${adminUser.id}`, { disabled: true })).status,
+    400,
+  );
+  assert.equal(
+    (await asAdmin("PATCH", `/api/admin/users/${memberUser.id}`, { disabled: true })).status,
+    200,
+  );
+  assert.equal((await asMember("GET", "/api/status")).status, 401);
 });
