@@ -16,6 +16,8 @@ interface ButtonBaseProps {
   loading?: boolean;
   spinning?: boolean;
   disabled?: boolean;
+  selected?: boolean;
+  role?: "button" | "link";
   onPress?(): void;
 }
 
@@ -62,6 +64,8 @@ export function Button({
   loading = false,
   spinning = false,
   disabled = false,
+  selected,
+  role = "button",
   onPress,
   children,
 }: ButtonProps) {
@@ -75,7 +79,9 @@ export function Button({
   return (
     <Pressable
       {...hoverProps}
-      role="button"
+      role={role}
+      accessibilityState={{ selected }}
+      aria-pressed={selected}
       aria-label={label}
       aria-busy={loading}
       aria-disabled={inactive}
@@ -87,8 +93,8 @@ export function Button({
         return [
           styles.button,
           {
-            backgroundColor,
-            borderColor,
+            backgroundColor: selected ? colors.accentSoft : backgroundColor,
+            borderColor: selected ? colors.accent : borderColor,
             minHeight: height,
             minWidth: height,
             paddingHorizontal: children ? 12 : 0,
@@ -98,7 +104,9 @@ export function Button({
       }}
     >
       {({ pressed }) => {
-        const { color } = variantStyle(variant, hovered || pressed, colors);
+        const color = selected
+          ? colors.accent
+          : variantStyle(variant, hovered || pressed, colors).color;
         return (
           <>
             {loading ? (

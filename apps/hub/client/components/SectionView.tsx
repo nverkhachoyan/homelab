@@ -1,6 +1,6 @@
 import { useIsFocused } from "expo-router";
 import { TriangleAlert } from "lucide-react-native";
-import type { ReactElement } from "react";
+import { type ReactElement, useMemo } from "react";
 import { StyleSheet, View } from "react-native";
 import type { PluginStatus } from "../../server/types.js";
 import { useHub } from "../hooks/useHub";
@@ -14,8 +14,9 @@ import { Boundary } from "./Boundary";
 import { Button } from "./Button";
 import { Card } from "./Card";
 import { Columns } from "./Columns";
+import { AdminShortcutCard, ConnectionsCard, ServicesCard } from "./SystemCards";
 import { Text } from "./Text";
-import { TileSectionContext } from "./Tile";
+import { TileCellContext, TileSectionContext } from "./Tile";
 
 interface PluginErrorProps {
   id: string;
@@ -56,9 +57,7 @@ function listTiles(plugins: PluginStatus[]): ReactElement[] {
           // biome-ignore lint/suspicious/noArrayIndexKey: plugin tile order is static
           <Boundary key={`${id}-${index}`} fallback={() => null}>
             <TileSectionContext value={section.id}>
-              <View style={styles.cell}>
-                <PluginTile />
-              </View>
+              <PluginTile />
             </TileSectionContext>
           </Boundary>
         )),
@@ -68,23 +67,18 @@ function listTiles(plugins: PluginStatus[]): ReactElement[] {
 
 function TileGrid({ tiles }: { tiles: ReactElement[] }) {
   const { isWide, gap } = useLayout();
-  const columns = isWide ? 3 : 2;
-  const rows = Array.from({ length: Math.ceil(tiles.length / columns) }, (_, row) =>
-    tiles.slice(row * columns, (row + 1) * columns),
+  const cell = useMemo(
+    () => ({
+      flexGrow: isWide ? 0 : 1,
+      width: isWide ? ("33.3333%" as const) : ("50%" as const),
+      padding: gap / 2,
+    }),
+    [isWide, gap],
   );
   return (
-    <View style={{ gap }}>
-      {rows.map((row) => (
-        <View key={row[0].key} style={[styles.row, { gap }]}>
-          {row}
-          {isWide &&
-            Array.from({ length: columns - row.length }, (_, index) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: identical spacers
-              <View key={index} style={styles.cell} />
-            ))}
-        </View>
-      ))}
-    </View>
+    <TileCellContext value={cell}>
+      <View style={[styles.grid, { margin: -gap / 2 }]}>{tiles}</View>
+    </TileCellContext>
   );
 }
 
@@ -100,24 +94,27 @@ function EmptySection({ section }: { section: SectionId }) {
 }
 
 export function SectionView({ section }: { section: SectionId }) {
-  const { plugins, capabilities } = useHub();
+  const { plugins, capabilities, links } = useHub();
+  const { isWide } = useLayout();
   const isFocused = useIsFocused();
   const isOverview = section === "overview";
 
   const tiles = isOverview ? listTiles(plugins) : [];
   const cards = plugins.filter(({ id }) => findPluginSection(id) === section).flatMap(listCards);
   if (isOverview && capabilities?.activity !== false) cards.push(<ActivityCard key="activity" />);
+  if (section === "system") cards.push(<ConnectionsCard key="connections" />);
 
   return (
     <PollingScope active={isFocused}>
+      {section === "system" && !isWide && capabilities?.admin && <AdminShortcutCard />}
       {tiles.length > 0 && <TileGrid tiles={tiles} />}
       {cards.length > 0 && <Columns>{cards}</Columns>}
+      {isOverview && !isWide && links.length > 0 && <ServicesCard links={links} />}
       {tiles.length + cards.length === 0 && <EmptySection section={section} />}
     </PollingScope>
   );
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: "row" },
-  cell: { flex: 1, minWidth: 0, flexDirection: "row" },
+  grid: { flexDirection: "row", flexWrap: "wrap" },
 });

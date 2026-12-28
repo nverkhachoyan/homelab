@@ -9,6 +9,8 @@ import {
   type PluginUi,
   pluginApi,
   SegmentedControl,
+  Stat,
+  StatRow,
   Subsection,
   Text,
   Tile,
@@ -62,31 +64,6 @@ function SolarBadge({ solar }: { solar: SolarStatus }) {
   );
 }
 
-interface StatProps {
-  label: string;
-  value: string;
-  detail?: string | false;
-  accent?: boolean;
-}
-
-function Stat({ label, value, detail, accent }: StatProps) {
-  return (
-    <View style={styles.stat}>
-      <Text color="muted" size={12}>
-        {label}
-      </Text>
-      <Text color={accent ? "accent" : "text"} size={17} weight="600" style={styles.statValue}>
-        {value}
-      </Text>
-      {detail && (
-        <Text color="muted" size={12}>
-          {detail}
-        </Text>
-      )}
-    </View>
-  );
-}
-
 function ArrayRow({ array }: { array: SolarArrayStatus }) {
   const { colors } = useTheme();
   const details = [
@@ -125,17 +102,21 @@ function SolarStats({ solar }: { solar: SolarStatus }) {
       : "No panels reporting yet";
   return (
     <>
-      <View style={styles.stats}>
-        <Stat label="Now" value={productionKw === null ? "—" : formatKw(productionKw)} accent />
+      <StatRow>
+        <Stat
+          label="Now"
+          value={productionKw === null ? "—" : formatKw(productionKw)}
+          tone="accent"
+        />
         <Stat
           label="Today"
           value={todayKwh === null ? "—" : formatKwh(todayKwh)}
           detail={todayKwh === null && "From tomorrow"}
         />
         <Stat label="All time" value={lifetimeKwh === null ? "—" : formatKwh(lifetimeKwh)} />
-      </View>
+      </StatRow>
       {(houseMeterKw !== null || consumptionKw !== null) && (
-        <View style={styles.stats}>
+        <StatRow>
           {houseMeterKw !== null && (
             <Stat
               label="Grid"
@@ -150,7 +131,7 @@ function SolarStats({ solar }: { solar: SolarStatus }) {
               detail={todayConsumedKwh !== null && `${formatKwh(todayConsumedKwh)} today`}
             />
           )}
-        </View>
+        </StatRow>
       )}
       <Text color="muted" size={12.5}>
         {updatedAt ? `${panels} · Updated ${formatTimeAgo(updatedAt)}` : panels}
@@ -226,9 +207,6 @@ export default {
 } satisfies PluginUi;
 
 const styles = StyleSheet.create({
-  stats: { flexDirection: "row", gap: 12 },
-  stat: { flex: 1, minWidth: 0, gap: 2 },
-  statValue: { letterSpacing: -0.3, fontVariant: ["tabular-nums"] },
   array: {
     flexDirection: "row",
     alignItems: "center",

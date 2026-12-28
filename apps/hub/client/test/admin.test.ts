@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { groupPlugins, presetPermissions } from "../lib/admin.ts";
 import { initialsFor } from "../lib/format.ts";
-import { PLUGIN_SECTION_FALLBACK } from "../lib/pluginSections.ts";
+import type { SectionId } from "../sections";
 
 const links = [
   { label: "Radarr", url: "https://radarr.test" },
@@ -24,8 +24,13 @@ test("presets set plugin levels, the system page and infra links", () => {
   assert.deepEqual(new Set(Object.values(full.plugins)), new Set(["control"]));
 });
 
-test("plugins are grouped by section before they have a ui.tsx", () => {
-  const findSection = (id: string) => PLUGIN_SECTION_FALLBACK[id] ?? "system";
+test("plugins are grouped by section in page order", () => {
+  const sections: Record<string, SectionId> = {
+    matter: "devices",
+    alexa: "devices",
+    media: "media",
+  };
+  const findSection = (id: string) => sections[id] ?? "system";
   assert.deepEqual(groupPlugins(["kubernetes", "media", "matter", "alexa"], findSection), [
     { section: "devices", ids: ["matter", "alexa"] },
     { section: "media", ids: ["media"] },

@@ -1,7 +1,7 @@
 import { Link } from "expo-router";
 import { ChevronRight, type LucideIcon } from "lucide-react-native";
 import { createContext, type ReactNode, useContext } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View, type ViewStyle } from "react-native";
 import { useHover } from "../hooks/useHover";
 import { mix } from "../lib/color";
 import { type SectionId, sectionHref } from "../sections";
@@ -9,6 +9,9 @@ import { metrics, useTheme } from "../theme";
 import { TextOrNode } from "./Text";
 
 export const TileSectionContext = createContext<SectionId>("overview");
+
+/** Sizes the tile itself, so a tile that renders nothing leaves no hole in the grid. */
+export const TileCellContext = createContext<ViewStyle | null>(null);
 
 export interface TileProps {
   icon: LucideIcon;
@@ -24,6 +27,7 @@ export function Tile({ icon: Icon, label, value, detail, tone, section, onPress 
   const { colors } = useTheme();
   const { hovered, hoverProps } = useHover();
   const surroundingSection = useContext(TileSectionContext);
+  const cell = useContext(TileCellContext);
 
   const borderTone = tone === "warn" || tone === "err" ? tone : undefined;
   const borderColor = borderTone
@@ -72,15 +76,21 @@ export function Tile({ icon: Icon, label, value, detail, tone, section, onPress 
     </Pressable>
   );
 
-  if (onPress) return tile;
   return (
-    <Link href={sectionHref(section ?? surroundingSection)} asChild>
-      {tile}
-    </Link>
+    <View style={[styles.cell, cell]}>
+      {onPress ? (
+        tile
+      ) : (
+        <Link href={sectionHref(section ?? surroundingSection)} asChild>
+          {tile}
+        </Link>
+      )}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  cell: { minWidth: 0, flexDirection: "row" },
   tile: {
     flex: 1,
     minWidth: 0,

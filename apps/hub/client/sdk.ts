@@ -6,6 +6,7 @@ export { Button, type ButtonProps, type ButtonSize, type ButtonVariant } from ".
 export { Card, type CardProps } from "./components/Card";
 export { ChipGroup, type ChipGroupProps, type ChipOption } from "./components/ChipGroup";
 export { Columns } from "./components/Columns";
+export { InlineMeters, List, ListRow, type ListRowProps } from "./components/List";
 export { InlineMeter, Meter, type MeterTone } from "./components/Meter";
 export {
   SegmentedControl,
@@ -13,15 +14,18 @@ export {
   type SegmentedOption,
 } from "./components/SegmentedControl";
 export { CardSkeleton, Skeleton } from "./components/Skeleton";
+export { Stat, type StatProps, StatRow } from "./components/Stat";
 export { Subsection } from "./components/Subsection";
 export { Switch } from "./components/Switch";
 export { Text, TextOrNode, type TextProps } from "./components/Text";
+export { TextField, type TextFieldProps } from "./components/TextField";
 export { Tile, type TileProps, TileSectionContext } from "./components/Tile";
 export { type ShowToast, type ToastKind, ToastProvider, useToast } from "./components/Toast";
 export { useAction } from "./hooks/useAction";
 export { HubContext, useCanControl, useHub } from "./hooks/useHub";
 export { type Layout, useLayout } from "./hooks/useLayout";
 export { useNow } from "./hooks/useNow";
+export { useOpenLink } from "./hooks/useOpenLink";
 export {
   type Polled,
   type PollingOptions,
