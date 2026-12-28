@@ -159,8 +159,11 @@ function callbackUrl(oidc: OidcConfig): string {
   return `${oidc.publicUrl.replace(/\/+$/, "")}/api/auth/callback`;
 }
 
-function redirectWithError(c: Context, code: string) {
-  return c.redirect(`/?authError=${encodeURIComponent(code)}`, 302);
+function redirectWithError(c: Context, code: string, mobileRedirectUri?: string) {
+  if (!mobileRedirectUri) return c.redirect(`/?authError=${encodeURIComponent(code)}`, 302);
+  const target = new URL(mobileRedirectUri);
+  target.searchParams.set("authError", code);
+  return c.redirect(target.toString(), 302);
 }
 
 export function createAuthRoutes({ oidc, oidcClient, authStore, authenticate }: AuthRoutesOptions) {
@@ -234,19 +237,21 @@ export function createAuthRoutes({ oidc, oidcClient, authStore, authenticate }: 
     });
     c.header("Set-Cookie", clearTx, { append: true });
 
+    const cookies = parseCookieHeader(c.req.header("cookie"));
+    const tx = verifyTransaction(cookies.get(TX_COOKIE_NAME), oidc.clientSecret);
+    const fail = (code: string) => redirectWithError(c, code, tx?.redirectUri);
+
     const oidcError = c.req.query("error");
     if (oidcError) {
       log.warn(`OIDC provider returned error: ${oidcError}`);
-      return redirectWithError(c, oidcError);
+      return fail(oidcError);
     }
 
     const code = c.req.query("code");
     const state = c.req.query("state");
-    const cookies = parseCookieHeader(c.req.header("cookie"));
-    const tx = verifyTransaction(cookies.get(TX_COOKIE_NAME), oidc.clientSecret);
     if (!tx || !code || !state || !timingSafeEqualString(state, tx.state)) {
       log.warn("OIDC callback failed state/transaction verification");
-      return redirectWithError(c, "invalid_state");
+      return fail("invalid_state");
     }
 
     try {
@@ -260,7 +265,7 @@ export function createAuthRoutes({ oidc, oidcClient, authStore, authenticate }: 
       const user = await authStore.upsertUserFromOidc(identity);
       if (user.disabledAt) {
         log.warn(`rejected sign-in for disabled user ${user.id}`);
-        return redirectWithError(c, "account_disabled");
+        return fail("account_disabled");
       }
 
       const deviceName = describeDevice(c.req.header("user-agent") ?? null);
@@ -296,7 +301,7 @@ export function createAuthRoutes({ oidc, oidcClient, authStore, authenticate }: 
       return c.redirect(tx.returnTo, 302);
     } catch (err) {
       log.warn(`OIDC callback failed: ${errorMessage(err)}`);
-      return redirectWithError(c, "auth_failed");
+      return fail("auth_failed");
     }
   });
 

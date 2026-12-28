@@ -49,3 +49,10 @@ export function todayYmd(): string {
 export function errorMessage(err: unknown, fallback: string): string {
   return err instanceof Error ? err.message : fallback;
 }
+
+export function initialsFor(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  const letters =
+    parts.length > 1 ? [parts[0], parts[parts.length - 1]].map(([first]) => first) : [];
+  return (letters.join("") || (parts[0] ?? "").slice(0, 2)).toUpperCase();
+}

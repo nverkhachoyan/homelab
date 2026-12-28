@@ -1,4 +1,5 @@
 export type { HubStatus, NotificationLogEntry, NotifyMode } from "../server/types.js";
+export { ApiError, hubApi, pluginApi } from "./api";
 export { AlertBanners } from "./components/AlertBanners";
 export { Badge, type BadgeTone } from "./components/Badge";
 export { Button, type ButtonProps, type ButtonSize, type ButtonVariant } from "./components/Button";
@@ -19,6 +20,13 @@ export { useAction } from "./hooks/useAction";
 export { HubContext, useHub } from "./hooks/useHub";
 export { type Layout, useLayout } from "./hooks/useLayout";
 export { useNow } from "./hooks/useNow";
+export {
+  type Polled,
+  type PollingOptions,
+  RefreshProvider,
+  usePolling,
+  useRefreshAll,
+} from "./hooks/usePolling";
 export * from "./lib/format";
 export type { PluginUi } from "./plugin";
 export { SECTIONS, type Section, type SectionId, sectionHref } from "./sections";

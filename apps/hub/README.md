@@ -45,7 +45,9 @@ one of:
   `users` and sliding `sessions` tables (`HttpOnly; SameSite=Lax` cookie for web, with `Origin` /
   `Sec-Fetch-Site` CSRF protection). For a native mobile (Expo) client, pass
   `?redirectUri=hub://auth/callback` to `/api/auth/login` and exchange the returned single-use
-  handoff code at `POST /api/auth/exchange` for a long-lived `Bearer` session token.
+  handoff code at `POST /api/auth/exchange` for a long-lived `Bearer` session token. A failed sign-in
+  returns to the same URL with `?authError=<code>`. The allowed URL schemes are
+  `oidc.mobileRedirectSchemes` (default `[hub]`); add `exp` on a development hub to use Expo Go.
 - **Scoped Bearer tokens**: configure either a single full-access `apiToken` or named scoped
   `tokens` (`notify` for `/speak` and `/announce`, `mcp` for `/mcp` and all MCP tools including
   speech tools, `read` for `GET /api/*`, `control` for mutating `/api/*`, `admin` for everything).

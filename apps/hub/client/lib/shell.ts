@@ -9,7 +9,7 @@ export function visibleSections(
   status: HubStatus | null,
   findSection: FindSection,
 ): Section[] {
-  if (!status) return sections;
+  if (!status) return sections.filter(({ id }) => id !== "admin");
   const used = new Set(status.plugins.map(({ id }) => findSection(id)));
   return sections.filter(({ id }) => {
     if (id === "overview") return true;

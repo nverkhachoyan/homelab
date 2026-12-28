@@ -1,0 +1,37 @@
+import type { ReactNode } from "react";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { useAuth } from "../auth/AuthProvider";
+import { HubStatusProvider } from "../hooks/useHubStatus";
+import { RefreshProvider } from "../hooks/usePolling";
+import { useTheme } from "../theme";
+import { LoginScreen } from "./LoginScreen";
+
+/** Polling and live updates start in here, so never before sign-in. */
+export function AuthGate({ children }: { children: ReactNode }) {
+  const { colors } = useTheme();
+  const { state } = useAuth();
+
+  if (state.status === "checking") {
+    return (
+      <View
+        role="status"
+        aria-label="Loading"
+        style={[styles.loading, { backgroundColor: colors.bg }]}
+      >
+        <ActivityIndicator color={colors.muted} />
+      </View>
+    );
+  }
+  if (state.status === "signed-out") {
+    return <LoginScreen oidcEnabled={state.oidcEnabled} unreachable={state.unreachable} />;
+  }
+  return (
+    <RefreshProvider>
+      <HubStatusProvider>{children}</HubStatusProvider>
+    </RefreshProvider>
+  );
+}
+
+const styles = StyleSheet.create({
+  loading: { flex: 1, alignItems: "center", justifyContent: "center" },
+});

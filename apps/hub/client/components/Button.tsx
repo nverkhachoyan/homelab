@@ -4,6 +4,7 @@ import { useHover } from "../hooks/useHover";
 import { useLayout } from "../hooks/useLayout";
 import { withAlpha } from "../lib/color";
 import { metrics, type ThemeColors, useTheme } from "../theme";
+import { Spin } from "./Spin";
 import { Text } from "./Text";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
@@ -13,6 +14,7 @@ interface ButtonBaseProps {
   variant?: ButtonVariant;
   size?: ButtonSize;
   loading?: boolean;
+  spinning?: boolean;
   disabled?: boolean;
   onPress?(): void;
 }
@@ -58,6 +60,7 @@ export function Button({
   icon: Icon,
   label,
   loading = false,
+  spinning = false,
   disabled = false,
   onPress,
   children,
@@ -101,7 +104,11 @@ export function Button({
             {loading ? (
               <ActivityIndicator size={iconSize} color={color} />
             ) : (
-              Icon && <Icon size={iconSize} color={color} />
+              Icon && (
+                <Spin active={spinning}>
+                  <Icon size={iconSize} color={color} />
+                </Spin>
+              )
             )}
             {children && (
               <Text size={size === "sm" ? 12 : 13} weight="500" numberOfLines={1} style={{ color }}>

@@ -22,8 +22,8 @@ const capabilities = { admin: true, system: true, activity: true, speech: true, 
 const visibleIds = (current: HubStatus | null) =>
   visibleSections(sections, current, findSection).map(({ id }) => id);
 
-test("every section shows until the hub has answered", () => {
-  assert.deepEqual(visibleIds(null), IDS);
+test("every section but admin shows until the hub has answered", () => {
+  assert.deepEqual(visibleIds(null), ["overview", "devices", "cameras", "media", "system"]);
 });
 
 test("sections without plugins or permission are hidden", () => {
@@ -33,6 +33,11 @@ test("sections without plugins or permission are hidden", () => {
     "devices",
     "system",
     "admin",
+  ]);
+  assert.deepEqual(visibleIds({ ...status, capabilities: { ...capabilities, admin: false } }), [
+    "overview",
+    "devices",
+    "system",
   ]);
   assert.deepEqual(visibleIds({ ...status, capabilities: { ...capabilities, system: false } }), [
     "overview",

@@ -1,0 +1,81 @@
+import type {
+  ActivityEntry,
+  AdminOverviewResponse,
+  AuthMeResponse,
+  AuthSessionSummary,
+  AuthUser,
+  HubStatus,
+  MemberPermissions,
+  NotificationLogEntry,
+  NotifyRequest,
+  NotifyResponse,
+} from "../server/types.js";
+import { getConnection } from "./auth/session";
+import { type RequestOptions, sendRequest } from "./lib/http";
+
+export { ApiError } from "./lib/http";
+
+const SIGN_OUT_TIMEOUT_MS = 8_000;
+const EXCHANGE_TIMEOUT_MS = 15_000;
+
+function request<T>(method: string, path: string, options?: RequestOptions): Promise<T> {
+  return sendRequest<T>(getConnection(), method, path, options);
+}
+
+export interface ExchangeResponse {
+  token: string;
+  sessionId: string;
+  expiresAt: string;
+  user: AuthUser;
+}
+
+export const authApi = {
+  getMe: () => request<AuthMeResponse>("GET", "/api/auth/me"),
+  exchange: (code: string, deviceName?: string) =>
+    request<ExchangeResponse>("POST", "/api/auth/exchange", {
+      body: { code, deviceName: deviceName || undefined },
+      timeoutMs: EXCHANGE_TIMEOUT_MS,
+    }),
+  logout: () =>
+    request<{ ok: boolean }>("POST", "/api/auth/logout", { timeoutMs: SIGN_OUT_TIMEOUT_MS }),
+  listSessions: () => request<{ sessions: AuthSessionSummary[] }>("GET", "/api/auth/sessions"),
+  revokeSession: (id: string) =>
+    request<{ ok: boolean }>("DELETE", `/api/auth/sessions/${encodeURIComponent(id)}`),
+};
+
+export const adminApi = {
+  getOverview: () => request<AdminOverviewResponse>("GET", "/api/admin/overview"),
+  updatePermissions: (permissions: MemberPermissions) =>
+    request<{ permissions: MemberPermissions }>("PUT", "/api/admin/permissions", {
+      body: permissions,
+    }),
+  setUserDisabled: (id: string, disabled: boolean) =>
+    request<{ ok: boolean }>("PATCH", `/api/admin/users/${encodeURIComponent(id)}`, {
+      body: { disabled },
+    }),
+  revokeUserSessions: (id: string) =>
+    request<{ ok: boolean; revoked: number }>(
+      "DELETE",
+      `/api/admin/users/${encodeURIComponent(id)}/sessions`,
+    ),
+};
+
+export const hubApi = {
+  getStatus: () => request<HubStatus>("GET", "/api/status"),
+  getNotifications: () =>
+    request<{ notifications: NotificationLogEntry[] }>("GET", "/api/notifications"),
+  getActivity: () => request<{ events: ActivityEntry[] }>("GET", "/api/activity?limit=100"),
+  notify: ({ mode, ...body }: NotifyRequest) =>
+    request<NotifyResponse>("POST", `/${mode}`, { body }),
+};
+
+export function pluginApi(id: string) {
+  const route = (path: string) => `/api/plugins/${id}/${path}`;
+  return {
+    url: (path: string) => `${getConnection().baseUrl}${route(path)}`,
+    get: <T>(path: string) => request<T>("GET", route(path)),
+    post: <T>(path: string, body?: unknown) => request<T>("POST", route(path), { body }),
+    patch: <T>(path: string, body?: unknown) => request<T>("PATCH", route(path), { body }),
+    delete: <T>(path: string) => request<T>("DELETE", route(path)),
+  };
+}

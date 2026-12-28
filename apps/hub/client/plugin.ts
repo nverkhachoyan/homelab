@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react-native";
 import type { ComponentType } from "react";
+import { PLUGIN_SECTION_FALLBACK } from "./lib/pluginSections";
 import type { SectionId } from "./sections";
 
 export interface PluginUi {
@@ -18,5 +19,5 @@ export function findPluginUi(id: string): PluginUi | undefined {
 }
 
 export function findPluginSection(id: string): SectionId {
-  return findPluginUi(id)?.section ?? "system";
+  return findPluginUi(id)?.section ?? PLUGIN_SECTION_FALLBACK[id] ?? "system";
 }

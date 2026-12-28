@@ -810,6 +810,97 @@ oidc:
   );
 });
 
+async function setupMobileAuth(mobileRedirectSchemes?: string) {
+  const authStore = new MemoryAuthStore();
+  let state = "";
+  const oidcClient: OidcClient = {
+    async buildAuthorizationUrl(params) {
+      state = params.state;
+      return `https://auth.example.com/authorize?state=${state}`;
+    },
+    async exchangeCode({ code }) {
+      if (code !== "provider-code") throw new Error("bad code");
+      return { sub: "pocket-user-1", name: "Family Member", role: "member" };
+    },
+  };
+  const { app } = await setup({
+    authStore,
+    oidcClient,
+    authYaml: `
+database:
+  url: postgres://hub:pw@postgres:5432/hub
+oidc:
+  issuer: https://auth.example.com
+  clientId: hub-client
+  clientSecret: hub-secret
+  publicUrl: https://hub.example.com
+${mobileRedirectSchemes ? `  mobileRedirectSchemes: ${mobileRedirectSchemes}` : ""}
+`,
+  });
+  const login = (redirectUri: string) =>
+    app.request(`/api/auth/login?redirectUri=${encodeURIComponent(redirectUri)}`);
+  const callback = async (redirectUri: string, query: (state: string) => string) => {
+    const cookie = ((await login(redirectUri)).headers.get("set-cookie") ?? "").split(";")[0];
+    const response = await app.request(`/api/auth/callback?${query(state)}`, {
+      headers: { cookie },
+    });
+    assert.equal(response.status, 302);
+    return response.headers.get("location") ?? "";
+  };
+  return { app, authStore, login, callback };
+}
+
+const EXPO_GO_REDIRECT = "exp://192.168.1.50:8081/--/auth/callback";
+
+test("rejects Expo Go redirects unless the exp scheme is configured", async () => {
+  const { login } = await setupMobileAuth();
+  const response = await login(EXPO_GO_REDIRECT);
+  assert.equal(response.status, 400);
+  assert.deepEqual(await response.json(), { error: "unsupported mobile redirectUri" });
+  assert.equal((await login("hub://auth/callback")).status, 302);
+});
+
+test("hands a code back to Expo Go when the exp scheme is configured", async () => {
+  const { login, callback } = await setupMobileAuth("[hub, exp]");
+  assert.equal((await login("https://evil.example.com/callback")).status, 400);
+
+  const location = await callback(EXPO_GO_REDIRECT, (state) => `code=provider-code&state=${state}`);
+  assert.ok(location.startsWith(`${EXPO_GO_REDIRECT}?code=`), location);
+});
+
+test("returns failed mobile sign-ins to the app instead of the web page", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const { app, authStore, callback } = await setupMobileAuth("[hub, exp]");
+  const redirect = "hub://auth/callback";
+
+  assert.equal(
+    await callback(redirect, (state) => `error=access_denied&state=${state}`),
+    `${redirect}?authError=access_denied`,
+  );
+  assert.equal(
+    await callback(redirect, () => "code=provider-code&state=wrong"),
+    `${redirect}?authError=invalid_state`,
+  );
+  assert.equal(
+    await callback(EXPO_GO_REDIRECT, (state) => `code=bad&state=${state}`),
+    `${EXPO_GO_REDIRECT}?authError=auth_failed`,
+  );
+
+  const user = await authStore.upsertUserFromOidc({
+    sub: "pocket-user-1",
+    name: "Family Member",
+    role: "member",
+  });
+  await authStore.setUserDisabled(user.id, true);
+  assert.equal(
+    await callback(redirect, (state) => `code=provider-code&state=${state}`),
+    `${redirect}?authError=account_disabled`,
+  );
+
+  const withoutTransaction = await app.request("/api/auth/callback?error=access_denied");
+  assert.equal(withoutTransaction.headers.get("location"), "/?authError=access_denied");
+});
+
 test("enforces role-based plugin/system permissions and admin user management API", async () => {
   const authStore = new MemoryAuthStore();
   const adminUser = await authStore.upsertUserFromOidc({
