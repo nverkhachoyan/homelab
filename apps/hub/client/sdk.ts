@@ -9,11 +9,13 @@ export { Columns } from "./components/Columns";
 export { Icon, type IconProps } from "./components/Icon";
 export { InlineMeters, List, ListRow, type ListRowProps } from "./components/List";
 export { InlineMeter, Meter, type MeterTone } from "./components/Meter";
+export { Reveal } from "./components/Reveal";
 export {
   SegmentedControl,
   type SegmentedControlProps,
   type SegmentedOption,
 } from "./components/SegmentedControl";
+export { Select, type SelectProps } from "./components/Select";
 export { CardSkeleton, Skeleton } from "./components/Skeleton";
 export { Stat, type StatProps, StatRow } from "./components/Stat";
 export { Subsection } from "./components/Subsection";

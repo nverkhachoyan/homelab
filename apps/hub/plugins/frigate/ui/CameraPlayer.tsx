@@ -57,11 +57,13 @@ function waitForIceGathering(pc: RTCPeerConnection, signal: AbortSignal): Promis
 function NativeWebRtcPlayer({
   source: { uri, headers },
   label,
+  onReady,
   onError,
   onRetry,
 }: CameraPlayerProps & { onRetry(): void }) {
   const [state, setState] = useState<PlayerState>("loading");
   const [streamUrl, setStreamUrl] = useState<string | null>(null);
+  const [hasPicture, setHasPicture] = useState(false);
   const reportError = useRef(onError);
   reportError.current = onError;
   const headersRef = useRef(headers);
@@ -171,10 +173,19 @@ function NativeWebRtcPlayer({
           streamURL={streamUrl}
           objectFit="contain"
           aria-label={label}
-          style={StyleSheet.absoluteFill}
+          onDimensionsChange={
+            onReady &&
+            (({ nativeEvent: { width, height } }) => {
+              if (width === 0 || height === 0) return;
+              setHasPicture(true);
+              onReady();
+            })
+          }
+          // The view is black until the first frame, which would cover what is shown meanwhile.
+          style={[StyleSheet.absoluteFill, onReady && !hasPicture && styles.hidden]}
         />
       )}
-      {state === "loading" && <LoadingOverlay />}
+      {state === "loading" && !onReady && <LoadingOverlay />}
       {state === "failed" && !onError && (
         <MessageOverlay message={FAILED_MESSAGE} onRetry={onRetry} />
       )}
@@ -236,4 +247,8 @@ function NativeVideoPlayer({
 export const CameraPlayer = createCameraPlayer(function NativePlayer(props) {
   if (props.kind === "webrtc") return <NativeWebRtcPlayer {...props} />;
   return <NativeVideoPlayer {...props} />;
+});
+
+const styles = StyleSheet.create({
+  hidden: { opacity: 0 },
 });

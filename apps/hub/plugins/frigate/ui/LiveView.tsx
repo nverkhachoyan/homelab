@@ -4,10 +4,10 @@ import { Image, StyleSheet, View } from "react-native";
 import { Button, ChipGroup, Switch, Text } from "../../../client/sdk";
 import type { FrigateCameraSummary, FrigateCameras, FrigateSnapshotSummary } from "../types.js";
 import { mediaSource } from "./api";
-import { CameraPlayer } from "./CameraPlayer";
 import { snapshotPath } from "./events";
 import { Frame, MessageOverlay } from "./Frame";
 import { LatestFrame } from "./LatestFrame";
+import { LivePicture } from "./LivePicture";
 import { MediaModal } from "./MediaModal";
 
 const STILL_MS = 30_000;
@@ -64,11 +64,11 @@ export function LiveView({ cameras, snapshots, paused, onRefresh }: LiveViewProp
   const showsFrames = configured && live && !showsVideo;
 
   const feed = showsVideo ? (
-    <CameraPlayer
-      source={mediaSource(`cameras/${name}/webrtc`)}
-      kind="webrtc"
-      live
-      label={`Live video from ${friendlyName}`}
+    <LivePicture
+      key={name}
+      camera={name}
+      cameraName={friendlyName}
+      plain={fullscreen}
       onError={() => setVideoFailed(true)}
     />
   ) : configured ? (
@@ -135,6 +135,7 @@ export function LiveView({ cameras, snapshots, paused, onRefresh }: LiveViewProp
       )}
       {fullscreen && (
         <MediaModal
+          immersive
           title={friendlyName}
           detail={configured && live ? "Live" : "Latest image"}
           onClose={() => setFullscreen(false)}

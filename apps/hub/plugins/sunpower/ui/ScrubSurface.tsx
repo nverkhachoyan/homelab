@@ -7,6 +7,7 @@ import {
   View,
   type ViewStyle,
 } from "react-native";
+import { haptics } from "../../../client/sdk";
 
 export const CHART_HEIGHT = 104;
 
@@ -32,6 +33,7 @@ export function ScrubSurface({ label, selected, pick, onSelect, children }: Scru
     if (width <= 0) return;
     const key = pick(Math.max(0, Math.min(1, x / width)));
     if (key !== touch.current.before) touch.current.moved = true;
+    if (key !== selected) haptics.selection();
     onSelect(key);
   };
   const selectTouched = (event: GestureResponderEvent) => selectAt(event.nativeEvent.locationX);

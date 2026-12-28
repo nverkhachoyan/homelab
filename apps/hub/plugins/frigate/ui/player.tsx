@@ -7,6 +7,8 @@ export interface CameraPlayerProps {
   kind: "webrtc" | "hls" | "mp4";
   label: string;
   live?: boolean;
+  /** Called once a live picture is on screen. */
+  onReady?(): void;
   onError?(): void;
 }
 

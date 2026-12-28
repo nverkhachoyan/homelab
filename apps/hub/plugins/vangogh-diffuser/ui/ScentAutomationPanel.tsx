@@ -1,8 +1,7 @@
-import { StyleSheet, View } from "react-native";
 import {
-  ChipGroup,
   formatTimeAgo,
   type Polled,
+  Select,
   Subsection,
   Switch,
   Text,
@@ -46,21 +45,16 @@ function DurationField({
 }: DurationFieldProps) {
   const values = [...new Set([...choices, value])].sort((a, b) => a - b);
   return (
-    <View style={styles.field}>
-      <Text color="muted" size={12}>
-        {label}
-      </Text>
-      <ChipGroup
-        label={label}
-        options={values.map((choice) => ({
-          value: choice,
-          label: formatDuration(choice * unitSeconds),
-        }))}
-        value={value}
-        disabled={disabled}
-        onChange={onChange}
-      />
-    </View>
+    <Select
+      label={label}
+      options={values.map((choice) => ({
+        value: choice,
+        label: formatDuration(choice * unitSeconds),
+      }))}
+      value={value}
+      disabled={disabled}
+      onChange={onChange}
+    />
   );
 }
 
@@ -121,7 +115,3 @@ export function ScentAutomationPanel({ polled, automation }: ScentAutomationPane
     </Subsection>
   );
 }
-
-const styles = StyleSheet.create({
-  field: { gap: 6 },
-});

@@ -4,8 +4,10 @@ import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import {
   formatRunTime,
   formatWhen,
+  haptics,
   Icon,
   metrics,
+  Reveal,
   separatorWidth,
   Text,
   usePolling,
@@ -81,7 +83,10 @@ export function HistoryList() {
       <Pressable
         role="button"
         aria-expanded={open}
-        onPress={() => setOpen((current) => !current)}
+        onPress={() => {
+          haptics.selection();
+          setOpen((current) => !current);
+        }}
         style={styles.toggle}
       >
         <Icon icon={open ? ChevronDown : ChevronRight} size={14} color={colors.muted} />
@@ -89,7 +94,11 @@ export function HistoryList() {
           Thermostat history
         </Text>
       </Pressable>
-      {open && <EventList />}
+      {open && (
+        <Reveal>
+          <EventList />
+        </Reveal>
+      )}
     </View>
   );
 }
