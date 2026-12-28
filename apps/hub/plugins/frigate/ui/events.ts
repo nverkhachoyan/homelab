@@ -5,8 +5,6 @@ import type {
   FrigateSnapshotSummary,
 } from "../types.js";
 
-export type EventFilter = "all" | "doorbell" | "person" | "car";
-
 export interface FeedEvent {
   id: string;
   camera: string;
@@ -33,7 +31,7 @@ export function snapshotPath({ camera, label, version }: FrigateSnapshotSummary)
   return `snapshots/${encodeURIComponent(camera)}/${encodeURIComponent(label)}?v=${version}`;
 }
 
-function fromRecording(event: FrigateRecordedEvent, announced: boolean): FeedEvent {
+export function fromRecording(event: FrigateRecordedEvent, announced = false): FeedEvent {
   const { id, camera, label, subLabel, startTime, endTime } = event;
   return {
     id,
@@ -71,7 +69,6 @@ function fromActivity(event: FrigateEventSummary, image: string | null): FeedEve
 export function listEvents(
   recorded: FrigateRecordedEvent[] | null,
   activity: FrigateActivity | null,
-  filter: EventFilter,
   nowMs: number,
 ): FeedEvent[] {
   const seen = activity?.events ?? [];
@@ -80,7 +77,6 @@ export function listEvents(
   const pictured = new Set<string>();
 
   const unlisted = seen
-    .filter(({ label }) => filter === "all" || label === filter)
     .map((event) => {
       // MQTT only has the latest snapshot of each camera and label.
       const key = `${event.camera}/${event.label}`;
@@ -111,7 +107,10 @@ export function timelinePath(
   return `cameras/${camera}/vod/start/${start}/end/${Math.max(start + 1, Math.min(end, now))}/master.m3u8`;
 }
 
+/** Known people go by their name, and other names say more about what was seen. */
 export function describeEvent({ label, subLabel }: Pick<FeedEvent, "label" | "subLabel">): string {
-  const name = label.charAt(0).toUpperCase() + label.slice(1);
+  if (label === "person" && subLabel) return subLabel;
+  if (label === "doorbell") return "Doorbell ring";
+  const name = label.charAt(0).toUpperCase() + label.slice(1).replaceAll("_", " ");
   return subLabel ? `${name} (${subLabel})` : name;
 }

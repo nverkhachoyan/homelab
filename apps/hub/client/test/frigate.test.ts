@@ -39,18 +39,19 @@ const recorded: FrigateRecordedEvent = {
 };
 
 test("without Frigate's list, MQTT events are shown and only the newest has the snapshot", () => {
-  const events = listEvents(null, activity, "person", NOW);
+  const events = listEvents(null, activity, NOW);
   assert.deepEqual(
     events.map(({ id, thumbnail, recorded }) => [id, thumbnail, recorded]),
     [
       ["new", "snapshots/doorbell/person?v=7", false],
+      ["ring", null, false],
       ["old", null, false],
     ],
   );
 });
 
 test("Frigate's list is joined by announcements and by events it does not have yet", () => {
-  const events = listEvents([recorded], activity, "all", NOW);
+  const events = listEvents([recorded], activity, NOW);
   assert.deepEqual(
     events.map(({ id, announced, clip }) => [id, announced, clip]),
     [
@@ -75,6 +76,6 @@ test("the timeline surrounds the event without reaching into the future", () => 
 });
 
 test("recognized faces are part of the description", () => {
-  assert.equal(describeEvent({ label: "person", subLabel: "Alice" }), "Person (Alice)");
+  assert.equal(describeEvent({ label: "person", subLabel: "Alice" }), "Alice");
   assert.equal(describeEvent({ label: "car", subLabel: null }), "Car");
 });

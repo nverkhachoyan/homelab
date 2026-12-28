@@ -137,16 +137,24 @@ clips, recordings and live images:
 The hub signs in to Frigate and passes everything on under `/api/plugins/frigate/`, so viewers only
 need access to the hub.
 
-- Live video needs a go2rtc stream with the camera's name, and go2rtc's HLS API at
-  `/api/go2rtc/api/stream.m3u8` on `url`. Frigate 0.18 does not expose that API on its own ports. The
-  Expo app then shows a new image every second instead.
-- Frigate makes clips while sending them and ignores `Range`, so they may not be seekable. The
-  timeline of an event is, and iOS starts with it.
+- Live video uses WebRTC and needs a go2rtc stream with the camera's name. A second stream called
+  `<name>_sub` becomes the low-bandwidth choice. The hub only passes the offer and answer on: the video
+  goes straight from Frigate to the viewer, so port 8555 must be reachable. Without WebRTC, as in Expo
+  Go, the app shows a new image every second.
+- The timeline plays Frigate's recordings, one hour at a time, and shows stills while scrubbing.
+- Frigate makes clips while sending them and ignores `Range`, so they may not be seekable. The app
+  plays the recording instead, and uses clips to save and share.
+- Two-way talk works for doorbells, over a connection of its own that opens with the Talk button and
+  closes with it. go2rtc needs a source that accepts sound, such as the camera's RTSP address.
 
-- `POST /api/plugins/frigate/cameras/<name>/webrtc` passes a WebRTC offer to go2rtc and returns its
-  answer. Send the SDP as `application/sdp` or as JSON `{ "sdp": "..." }`. Viewing access is enough.
-  The video itself goes straight from Frigate to the viewer, so port 8555 must be reachable. The app
-  does not use this yet.
+| Route under `/api/plugins/frigate/` | Access |
+|---|---|
+| `POST cameras/<name>/webrtc` | View. Refuses offers that could send sound or video |
+| `POST cameras/<name>/talk` | Control. Accepts only offers for two-way sound |
+| `GET cameras/<name>/recordings` | View. The stretches of the last day that were recorded |
+| `GET cameras/<name>/stills/<time>/<size>` | View. A picture from the recordings |
+
+Both `POST` routes take the SDP as `application/sdp` or as JSON `{ "sdp": "..." }`.
 
 ## Write a plugin
 

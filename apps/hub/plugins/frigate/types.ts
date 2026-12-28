@@ -25,6 +25,19 @@ export interface FrigateCameraSummary {
   friendlyName: string;
   /** Whether Frigate restreams the camera under its own name, which live video needs. */
   live: boolean;
+  /** Width divided by height, or null if Frigate has not said. */
+  aspectRatio: number | null;
+  /** The live streams to choose from, best first. */
+  streams: FrigateLiveStream[];
+  /** Whether the camera has a speaker to talk through. */
+  talk: boolean;
+  /** Whether Frigate is receiving pictures, or null if it did not say. */
+  online: boolean | null;
+}
+
+export interface FrigateLiveStream {
+  name: string;
+  label: string;
 }
 
 export interface FrigateCameras {
@@ -48,4 +61,14 @@ export interface FrigateRecordedEvent {
 
 export interface FrigateRecordedEvents {
   events: FrigateRecordedEvent[];
+}
+
+/** Times in seconds since 1970. */
+export interface RecordedRange {
+  start: number;
+  end: number;
+}
+
+export interface FrigateRecordings {
+  ranges: RecordedRange[];
 }

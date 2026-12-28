@@ -40,6 +40,14 @@
     },
     "plugins": [
       "expo-router",
+      [
+        "expo-media-library",
+        {
+          "photosPermission": false,
+          "savePhotosPermission": "Allow Homelab Hub to save camera snapshots and clips to your photos.",
+          "granularPermissions": []
+        }
+      ],
       "expo-notifications",
       "expo-secure-store",
       "expo-video",

@@ -26,7 +26,9 @@ export { Tile, type TileProps } from "./components/Tile";
 export { type ShowToast, type ToastKind, ToastProvider, useToast } from "./components/Toast";
 export { useAction } from "./hooks/useAction";
 export { HubContext, useCanControl, useHub } from "./hooks/useHub";
+export { useInForeground } from "./hooks/useInForeground";
 export { type Layout, useLayout } from "./hooks/useLayout";
+export { type LinkParams, useLinkParams } from "./hooks/useLinkParams";
 export { useNow } from "./hooks/useNow";
 export { useOpenLink } from "./hooks/useOpenLink";
 export {
@@ -39,6 +41,7 @@ export {
 } from "./hooks/usePolling";
 export * from "./lib/format";
 export { haptics } from "./lib/haptics";
+export { type CallAudioMode, setCallAudio } from "./modules/call-audio";
 export type { PluginUi } from "./plugin";
 export { SECTIONS, type Section, type SectionId, sectionHref } from "./sections";
 export {

@@ -2,7 +2,7 @@ import { StyleSheet, View } from "react-native";
 import { formatRunTime, formatWhen, metrics, Text, useTheme } from "../../../client/sdk";
 import type { FeedEvent } from "./events";
 
-function describeLength({ recorded, startTime, endTime }: FeedEvent): string | null {
+export function describeLength({ recorded, startTime, endTime }: FeedEvent): string | null {
   if (!recorded) return null;
   if (!endTime) return "Still going";
   const seconds = Math.round((Date.parse(endTime) - Date.parse(startTime)) / 1000);

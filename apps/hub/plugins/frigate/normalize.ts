@@ -1,5 +1,10 @@
 import { z } from "../../server/sdk.js";
-import type { FrigateActivity, FrigateCameraSummary, FrigateRecordedEvent } from "./types.js";
+import type {
+  FrigateActivity,
+  FrigateCameraSummary,
+  FrigateLiveStream,
+  FrigateRecordedEvent,
+} from "./types.js";
 
 export const CAMERA_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 export const EVENT_ID = /^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -14,9 +19,15 @@ const configSchema = z.object({
       enabled: z.boolean().optional(),
       friendly_name: z.string().nullish(),
       ui: z.object({ order: z.number().optional() }).optional(),
+      detect: z.object({ width: z.number().nullish(), height: z.number().nullish() }).optional(),
+      live: z.object({ streams: z.record(z.string(), z.string()).nullish() }).optional(),
     }),
   ),
   go2rtc: z.object({ streams: z.record(z.string(), z.unknown()).nullish() }).nullish(),
+});
+
+const statsSchema = z.object({
+  cameras: z.record(z.string(), z.object({ camera_fps: z.number() })),
 });
 
 const eventSchema = z.object({
@@ -38,21 +49,62 @@ function parseAnswer<Schema extends z.ZodType>(schema: Schema, answer: unknown):
 
 const toIso = (seconds: number) => new Date(seconds * 1000).toISOString();
 
-export function listConfiguredCameras(config: unknown): FrigateCameraSummary[] {
+/** go2rtc's FFmpeg sources only receive. A camera's speaker needs a direct RTSP source. */
+function hasSpeaker(sources: unknown): boolean {
+  return [sources].flat().some((source) => typeof source === "string" && /^rtsps?:/.test(source));
+}
+
+function listStreams(
+  camera: string,
+  configured: Record<string, string>,
+  restreams: Record<string, unknown>,
+): FrigateLiveStream[] {
+  const streams = Object.entries(configured)
+    .filter(([, name]) => CAMERA_NAME.test(name) && Object.hasOwn(restreams, name))
+    .map(([label, name]) => ({ name, label }));
+  if (streams.length > 0) return streams;
+  return Object.hasOwn(restreams, camera) ? [{ name: camera, label: "Live" }] : [];
+}
+
+export interface CameraOptions {
+  /** Frigate's answer about how its cameras are doing, if it gave one. */
+  stats?: unknown;
+  /** The camera at the door, which people can talk through. */
+  doorbell?: string;
+}
+
+export function listConfiguredCameras(
+  config: unknown,
+  { stats, doorbell }: CameraOptions = {},
+): FrigateCameraSummary[] {
   const { cameras, go2rtc } = parseAnswer(configSchema, config);
+  const restreams = go2rtc?.streams ?? {};
+  const rates = statsSchema.safeParse(stats).data?.cameras;
   return Object.entries(cameras)
     .filter(([name, { enabled }]) => enabled !== false && CAMERA_NAME.test(name))
     .sort(([, a], [, b]) => (a.ui?.order ?? 0) - (b.ui?.order ?? 0))
-    .map(([name, { friendly_name }]) => ({
+    .map(([name, { friendly_name, detect, live }]) => ({
       name,
       friendlyName: friendly_name || name,
-      live: Object.hasOwn(go2rtc?.streams ?? {}, name),
+      live: Object.hasOwn(restreams, name),
+      aspectRatio: detect?.width && detect.height ? detect.width / detect.height : null,
+      streams: listStreams(name, live?.streams ?? {}, restreams),
+      talk: name === doorbell && hasSpeaker(restreams[name]),
+      online: rates?.[name] ? rates[name].camera_fps > 0 : null,
     }));
 }
 
 export function listSeenCameras({ events, snapshots }: FrigateActivity): FrigateCameraSummary[] {
   const names = new Set([...snapshots, ...events].map(({ camera }) => camera));
-  return [...names].sort().map((name) => ({ name, friendlyName: name, live: false }));
+  return [...names].sort().map((name) => ({
+    name,
+    friendlyName: name,
+    live: false,
+    aspectRatio: null,
+    streams: [],
+    talk: false,
+    online: null,
+  }));
 }
 
 export function normalizeEvents(rows: unknown): FrigateRecordedEvent[] {

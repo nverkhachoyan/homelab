@@ -1,17 +1,17 @@
 import { X } from "lucide-react-native";
 import type { ReactNode } from "react";
-import { Modal, StyleSheet, View } from "react-native";
+import { Modal, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button, Text, useTheme } from "../../../client/sdk";
 
 export interface MediaModalProps {
   title: string;
   detail: string;
-  /** Gives the whole screen to the picture, where the platform otherwise shows a sheet. */
-  immersive?: boolean;
   onClose(): void;
   children: ReactNode;
 }
+
+const MAX_WIDTH = 860;
 
 export function MediaModal({ title, detail, onClose, children }: MediaModalProps) {
   const { colors } = useTheme();
@@ -34,13 +34,12 @@ export function MediaModal({ title, detail, onClose, children }: MediaModalProps
           {
             backgroundColor: colors.bg,
             paddingTop: insets.top + 12,
-            paddingBottom: insets.bottom + 12,
-            paddingLeft: insets.left + 12,
-            paddingRight: insets.right + 12,
+            paddingLeft: insets.left + 14,
+            paddingRight: insets.right + 14,
           },
         ]}
       >
-        <View style={styles.header}>
+        <View style={[styles.width, styles.header]}>
           <View style={styles.titles}>
             <Text role="heading" aria-level={2} size={16} weight="600" numberOfLines={1}>
               {title}
@@ -51,7 +50,15 @@ export function MediaModal({ title, detail, onClose, children }: MediaModalProps
           </View>
           <Button variant="ghost" icon={X} label="Close" onPress={onClose} />
         </View>
-        {children}
+        <ScrollView
+          contentContainerStyle={[
+            styles.width,
+            styles.content,
+            { paddingBottom: insets.bottom + 16 },
+          ]}
+        >
+          {children}
+        </ScrollView>
       </View>
     </Modal>
   );
@@ -59,6 +66,8 @@ export function MediaModal({ title, detail, onClose, children }: MediaModalProps
 
 const styles = StyleSheet.create({
   screen: { flex: 1, gap: 12 },
+  width: { width: "100%", maxWidth: MAX_WIDTH, alignSelf: "center" },
   header: { flexDirection: "row", alignItems: "center", gap: 12 },
   titles: { flex: 1, minWidth: 0, gap: 2 },
+  content: { gap: 16 },
 });

@@ -16,6 +16,16 @@ import { type HostServices, PluginHost } from "./plugin-host.js";
 import { createMemoryStore } from "./store.js";
 import type { MobilePushRequest } from "./types.js";
 
+interface FrigateCameras {
+  cameras: { online: boolean | null }[];
+}
+
+interface FrigateRecordedEvent {
+  id: string;
+  label: string;
+  clipUrl: string | null;
+}
+
 const BASE = "/api/plugins/frigate";
 const EVENT_ID = "1766800000.123456-abc123";
 const CLIP = Buffer.from("0123456789");
@@ -23,10 +33,13 @@ const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0x00]);
 
 const PROXY_PATHS = [
   "events",
+  `events/${EVENT_ID}`,
   `events/${EVENT_ID}/thumbnail`,
   `events/${EVENT_ID}/snapshot`,
   `events/${EVENT_ID}/clip`,
   "cameras/doorbell/latest",
+  "cameras/doorbell/stills/100/small",
+  "cameras/doorbell/recordings?after=1&before=2",
   "cameras/doorbell/live/stream.m3u8",
   "cameras/doorbell/live/hls/segment.ts?id=abc&n=1",
   "cameras/doorbell/vod/start/1/end/2/master.m3u8",
@@ -144,30 +157,126 @@ test("without a url only the MQTT routes work", async () => {
   assert.equal((await request("snapshots/porch/person")).status, 200);
   assert.deepEqual(await (await request("cameras")).json(), {
     configured: false,
-    cameras: [{ name: "porch", friendlyName: "porch", live: false }],
+    cameras: [
+      {
+        name: "porch",
+        friendlyName: "porch",
+        live: false,
+        aspectRatio: null,
+        streams: [],
+        talk: false,
+        online: null,
+      },
+    ],
   });
 });
 
+const CONFIG = {
+  cameras: {
+    garage: { enabled: true, ui: { order: 2 } },
+    doorbell: {
+      enabled: true,
+      friendly_name: "Front Door",
+      ui: { order: 1 },
+      detect: { width: 640, height: 480 },
+      live: { streams: { "Full quality": "doorbell", Low: "doorbell_sub", Gone: "missing" } },
+    },
+    old: { enabled: false },
+  },
+  go2rtc: {
+    streams: {
+      doorbell: ["ffmpeg:http://user:pass@camera", "rtsp://user:pass@camera"],
+      doorbell_sub: [],
+      garage: "rtsp://user:pass@garage",
+    },
+  },
+};
+
 test("lists the enabled cameras by their friendly names", async (t) => {
-  const frigate = await startFrigate(t, (_req, res) =>
-    json(res, {
-      cameras: {
-        garage: { enabled: true, ui: { order: 2 } },
-        doorbell: { enabled: true, friendly_name: "Front Door", ui: { order: 1 } },
-        old: { enabled: false },
-      },
-      go2rtc: { streams: { doorbell: ["rtsp://user:pass@camera"], doorbell_sub: [] } },
-    }),
-  );
-  const { request } = await startHub({ url: `${frigate.url}/` });
-  assert.deepEqual(await (await request("cameras")).json(), {
+  let stats: unknown = { cameras: { doorbell: { camera_fps: 5.1 }, garage: { camera_fps: 0 } } };
+  const frigate = await startFrigate(t, (req, res) => {
+    if (req.url === "/api/config") json(res, CONFIG);
+    else if (stats) json(res, stats);
+    else res.writeHead(500).end();
+  });
+  const { request } = await startHub({
+    url: `${frigate.url}/`,
+    doorbell: { camera: "doorbell", label: "doorbell" },
+  });
+  const answer = await (await request("cameras")).text();
+  assert.doesNotMatch(answer, /pass|rtsp/);
+  assert.deepEqual(JSON.parse(answer), {
     configured: true,
     cameras: [
-      { name: "doorbell", friendlyName: "Front Door", live: true },
-      { name: "garage", friendlyName: "garage", live: false },
+      {
+        name: "doorbell",
+        friendlyName: "Front Door",
+        live: true,
+        aspectRatio: 640 / 480,
+        streams: [
+          { name: "doorbell", label: "Full quality" },
+          { name: "doorbell_sub", label: "Low" },
+        ],
+        talk: true,
+        online: true,
+      },
+      {
+        name: "garage",
+        friendlyName: "garage",
+        live: true,
+        aspectRatio: null,
+        streams: [{ name: "garage", label: "Live" }],
+        talk: false,
+        online: false,
+      },
     ],
   });
-  assert.deepEqual(frigate.paths(), ["GET /api/config"]);
+  assert.deepEqual(frigate.paths().sort(), ["GET /api/config", "GET /api/stats"]);
+
+  stats = undefined;
+  const { cameras } = (await (await request("cameras")).json()) as FrigateCameras;
+  assert.deepEqual(
+    cameras.map(({ online }) => online),
+    [null, null],
+  );
+});
+
+test("answers with one event by its id", async (t) => {
+  const frigate = await startFrigate(t, (req, res) =>
+    json(
+      res,
+      req.url?.includes("odd") ? {} : { id: "a1", camera: "c", label: "car", start_time: 1 },
+    ),
+  );
+  const { request } = await startHub({ url: frigate.url });
+  const event = (await (await request("events/a1")).json()) as FrigateRecordedEvent;
+  assert.deepEqual([event.id, event.label, event.clipUrl], ["a1", "car", null]);
+  assert.equal((await request("events/odd")).status, 502);
+  assert.deepEqual(frigate.paths(), ["GET /api/events/a1", "GET /api/events/odd"]);
+});
+
+test("lists what was recorded, for up to about a day", async (t) => {
+  const frigate = await startFrigate(t, (_req, res) =>
+    json(res, [
+      { start_time: 100, end_time: 109.9 },
+      { start_time: 110, end_time: 120 },
+      { start_time: 200, end_time: 210 },
+    ]),
+  );
+  const { request } = await startHub({ url: frigate.url });
+  const path = "cameras/doorbell/recordings";
+  const response = await request(`${path}?after=100&before=300.5`);
+  assert.deepEqual(await response.json(), {
+    ranges: [
+      { start: 100, end: 120 },
+      { start: 200, end: 210 },
+    ],
+  });
+  assert.deepEqual(frigate.paths(), ["GET /api/doorbell/recordings?after=100&before=300.5"]);
+  for (const query of ["", "?after=1", "?after=5&before=5", "?after=0&before=100000", "?after=x"]) {
+    assert.equal((await request(path + query)).status, 400, query);
+  }
+  assert.equal(frigate.requests.length, 1);
 });
 
 test("filters and normalizes events", async (t) => {
@@ -250,6 +359,16 @@ test("passes images on as JPEGs", async (t) => {
       "private, max-age=3600",
     ],
     ["cameras/doorbell/latest?t=1", "/api/doorbell/latest.jpg", "no-store"],
+    [
+      "cameras/doorbell/stills/100.5/small",
+      "/api/doorbell/recordings/100.5/snapshot.jpg?height=360",
+      "private, max-age=3600",
+    ],
+    [
+      "cameras/doorbell/stills/100/full",
+      "/api/doorbell/recordings/100/snapshot.jpg",
+      "private, max-age=3600",
+    ],
   ]) {
     const response = await request(path);
     assert.equal(response.status, 200);
@@ -477,6 +596,9 @@ test("rejects ids, names and paths that could reach something else", async (t) =
     "cameras/doorbell/vod/start/1/end/2/%252e%252e/master.m3u8",
     "cameras/doorbell/vod/start/1/end/2/a%5Cb.m3u8",
     "cameras/doorbell/vod/start/x/end/2/master.m3u8",
+    "cameras/doorbell/stills/now/small",
+    "cameras/doorbell/stills/100/huge",
+    "cameras/a.b/stills/100/small",
   ]) {
     assert.equal((await request(path)).status, 400, path);
   }
@@ -562,6 +684,72 @@ test("viewing access is enough for WebRTC signaling, and for no other POST", asy
   });
   assert.equal((await send(WEBRTC, member)).status, 403);
   assert.equal(offers.length, 2);
+});
+
+const RECEIVES = `${OFFER}m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=recvonly\r\n`;
+const SENDS = `v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=sendrecv\r\n`;
+const TALK = "cameras/doorbell/talk";
+const DOORBELL = { camera: "doorbell", label: "doorbell" };
+
+test("talking needs control of the plugin, and its own address", async (t) => {
+  const { frigate, offers } = await startSignaling(t);
+  const { app, authStore, permissions, request } = await startHub({
+    url: frigate.url,
+    doorbell: DOORBELL,
+  });
+  const user = await authStore.upsertUserFromOidc({ sub: "m", name: "Member", role: "member" });
+  const { token } = await authStore.createSession({
+    userId: user.id,
+    kind: "bearer",
+    ttlMs: 60_000,
+  });
+  const asMember = (path: string, body: string, type = "application/sdp") =>
+    app.request(`${BASE}/${path}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": type },
+      body,
+    });
+  const allow = (level: "none" | "read" | "control") =>
+    permissions.updateMemberPermissions({
+      ...permissions.getMemberPermissions(),
+      plugins: { frigate: level },
+    });
+
+  allow("read");
+  assert.equal((await asMember(TALK, SENDS)).status, 403);
+  assert.equal((await asMember(WEBRTC, SENDS)).status, 403);
+  assert.equal(
+    (await asMember(WEBRTC, JSON.stringify({ sdp: SENDS }), "application/json")).status,
+    403,
+  );
+  assert.equal((await asMember("cameras/doorbell_sub/webrtc", SENDS)).status, 403);
+  assert.equal(offers.length, 0);
+  assert.equal((await asMember(WEBRTC, RECEIVES)).status, 200);
+
+  allow("none");
+  assert.equal((await asMember(TALK, SENDS)).status, 403);
+  assert.deepEqual(offers, [RECEIVES]);
+
+  allow("control");
+  assert.equal((await asMember(TALK, SENDS)).status, 200);
+  assert.equal((await request(TALK, { method: "POST", body: SENDS })).status, 200);
+  assert.equal((await app.request(`${BASE}/${TALK}`, { method: "POST", body: SENDS })).status, 401);
+  assert.deepEqual(offers, [RECEIVES, SENDS, SENDS]);
+  assert.equal(frigate.paths().at(-1), "POST /api/go2rtc/webrtc?src=doorbell");
+
+  // Not even someone who may talk can do it by watching.
+  assert.equal((await asMember(WEBRTC, SENDS)).status, 403);
+  assert.equal((await request(WEBRTC, { method: "POST", body: SENDS })).status, 403);
+  assert.equal((await asMember(TALK, RECEIVES)).status, 403);
+  assert.equal((await asMember("cameras/garage/talk", SENDS)).status, 404);
+  assert.equal(offers.length, 3);
+});
+
+test("without a doorbell there is nothing to talk through", async (t) => {
+  const { frigate, offers } = await startSignaling(t);
+  const { request } = await startHub({ url: frigate.url });
+  assert.equal((await request(TALK, { method: "POST", body: SENDS })).status, 404);
+  assert.equal(offers.length, 0);
 });
 
 test("exchanges SDP as text or JSON", async (t) => {
