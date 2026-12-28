@@ -6,3 +6,4 @@ hub.yaml
 expo-env.d.ts
 client/ios/
 client/android/
+client/modules/*/android/build/

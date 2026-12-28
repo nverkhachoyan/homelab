@@ -1,72 +1,43 @@
 import { useEffect, useState } from "react";
-import { Image, StyleSheet } from "react-native";
 import { useIsActive } from "../../../client/sdk";
-import { mediaSource } from "./api";
-import { LoadingOverlay, MessageOverlay } from "./Frame";
+import { StillImage } from "./StillImage";
 
 const RETRY_MS = 5_000;
 
 interface LatestFrameProps {
   camera: string;
   label: string;
-  intervalMs: number;
-  /** Fetches a new frame whenever it changes. */
-  refreshCount: number;
+  /** How long to wait before the next picture, or null to stay with this one. */
+  intervalMs: number | null;
+  onSettled?(loaded: boolean): void;
 }
 
-/** Keeps the last frame on screen until the next one has loaded. */
-export function LatestFrame({ camera, label, intervalMs, refreshCount }: LatestFrameProps) {
+/** The newest still image that Frigate has. */
+export function LatestFrame({ camera, label, intervalMs, onSettled }: LatestFrameProps) {
   const active = useIsActive();
-  const [shown, setShown] = useState<number | null>(null);
-  const [pending, setPending] = useState<number | null>(null);
-  const [failed, setFailed] = useState(false);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new count asks for a new frame
-  useEffect(() => {
-    if (active) setPending(Date.now());
-  }, [active, refreshCount]);
+  const [time, setTime] = useState(Date.now);
+  const [settled, setSettled] = useState<{ loaded: boolean } | null>(null);
 
   useEffect(() => {
-    if (!active || pending !== null) return;
-    const timer = setTimeout(
-      () => setPending(Date.now()),
-      failed ? Math.max(RETRY_MS, intervalMs) : intervalMs,
-    );
+    if (!active || !settled || (settled.loaded && intervalMs === null)) return;
+    const wait = settled.loaded ? (intervalMs ?? 0) : Math.max(RETRY_MS, intervalMs ?? 0);
+    const timer = setTimeout(() => {
+      setSettled(null);
+      setTime(Date.now());
+    }, wait);
     return () => clearTimeout(timer);
-  }, [active, pending, failed, intervalMs]);
+  }, [active, settled, intervalMs]);
 
-  const frames = [shown, pending].filter((frame) => frame !== null);
+  const settle = (loaded: boolean) => {
+    setSettled({ loaded });
+    onSettled?.(loaded);
+  };
   return (
-    <>
-      {frames.map((frame) => (
-        <Image
-          key={frame}
-          source={mediaSource(`cameras/${camera}/latest?t=${frame}`)}
-          alt={label}
-          aria-label={label}
-          resizeMode="contain"
-          fadeDuration={0}
-          onLoad={() => {
-            if (frame !== pending) return;
-            setShown(frame);
-            setPending(null);
-            setFailed(false);
-          }}
-          onError={() => {
-            if (frame !== pending) return;
-            setPending(null);
-            setFailed(true);
-          }}
-          style={StyleSheet.absoluteFill}
-        />
-      ))}
-      {shown === null && !failed && <LoadingOverlay />}
-      {failed && (
-        <MessageOverlay
-          message="The camera image could not be loaded."
-          onRetry={() => setPending(Date.now())}
-        />
-      )}
-    </>
+    <StillImage
+      path={`cameras/${camera}/latest?t=${time}`}
+      label={label}
+      onLoad={() => settle(true)}
+      onError={() => settle(false)}
+    />
   );
 }

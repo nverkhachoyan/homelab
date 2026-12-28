@@ -15,7 +15,9 @@ import {
   normalizeEvents,
 } from "./normalize.js";
 import { rewritePlaylist } from "./playlist.js";
-import type { FrigateCameras, FrigateRecordedEvents } from "./types.js";
+import { joinSegments } from "./recordings.js";
+import { offersToSend, offersToTalk } from "./sdp.js";
+import type { FrigateCameras, FrigateRecordedEvents, FrigateRecordings } from "./types.js";
 
 const LIVE_FILE = /^(?:stream\.m3u8|hls\/(?:playlist\.m3u8|init\.mp4|segment\.(?:ts|m4s)))$/;
 const VOD_FILE =
@@ -35,11 +37,16 @@ const JPEG = { "Content-Type": "image/jpeg", "X-Content-Type-Options": "nosniff"
 const MAX_SDP_BYTES = 64 * 1024;
 const offerSchema = z.object({ sdp: z.string() });
 
-/** Offering to watch a camera changes nothing. */
+/** Offering to watch a camera changes nothing. Talking through it has a route of its own. */
 export const WEBRTC_ROUTE = /^\/cameras\/[^/]+\/webrtc$/;
 
+const MAX_RECORDINGS_SPAN_S = 26 * 60 * 60;
+/** The heights stills are made in: one for scrubbing, and the camera's own. */
+const STILL_QUERY = { small: "?height=360", full: "" };
+
 const flag = z.enum(["0", "1", "true", "false"]).transform((v) => (/1|true/.test(v) ? "1" : "0"));
-const timestamp = z.string().regex(/^\d{1,12}(\.\d{1,9})?$/);
+const TIMESTAMP = /^\d{1,12}(\.\d{1,9})?$/;
+const timestamp = z.string().regex(TIMESTAMP);
 const eventsQuery = z.object({
   label: z
     .string()
@@ -52,6 +59,18 @@ const eventsQuery = z.object({
   before: timestamp.optional(),
   after: timestamp.optional(),
 });
+
+const recordingsQuery = z
+  .object({ after: timestamp.transform(Number), before: timestamp.transform(Number) })
+  .refine(({ after, before }) => before > after && before - after <= MAX_RECORDINGS_SPAN_S, {
+    message: "ask for up to 26 hours",
+  });
+
+function readQuery<Schema extends z.ZodType>(c: Context, schema: Schema): z.output<Schema> {
+  const query = schema.safeParse(c.req.query());
+  if (!query.success) throw new HTTPException(400, { message: z.prettifyError(query.error) });
+  return query.data;
+}
 
 function readParam(c: Context, name: string, pattern: RegExp): string {
   const value = c.req.param(name) ?? "";
@@ -68,7 +87,16 @@ function sendBody(c: Context, upstream: IncomingMessage, headers: Record<string,
   return c.body(Readable.toWeb(upstream) as ReadableStream, status, headers);
 }
 
-export function addFrigateRoutes(app: Hono, feed: FrigateFeed, client?: FrigateClient): void {
+export interface FrigateRoutesOptions {
+  feed: FrigateFeed;
+  client?: FrigateClient;
+  doorbell?: string;
+}
+
+export function addFrigateRoutes(
+  app: Hono,
+  { feed, client, doorbell }: FrigateRoutesOptions,
+): void {
   const requireClient = () => {
     if (!client) throw new HTTPException(503, { message: "The Frigate url is not configured" });
     return client;
@@ -107,20 +135,34 @@ export function addFrigateRoutes(app: Hono, feed: FrigateFeed, client?: FrigateC
   };
 
   app.get("/cameras", async (c) => {
-    const cameras = client
-      ? listConfiguredCameras(await client.getJson("/api/config", c.req.raw.signal))
-      : listSeenCameras(feed.getActivity());
-    return c.json({ configured: Boolean(client), cameras } satisfies FrigateCameras);
+    if (!client) {
+      const cameras = listSeenCameras(feed.getActivity());
+      return c.json({ configured: false, cameras } satisfies FrigateCameras);
+    }
+    const { signal } = c.req.raw;
+    const [config, stats] = await Promise.all([
+      client.getJson("/api/config", signal),
+      client.getJson("/api/stats", signal).catch(() => undefined),
+    ]);
+    const cameras = listConfiguredCameras(config, { stats, doorbell });
+    return c.json({ configured: true, cameras } satisfies FrigateCameras);
   });
 
   app.get("/events", async (c) => {
-    const query = eventsQuery.safeParse(c.req.query());
-    if (!query.success) throw new HTTPException(400, { message: z.prettifyError(query.error) });
+    const query = readQuery(c, eventsQuery);
     const params = new URLSearchParams(
-      Object.entries(query.data).filter((entry): entry is [string, string] => Boolean(entry[1])),
+      Object.entries(query).filter((entry): entry is [string, string] => Boolean(entry[1])),
     );
     const rows = await requireClient().getJson(`/api/events?${params}`, c.req.raw.signal);
     return c.json({ events: normalizeEvents(rows) } satisfies FrigateRecordedEvents);
+  });
+
+  app.get("/events/:id", async (c) => {
+    const id = readParam(c, "id", EVENT_ID);
+    const row = await requireClient().getJson(`/api/events/${id}`, c.req.raw.signal);
+    const [event] = normalizeEvents([row]);
+    if (!event) throw new HTTPException(502, { message: "Frigate sent an invalid answer" });
+    return c.json(event);
   });
 
   for (const image of ["thumbnail", "snapshot"]) {
@@ -137,6 +179,27 @@ export function addFrigateRoutes(app: Hono, feed: FrigateFeed, client?: FrigateC
   app.get("/cameras/:name/latest", (c) =>
     sendImage(c, `/api/${readParam(c, "name", CAMERA_NAME)}/latest.jpg`, "no-store"),
   );
+
+  app.get("/cameras/:name/stills/:time/:size", (c) => {
+    const name = readParam(c, "name", CAMERA_NAME);
+    const time = readParam(c, "time", TIMESTAMP);
+    const size = readParam(c, "size", /^(?:small|full)$/) as keyof typeof STILL_QUERY;
+    return sendImage(
+      c,
+      `/api/${name}/recordings/${time}/snapshot.jpg${STILL_QUERY[size]}`,
+      "private, max-age=3600",
+    );
+  });
+
+  app.get("/cameras/:name/recordings", async (c) => {
+    const name = readParam(c, "name", CAMERA_NAME);
+    const { after, before } = readQuery(c, recordingsQuery);
+    const segments = await requireClient().getJson(
+      `/api/${name}/recordings?after=${after}&before=${before}`,
+      c.req.raw.signal,
+    );
+    return c.json({ ranges: joinSegments(segments) } satisfies FrigateRecordings);
+  });
 
   app.get("/cameras/:name/live/:path{.+}", (c) => {
     const name = readParam(c, "name", CAMERA_NAME);
@@ -155,12 +218,13 @@ export function addFrigateRoutes(app: Hono, feed: FrigateFeed, client?: FrigateC
     return sendHls(c, "/api/go2rtc/api/", file, `?${query}`);
   });
 
-  app.post("/cameras/:name/webrtc", bodyLimit({ maxSize: MAX_SDP_BYTES }), async (c) => {
+  const answerOffer = async (c: Context, allowed: (offer: string) => boolean, refusal: string) => {
     const name = readParam(c, "name", CAMERA_NAME);
     const frigate = requireClient();
     const sentJson = /^application\/json\b/i.test(c.req.header("content-type") ?? "");
     const offer = sentJson ? (await readBody(c, offerSchema)).sdp : await c.req.text();
     if (!offer.trim()) throw new HTTPException(400, { message: "the SDP offer is empty" });
+    if (!allowed(offer)) throw new HTTPException(403, { message: refusal });
 
     // Frigate does not accept a POST to /api/go2rtc/api/webrtc, only to this path.
     const sdp = await frigate.getText(`/api/go2rtc/webrtc?src=${name}`, {
@@ -175,6 +239,18 @@ export function addFrigateRoutes(app: Hono, feed: FrigateFeed, client?: FrigateC
     return wantsJson
       ? c.json({ sdp }, 200, NO_STORE)
       : c.body(sdp, 200, { ...NO_STORE, "Content-Type": "application/sdp" });
+  };
+
+  app.post("/cameras/:name/webrtc", bodyLimit({ maxSize: MAX_SDP_BYTES }), (c) =>
+    answerOffer(c, (offer) => !offersToSend(offer), "This address is only for watching"),
+  );
+
+  // Not in `readOnlyPosts`, so the hub asks for control of the plugin.
+  app.post("/cameras/:name/talk", bodyLimit({ maxSize: MAX_SDP_BYTES }), (c) => {
+    if (readParam(c, "name", CAMERA_NAME) !== doorbell) {
+      throw new HTTPException(404, { message: "This camera has no speaker" });
+    }
+    return answerOffer(c, offersToTalk, "This address is only for talking");
   });
 
   app.get("/cameras/:name/vod/:path{.+}", (c) => {

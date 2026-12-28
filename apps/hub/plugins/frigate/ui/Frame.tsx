@@ -2,9 +2,23 @@ import type { ReactNode } from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { Button, metrics, Text } from "../../../client/sdk";
 
-/** Holds a picture or video, either in 16:9 or in all the space there is. */
-export function Frame({ fill = false, children }: { fill?: boolean; children: ReactNode }) {
-  return <View style={[styles.frame, fill ? styles.fill : styles.wide]}>{children}</View>;
+export const DEFAULT_ASPECT = 16 / 9;
+
+interface FrameProps {
+  aspectRatio?: number | null;
+  /** Takes all the space there is instead. */
+  fill?: boolean;
+  children: ReactNode;
+}
+
+export function Frame({ aspectRatio, fill = false, children }: FrameProps) {
+  return (
+    <View
+      style={[styles.frame, fill ? styles.fill : { aspectRatio: aspectRatio ?? DEFAULT_ASPECT }]}
+    >
+      {children}
+    </View>
+  );
 }
 
 export function LoadingOverlay() {
@@ -15,15 +29,22 @@ export function LoadingOverlay() {
   );
 }
 
-export function MessageOverlay({ message, onRetry }: { message: string; onRetry?(): void }) {
+interface MessageOverlayProps {
+  message: string;
+  /** Lets the picture below show through. */
+  translucent?: boolean;
+  onRetry?(): void;
+}
+
+export function MessageOverlay({ message, translucent = false, onRetry }: MessageOverlayProps) {
   return (
-    <View role="alert" style={[styles.overlay, styles.opaque]}>
+    <View role="alert" style={[styles.overlay, translucent ? styles.dimmed : styles.opaque]}>
       <Text size={13} style={styles.message}>
         {message}
       </Text>
       {onRetry && (
         <Button variant="primary" onPress={onRetry}>
-          Retry
+          Try now
         </Button>
       )}
     </View>
@@ -37,7 +58,6 @@ const styles = StyleSheet.create({
     borderRadius: metrics.controlRadius,
     backgroundColor: "#000000",
   },
-  wide: { aspectRatio: 16 / 9 },
   fill: { flex: 1, minHeight: 0 },
   overlay: {
     ...StyleSheet.absoluteFill,
@@ -47,5 +67,6 @@ const styles = StyleSheet.create({
     padding: 16,
   },
   opaque: { backgroundColor: "#000000" },
+  dimmed: { backgroundColor: "rgba(0, 0, 0, 0.6)" },
   message: { color: "#ffffff", textAlign: "center" },
 });

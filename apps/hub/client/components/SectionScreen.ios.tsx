@@ -1,6 +1,7 @@
 import { Stack } from "expo-router/stack";
 import type { ReactNode } from "react";
 import { RefreshControl, ScrollView, StyleSheet } from "react-native";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useHubConnection } from "../hooks/useHubStatus";
 import { useLayout } from "../hooks/useLayout";
 import { usePullToRefresh } from "../hooks/usePullToRefresh";
@@ -13,8 +14,25 @@ import { HeaderMenu } from "./HeaderMenu.ios";
 import { ProblemBadges } from "./ProblemBadges";
 import { CardSkeleton } from "./Skeleton";
 
-export function SectionScreen({ id, children }: { id: SectionId; children: ReactNode }) {
+const PADDING = 16;
+
+interface SectionScreenProps {
+  id: SectionId;
+  children: ReactNode;
+}
+
+/** The iPad's sidebar lies over the screen, and only a provider inside the screen knows its width. */
+export function SectionScreen(props: SectionScreenProps) {
+  return (
+    <SafeAreaProvider>
+      <SectionContent {...props} />
+    </SafeAreaProvider>
+  );
+}
+
+function SectionContent({ id, children }: SectionScreenProps) {
   const { gap } = useLayout();
+  const { left, right } = useSafeAreaInsets();
   const { status } = useSections();
   const { error } = useHubConnection();
   const pull = usePullToRefresh();
@@ -29,7 +47,15 @@ export function SectionScreen({ id, children }: { id: SectionId; children: React
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         refreshControl={<RefreshControl {...pull} />}
-        contentContainerStyle={[styles.content, { gap }]}
+        contentContainerStyle={[
+          styles.content,
+          {
+            gap,
+            maxWidth: metrics.contentMaxWidth + left + right,
+            paddingLeft: PADDING + left,
+            paddingRight: PADDING + right,
+          },
+        ]}
       >
         {(isOverview || error) && <ProblemBadges />}
         {isOverview && status && <AlertBanners alerts={status.alerts} />}
@@ -50,9 +76,7 @@ export function SectionScreen({ id, children }: { id: SectionId; children: React
 const styles = StyleSheet.create({
   content: {
     width: "100%",
-    maxWidth: metrics.contentMaxWidth,
     alignSelf: "center",
-    paddingHorizontal: 16,
     paddingTop: 8,
     paddingBottom: 24,
   },

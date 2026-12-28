@@ -78,7 +78,7 @@ export default definePlugin({
             "X-Content-Type-Options": "nosniff",
           });
         });
-        addFrigateRoutes(app, feed, client);
+        addFrigateRoutes(app, { feed, client, doorbell: settings.doorbell?.camera });
       },
     };
   },
