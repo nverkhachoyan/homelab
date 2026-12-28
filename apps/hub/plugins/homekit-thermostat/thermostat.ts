@@ -82,6 +82,10 @@ export class Thermostat {
     return this.options.history.list(limit);
   }
 
+  getHistoryAsync(limit: number): Promise<ThermostatEvent[]> {
+    return this.options.history.query(limit);
+  }
+
   async refresh(): Promise<void> {
     try {
       const connection = await this.connect();

@@ -48,6 +48,80 @@ export const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX IF NOT EXISTS auth_handoff_codes_expires_at_idx ON auth_handoff_codes (expires_at);
     `,
   },
+  {
+    version: 2,
+    name: "hub_state_and_history",
+    sql: `
+      CREATE TABLE IF NOT EXISTS kv_store (
+        key TEXT PRIMARY KEY,
+        value JSONB NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+
+      CREATE TABLE IF NOT EXISTS activity_events (
+        id TEXT PRIMARY KEY,
+        occurred_at TIMESTAMPTZ NOT NULL,
+        source TEXT NOT NULL,
+        category TEXT NOT NULL CHECK (category IN ('home', 'security', 'system', 'notify')),
+        title TEXT NOT NULL,
+        detail TEXT,
+        tone TEXT NOT NULL CHECK (tone IN ('ok', 'warn', 'err', 'muted'))
+      );
+      CREATE INDEX IF NOT EXISTS activity_events_occurred_at_idx
+        ON activity_events (occurred_at DESC);
+      CREATE INDEX IF NOT EXISTS activity_events_category_idx
+        ON activity_events (category, occurred_at DESC);
+
+      CREATE TABLE IF NOT EXISTS notifications (
+        id TEXT PRIMARY KEY,
+        sent_at TIMESTAMPTZ NOT NULL,
+        mode TEXT NOT NULL CHECK (mode IN ('speak', 'announce')),
+        device TEXT NOT NULL,
+        message TEXT NOT NULL,
+        urgent BOOLEAN NOT NULL DEFAULT false,
+        status TEXT NOT NULL CHECK (status IN ('sent', 'skipped', 'error')),
+        reason TEXT,
+        source TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS notifications_sent_at_idx
+        ON notifications (sent_at DESC);
+
+      CREATE TABLE IF NOT EXISTS thermostat_events (
+        id BIGSERIAL PRIMARY KEY,
+        occurred_at TIMESTAMPTZ NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('mode', 'target', 'action')),
+        from_value TEXT NOT NULL,
+        to_value TEXT NOT NULL,
+        source TEXT,
+        current_temp_f DOUBLE PRECISION,
+        ran_seconds INTEGER
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS thermostat_events_dedup_idx
+        ON thermostat_events (occurred_at, kind, from_value, to_value);
+      CREATE INDEX IF NOT EXISTS thermostat_events_occurred_at_idx
+        ON thermostat_events (occurred_at DESC);
+
+      CREATE TABLE IF NOT EXISTS solar_days (
+        series TEXT NOT NULL CHECK (series IN ('sunpower', 'enphase', 'consumption')),
+        day TEXT NOT NULL,
+        start_kwh DOUBLE PRECISION NOT NULL,
+        end_kwh DOUBLE PRECISION NOT NULL,
+        complete BOOLEAN NOT NULL DEFAULT false,
+        PRIMARY KEY (series, day)
+      );
+
+      CREATE TABLE IF NOT EXISTS solar_samples (
+        sampled_at TIMESTAMPTZ PRIMARY KEY,
+        production_kw DOUBLE PRECISION,
+        production_kwh DOUBLE PRECISION,
+        house_meter_kw DOUBLE PRECISION,
+        house_meter_kwh DOUBLE PRECISION,
+        consumption_kw DOUBLE PRECISION
+      );
+      CREATE INDEX IF NOT EXISTS solar_samples_sampled_at_idx
+        ON solar_samples (sampled_at DESC);
+    `,
+  },
 ];
 
 export async function runMigrations(

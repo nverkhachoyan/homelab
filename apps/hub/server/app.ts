@@ -159,9 +159,15 @@ export function createApp({
     return c.json(status);
   });
 
-  app.get("/api/notifications", (c) => c.json({ notifications: notifier.getLog() }));
+  app.get("/api/notifications", async (c) => {
+    const rawLimit = c.req.query("limit");
+    const parsedLimit = rawLimit ? Number.parseInt(rawLimit, 10) : undefined;
+    return c.json({
+      notifications: await notifier.query(Number.isFinite(parsedLimit) ? parsedLimit : undefined),
+    });
+  });
 
-  app.get("/api/activity", (c) => {
+  app.get("/api/activity", async (c) => {
     const rawLimit = c.req.query("limit");
     const parsedLimit = rawLimit ? Number.parseInt(rawLimit, 10) : undefined;
     const rawCategory = c.req.query("category");
@@ -173,13 +179,15 @@ export function createApp({
         ? (rawCategory as ActivityCategory)
         : undefined;
     const source = c.req.query("source") || undefined;
+    const q = c.req.query("q") || undefined;
     return c.json({
       events:
-        activity?.list({
+        (await activity?.query({
           limit: Number.isFinite(parsedLimit) ? parsedLimit : undefined,
           category,
           source,
-        }) ?? [],
+          q,
+        })) ?? [],
     });
   });
 

@@ -38,12 +38,12 @@ Real-Debrid-only streaming pipeline—no local torrenting or NFS:
 - **`homelab-hub`** (`apps/hub`): Node 24 + TypeScript + Hono API (`ghcr.io/nverkhachoyan/homelab-hub`, auto-built via `.github/workflows/build-hub.yml`):
   - A small core loads plugins from `apps/hub/plugins/`. `kubernetes/workloads/automation/hub/hub.yaml` lists the enabled plugins and their settings; secrets come from `automation-secrets`. See `apps/hub/README.md`.
   - Serves `notify.nverk.me` (`/speak`, `/announce`, `/mcp`, quiet hours `22-8`) and `hub.nverk.me` (dashboard, `/api/status`, `/api/plugins/<id>/…`).
-  - Uses `alexa-remote2` with a persisted cookie (`/data/alexa-auth.json`) for Echo TTS/announcements.
+  - Uses `alexa-remote2` with a persisted cookie (`alexa-auth` in Postgres `kv_store`) for Echo TTS/announcements.
   - Subscribes to `frigate/events` on Mosquitto to announce front doorbell rings on the Echo, and keeps the latest `frigate/+/+/snapshot` images in memory for the dashboard.
   - Controls the Honeywell thermostat over HomeKit and sends the attic diffuser a scent burst when heating or cooling starts. The cooldown starts only after the bridge confirms the burst.
-  - Records every thermostat mode, target and on/off change, and whether the hub requested it, in `/data/homekit-thermostat-history.json`.
+  - Records every thermostat mode, target and on/off change, and whether the hub requested it, in Postgres (`thermostat_events`).
   - Reads internet, traffic and device-count stats from the Dream Router's local API (`UNIFI_API_KEY`); it never changes router settings.
-  - Reads the SunPower PVS6 (`192.168.1.235`) and Enphase IQ Gateway (`192.168.1.204`) solar monitors every 5 minutes and keeps daily totals plus 3 days of samples in `/data/sunpower-history.json`. Both gateways have fixed IPs in UniFi.
+  - Reads the SunPower PVS6 (`192.168.1.235`) and Enphase IQ Gateway (`192.168.1.204`) solar monitors every 5 minutes and persists daily totals and 5-minute samples in Postgres (`solar_days`, `solar_samples`). Both gateways have fixed IPs in UniFi.
   - Shows backup status with a token that can only list backups, and warns when a VM has had no backup for 36 hours.
   - Monitors the 5-node Proxmox VE cluster (`hub@pve!hub`, read-only `PVEAuditor`), the in-cluster k3s node/pods/root disk (read-only `hub-reader` ServiceAccount), the `zeus` NUT UPS (`cyberpower`), and the media pipeline (Jellyfin, Real-Debrid, Jellyseerr, Radarr, Sonarr, and Decypharr's `/mnt/debrid/rd` mount).
   - Trusts only the certificates in `kubernetes/workloads/automation/hub/device-certs.pem` for the router, PVS6, Enphase IQ Gateway, backup server, and Proxmox VE cluster CA. Update that file when one of them changes.

@@ -80,6 +80,7 @@ export function energyOn(days: SolarDay[], date: string): number | null {
 export function combineDays(
   series: readonly (readonly SolarDay[])[],
   consumptionDays?: readonly SolarDay[],
+  summaryDays = SUMMARY_DAYS,
 ): SolarHistoryDay[] {
   const byDate = new Map<string, { kwh: number; complete: boolean }>();
   for (const days of series) {
@@ -100,7 +101,7 @@ export function combineDays(
   }
   return [...byDate.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
-    .slice(-SUMMARY_DAYS)
+    .slice(-Math.max(1, summaryDays))
     .map(([date, { kwh, complete }]) => {
       const consumedKwh = consumedByDate.get(date);
       return {
@@ -116,6 +117,7 @@ export function summarizeHistory(
   history: SolarHistory,
   now: Date,
   houseMeterMode: HouseMeterMode = "net-grid",
+  summaryDays = SUMMARY_DAYS,
 ): SolarHistoryResponse {
   const today = localDate(now);
   const series = history.enphaseDays?.length ? [history.days, history.enphaseDays] : [history.days];
@@ -144,6 +146,6 @@ export function summarizeHistory(
           consumptionKw,
         };
       }),
-    days: combineDays(series, history.consumptionDays),
+    days: combineDays(series, history.consumptionDays, summaryDays),
   };
 }

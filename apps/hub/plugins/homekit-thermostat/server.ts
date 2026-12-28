@@ -63,15 +63,23 @@ export default definePlugin({
     deviceId: z.string(),
   }),
 
-  setup({ settings, store, log, events, every, recordActivity }) {
+  async setup({ settings, store, db, log, events, every, recordActivity }) {
     const pairing = store<PairingData>("pairing").read();
     if (!pairing) throw new Error("Not paired yet, see the plugin's README");
 
+    const history = new ThermostatHistory(
+      store("history"),
+      log,
+      (event) => {
+        recordActivity({ category: "home", ...describeThermostatEvent(event) });
+      },
+      db,
+    );
+    await history.load();
+
     const thermostat = new Thermostat({
       name: settings.name,
-      history: new ThermostatHistory(store("history"), log, (event) => {
-        recordActivity({ category: "home", ...describeThermostatEvent(event) });
-      }),
+      history,
       log,
       createClient: () => createHapClient(settings, pairing),
       onHvacStarted: (action) => events.emit("hvac-started", { action }),
@@ -86,9 +94,12 @@ export default definePlugin({
         app.post("/control", async (c) =>
           c.json(await thermostat.control(await readBody(c, controlSchema))),
         );
-        app.get("/history", (c) => {
+        app.get("/history", async (c) => {
+          const rawLimit = c.req.query("limit");
+          const parsedLimit = rawLimit ? Number.parseInt(rawLimit, 10) : NaN;
+          const limit = Number.isFinite(parsedLimit) ? parsedLimit : HISTORY_LIMIT;
           const history: ThermostatHistoryResponse = {
-            events: thermostat.getHistory(HISTORY_LIMIT),
+            events: await thermostat.getHistoryAsync(limit),
           };
           return c.json(history);
         });

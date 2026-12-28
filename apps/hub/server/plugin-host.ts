@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseSettings } from "./config.js";
+import type { SqlExecutor } from "./db/client.js";
 import { errorMessage } from "./errors.js";
 import type { EventBus } from "./events.js";
 import { createLogger, type Logger } from "./logger.js";
@@ -16,6 +17,7 @@ export interface HostServices {
   events: EventBus;
   mqtt: MqttClient | null;
   store<T>(name: string): Store<T>;
+  db?: SqlExecutor;
   notify(request: NotifyRequest & { source: string }): Promise<NotifyResponse>;
   recordActivity?(source: string, entry: ActivityInput): void;
   inQuietHours(): boolean;
@@ -118,7 +120,7 @@ export class PluginHost {
     log: Logger,
     tasks: Task[],
   ): PluginContext<Settings> {
-    const { events, mqtt, store, notify, recordActivity, inQuietHours } = this.services;
+    const { events, mqtt, store, db, notify, recordActivity, inQuietHours } = this.services;
     return {
       settings,
       log,
@@ -128,6 +130,7 @@ export class PluginHost {
         return mqtt;
       },
       store: (name) => store(`${id}-${name}`),
+      db,
       every: (intervalMs, task) => void tasks.push(createTask(intervalMs, task, log)),
       notify: (request) => notify({ ...request, source: id }),
       recordActivity: (entry) => recordActivity?.(id, entry),

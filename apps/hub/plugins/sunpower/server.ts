@@ -18,15 +18,22 @@ export default definePlugin({
     enphase: enphaseSettings.optional(),
   }),
 
-  setup({ settings, store, log, every }) {
-    const monitor = new SolarMonitor(settings, store("history"), log);
+  async setup({ settings, store, db, log, every }) {
+    const monitor = new SolarMonitor(settings, store("history"), log, db);
+    await monitor.load();
     every(POLL_INTERVAL_MS, () => monitor.poll());
 
     return {
       routes: (app) =>
         app
           .get("/status", (c) => c.json(monitor.getStatus()))
-          .get("/history", (c) => c.json(monitor.getHistory())),
+          .get("/history", (c) => {
+            const rawDays = c.req.query("days");
+            const parsedDays = rawDays ? Number.parseInt(rawDays, 10) : NaN;
+            return c.json(
+              monitor.getHistory(new Date(), Number.isFinite(parsedDays) ? parsedDays : undefined),
+            );
+          }),
       alerts: () => monitor.getAlerts(),
       tools: createSolarTools(monitor),
     };

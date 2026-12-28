@@ -1,5 +1,6 @@
 import type { Hono } from "hono";
 import type { z } from "zod";
+import type { SqlExecutor } from "./db/client.js";
 import type { EventBus } from "./events.js";
 import type { Logger } from "./logger.js";
 import type { McpTool } from "./mcp/rpc.js";
@@ -19,6 +20,7 @@ export interface PluginContext<Settings> {
   events: EventBus;
   mqtt: MqttClient;
   store<T>(name: string): Store<T>;
+  db?: SqlExecutor;
   every(intervalMs: number, task: () => unknown): void;
   notify(request: NotifyRequest): Promise<NotifyResponse>;
   recordActivity(entry: ActivityInput): void;
