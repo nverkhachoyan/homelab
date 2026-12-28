@@ -1,0 +1,15 @@
+- name: Reboot after kernel panics and hard lockups
+  ansible.builtin.copy:
+    src: 90-freeze-recovery.conf
+    dest: /etc/sysctl.d/90-freeze-recovery.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Apply the kernel settings
+
+# watchdog-mux loads this module at boot, so it takes effect after a reboot.
+- name: Use the Intel hardware watchdog instead of the software one
+  ansible.builtin.lineinfile:
+    path: /etc/default/pve-ha-manager
+    regexp: "^#?WATCHDOG_MODULE="
+    line: WATCHDOG_MODULE=iTCO_wdt

@@ -34,6 +34,16 @@ all:
         athena:
         hera:
         poseidon:
+    # athena records the other nodes' kernel messages, so a crash leaves a trace.
+    kernel_log_server:
+      hosts:
+        athena:
+    kernel_log_clients:
+      hosts:
+        zeus:
+        apollo:
+        hera:
+        poseidon:
     # Runs the diffuser's Bluetooth bridge; needs an antenna that reaches the attic.
     ble_bridge:
       hosts:

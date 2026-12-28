@@ -112,6 +112,48 @@ and run `ansible-playbook site.yml --tags proxmorph`. Other subcommands
 (`status`, `default-theme <key>`, `auto-theme enable`, `uninstall`) are run on a
 node with `/opt/proxmorph/install.sh`.
 
+### `freeze_recovery`
+
+Gets a frozen node running again without someone pressing the power button.
+Added after poseidon froze for 7 hours on 2026-12-28 and logged nothing.
+
+- Switches Proxmox's watchdog from `softdog` to the Intel hardware one
+  (`iTCO_wdt`), which resets the node even when the whole kernel is stuck.
+  Needs a node reboot to take effect.
+- Reboots 10 seconds after a kernel panic, and treats a CPU stuck with
+  interrupts off as a panic. The kernel saves panics to EFI storage, and systemd
+  moves them to `/var/lib/systemd/pstore` at the next boot.
+
+Check: `cat /sys/class/watchdog/watchdog0/identity` prints `iTCO_wdt`.
+
+### `kernel_log_server` (athena) and `kernel_log_client` (the other nodes)
+
+The other nodes send kernel warnings and errors to athena over UDP as they
+happen, so the messages before a crash survive even if the node can't write to
+its own disk. A small service reads them from `/dev/kmsg`. It can't send the
+panic message itself; look in `/var/lib/systemd/pstore` for that. athena's own
+messages aren't sent anywhere. Read them on athena:
+
+```sh
+journalctl -t kernel-log
+```
+
+To test it, run `echo '<3>kernel log test' > /dev/kmsg` on a node.
+
+netconsole doesn't work here: it can't use `vmbr0` while a VM with the firewall
+option is attached to it.
+
+### `root_mail`
+
+Builds `/etc/aliases.db`, which was missing on some nodes. Without it, mail to
+root (disk warnings from `smartd`, cron errors) stays in the Postfix queue. With
+it, Proxmox's notification system gets the mail and sends it to its targets.
+
+The targets are set up by hand under Datacenter > Notifications, because one
+needs a password: `proton` (email, using an SMTP token from Proton's settings)
+and `proxman` (phone). The built-in `mail-to-root` isn't used: it sends straight
+from the home IP, which Gmail rejects.
+
 ### `gvt_host` (hosts in `gvt_hosts`: zeus)
 
 Enables Intel GVT-g so the iGPU is split into mediated virtual GPUs (mdev) for

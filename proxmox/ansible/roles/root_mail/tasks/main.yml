@@ -1,0 +1,6 @@
+# Without aliases.db, Postfix holds all of root's mail in its queue. With it,
+# /root/.forward hands the mail to Proxmox's notification system.
+- name: Build the mail alias database
+  ansible.builtin.command:
+    cmd: newaliases
+    creates: /etc/aliases.db

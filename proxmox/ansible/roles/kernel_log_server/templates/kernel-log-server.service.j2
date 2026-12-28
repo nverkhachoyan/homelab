@@ -1,0 +1,18 @@
+# Managed by Ansible (proxmox/ansible, role kernel_log_server).
+[Unit]
+Description=Record kernel messages from the other nodes
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/sbin/kernel-log-server
+SyslogIdentifier=kernel-log
+Restart=always
+RestartSec=5
+DynamicUser=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_INET AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

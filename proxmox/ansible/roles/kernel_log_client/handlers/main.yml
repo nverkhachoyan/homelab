@@ -1,0 +1,6 @@
+- name: Restart the kernel log client
+  ansible.builtin.systemd_service:
+    name: kernel-log-client
+    daemon_reload: true
+    state: restarted
+  when: not ansible_check_mode

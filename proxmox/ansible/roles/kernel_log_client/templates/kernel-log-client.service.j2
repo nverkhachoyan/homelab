@@ -1,0 +1,16 @@
+# Managed by Ansible (proxmox/ansible, role kernel_log_client).
+[Unit]
+Description=Send kernel warnings and errors to {{ kernel_log_server_host }}
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/sbin/kernel-log-client
+Restart=always
+RestartSec=5
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_INET AF_UNIX
+
+[Install]
+WantedBy=multi-user.target
