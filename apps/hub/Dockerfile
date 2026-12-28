@@ -2,6 +2,7 @@ FROM node:24-alpine AS base
 RUN corepack enable && corepack prepare pnpm@12.28.0 --activate
 WORKDIR /app
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY client/package.json client/
 COPY plugins/vangogh-diffuser/bridge/package.json plugins/vangogh-diffuser/bridge/
 
 FROM base AS build

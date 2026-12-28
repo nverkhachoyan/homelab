@@ -1,5 +1,6 @@
 packages:
   - "."
+  - "client"
   - "plugins/*/bridge"
 
 includeWorkspaceRoot: true

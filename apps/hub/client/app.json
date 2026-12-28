@@ -1,0 +1,42 @@
+{
+  "expo": {
+    "name": "Homelab Hub",
+    "slug": "homelab-hub",
+    "version": "0.1.0",
+    "scheme": "hub",
+    "orientation": "default",
+    "userInterfaceStyle": "automatic",
+    "icon": "./assets/icon.png",
+    "backgroundColor": "#0d0e11",
+    "platforms": ["ios", "android", "web"],
+    "ios": {
+      "bundleIdentifier": "me.nverk.hub",
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "me.nverk.hub",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-foreground.png",
+        "backgroundColor": "#006fff"
+      }
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/favicon.png",
+      "name": "Homelab Hub",
+      "shortName": "Hub",
+      "description": "Self-hosted home dashboard and automation hub.",
+      "lang": "en",
+      "display": "standalone",
+      "startUrl": "/",
+      "scope": "/",
+      "themeColor": "#0d0e11",
+      "backgroundColor": "#0d0e11"
+    },
+    "plugins": ["expo-router", "expo-secure-store", "expo-web-browser"],
+    "experiments": {
+      "tsconfigPaths": false
+    }
+  }
+}

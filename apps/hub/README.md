@@ -13,6 +13,8 @@ It is meant for people who are happy to edit a config file and a bit of TypeScri
 | `server/sdk.ts` | Everything a plugin's server side can use. |
 | `web/` | The dashboard shell: sections, header, alerts, shared components and hooks. |
 | `web/sdk.ts` | Everything a plugin's cards can use. |
+| `client/` | The Expo app (web, iOS, Android) that will replace `web/`. Not served by the hub yet. |
+| `client/sdk.ts` | Everything a plugin's `ui.tsx` can use in the Expo app. |
 | `plugins/<id>/` | One integration: device code, cards, types and tests. |
 | `hub.example.yaml` | A starting point for your `hub.yaml`. |
 

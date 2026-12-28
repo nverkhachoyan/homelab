@@ -2,3 +2,7 @@ node_modules/
 dist/
 *.tsbuildinfo
 hub.yaml
+.expo/
+expo-env.d.ts
+client/ios/
+client/android/
