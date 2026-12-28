@@ -140,7 +140,7 @@ export function LoginScreen({ oidcEnabled, unreachable }: LoginScreenProps) {
           {
             backgroundColor: colors.surface,
             borderColor: colors.border,
-            boxShadow: colors.shadowFloat,
+            boxShadow: Platform.OS === "ios" ? undefined : colors.shadowFloat,
           },
         ]}
       >
@@ -210,8 +210,9 @@ const styles = StyleSheet.create({
     maxWidth: 380,
     gap: 16,
     padding: 24,
-    borderWidth: 1,
-    borderRadius: 14,
+    borderWidth: Platform.OS === "ios" ? 0 : 1,
+    borderRadius: Platform.OS === "ios" ? metrics.radius : 14,
+    borderCurve: "continuous",
   },
   brand: { flexDirection: "row", alignItems: "center", gap: 12 },
   brandText: { flexShrink: 1, gap: 2 },

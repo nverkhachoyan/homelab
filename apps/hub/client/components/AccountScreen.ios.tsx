@@ -157,7 +157,7 @@ export function AccountScreen() {
                   onPress={() =>
                     confirmDestructive(
                       "Sign out of Homelab Hub?",
-                      "This iPhone will stop getting doorbell and alert notifications.",
+                      "This device will stop getting doorbell and alert notifications.",
                       "Sign Out",
                       () => void startSignOut(),
                     )

@@ -154,6 +154,10 @@ Create `plugins/<id>/` and list `<id>` in `hub.yaml`. There is nothing else to r
 
 - `ui.tsx` holds the cards, made of React Native components. Its helpers go in `ui/`. All other files
   run on the server.
+- A file ending in `.ios.tsx` replaces the one without it on iOS, and has to export the same things. It
+  can import types from the file it replaces, but nothing else: on iOS that import leads back to
+  itself. Icons go through `Icon` from the SDK, which shows the SF Symbol listed in
+  `client/lib/symbols.ios.ts`.
 - Import only your own files, npm packages and the SDK for that kind of file: `client/sdk` in `ui.tsx`
   and `ui/`, `server/sdk` everywhere else. This also applies to the files you import. A test enforces
   this.

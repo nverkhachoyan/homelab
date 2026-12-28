@@ -1,13 +1,12 @@
 import { useState } from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
-import { Text } from "../../../client/sdk";
+import { Text, useIsActive } from "../../../client/sdk";
 import { LatestFrame } from "./LatestFrame";
 import { LiveVideo, type LiveVideoProps } from "./LiveVideo";
 
 const STILL_MS = 30_000;
 
-/** Shows the last still until the first frame of the video arrives. */
-export function LivePicture(props: LiveVideoProps) {
+function ActivePicture(props: LiveVideoProps) {
   const { camera, cameraName, plain = false } = props;
   const [ready, setReady] = useState(false);
   return (
@@ -35,6 +34,14 @@ export function LivePicture(props: LiveVideoProps) {
       )}
     </>
   );
+}
+
+/**
+ * Shows the last still until the first frame of the video arrives. The video lets go of its stream
+ * while another page is shown, so coming back starts over as well.
+ */
+export function LivePicture(props: LiveVideoProps) {
+  return useIsActive() ? <ActivePicture {...props} /> : null;
 }
 
 const styles = StyleSheet.create({
