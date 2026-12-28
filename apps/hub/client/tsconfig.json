@@ -12,7 +12,8 @@
       "react-native-svg": ["./node_modules/react-native-svg"],
       "lucide-react-native": ["./node_modules/lucide-react-native"],
       "expo-video": ["./node_modules/expo-video"],
-      "hls.js": ["./node_modules/hls.js"]
+      "hls.js": ["./node_modules/hls.js"],
+      "react-native-webrtc": ["./node_modules/react-native-webrtc"]
     }
   },
   "include": [

@@ -43,7 +43,14 @@
       "expo-notifications",
       "expo-secure-store",
       "expo-video",
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "@config-plugins/react-native-webrtc",
+        {
+          "cameraPermission": "Allow Homelab Hub to access your camera for live video features.",
+          "microphonePermission": "Allow Homelab Hub to access your microphone for two-way doorbell talk."
+        }
+      ]
     ],
     "experiments": {
       "tsconfigPaths": false
