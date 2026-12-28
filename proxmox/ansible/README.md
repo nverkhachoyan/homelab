@@ -28,9 +28,9 @@ The inventory uses IPs because node hostnames don't resolve on the LAN.
 
 Pins every other node's MAC address on each node. Without it, any device on the
 LAN that announces a node's IP takes over that node's traffic for about 9
-seconds, long enough for the node to drop out of the cluster. The front door
-lock (Eufy C33, Tuya Wi-Fi hardware) did this to zeus several times a day: on
-every wake-up it claims 192.168.1.80, which was zeus's IP until 2026-12-24.
+seconds, long enough for the node to drop out of the cluster. An unidentified
+Tuya device (`d8:c8:0c:15:6b:71`) did this to zeus several times a day: whenever
+it joins the Wi-Fi it claims 192.168.1.80, zeus's IP until 2026-12-24.
 
 - Persistent: `/etc/network/if-up.d/pinned-neighbors` runs whenever `vmbr0`
   comes up.
