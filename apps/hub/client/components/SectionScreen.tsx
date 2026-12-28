@@ -11,9 +11,8 @@ import { AlertBanners } from "./AlertBanners";
 import { Card } from "./Card";
 import { Header } from "./Header";
 import { CardSkeleton } from "./Skeleton";
-import { Text } from "./Text";
 
-export function SectionScreen({ id, children }: { id: SectionId; children?: ReactNode }) {
+export function SectionScreen({ id, children }: { id: SectionId; children: ReactNode }) {
   const { isWide, gap } = useLayout();
   const { status, sections } = useSections();
   const { error } = useHubConnection();
@@ -31,6 +30,8 @@ export function SectionScreen({ id, children }: { id: SectionId; children?: Reac
     <View style={styles.screen}>
       <Header title={section.label} paddingLeft={paddingLeft} paddingRight={paddingRight} />
       <ScrollView
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={[
           styles.width,
           { gap, paddingLeft, paddingRight, paddingTop: gap, paddingBottom: isWide ? 48 : 22 },
@@ -42,13 +43,7 @@ export function SectionScreen({ id, children }: { id: SectionId; children?: Reac
             {!error && <CardSkeleton rows={3} />}
           </Card>
         ) : (
-          (children ?? (
-            <Card icon={section.icon} title={section.label}>
-              <Text color="muted" size={13}>
-                Nothing to show here yet.
-              </Text>
-            </Card>
-          ))
+          children
         )}
       </ScrollView>
     </View>

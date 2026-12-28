@@ -17,7 +17,7 @@
   },
   "overrides": [
     {
-      "includes": ["client/**", "plugins/*/ui.tsx"],
+      "includes": ["client/**", "plugins/*/ui.tsx", "plugins/*/ui/**"],
       "linter": {
         "rules": {
           "correctness": {

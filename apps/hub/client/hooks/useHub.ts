@@ -8,3 +8,7 @@ export function useHub(): HubStatus {
   if (!status) throw new Error("useHub only works inside a plugin card");
   return status;
 }
+
+export function useCanControl(plugin: string): boolean {
+  return useHub().capabilities?.plugins[plugin] !== "read";
+}

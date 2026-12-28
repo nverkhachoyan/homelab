@@ -11,6 +11,7 @@ import type {
   NotifyResponse,
 } from "../server/types.js";
 import { getConnection } from "./auth/session";
+import { type ActivityQuery, activityPath } from "./lib/activity";
 import { type RequestOptions, sendRequest } from "./lib/http";
 
 export { ApiError } from "./lib/http";
@@ -64,7 +65,8 @@ export const hubApi = {
   getStatus: () => request<HubStatus>("GET", "/api/status"),
   getNotifications: () =>
     request<{ notifications: NotificationLogEntry[] }>("GET", "/api/notifications"),
-  getActivity: () => request<{ events: ActivityEntry[] }>("GET", "/api/activity?limit=100"),
+  getActivity: (query?: ActivityQuery) =>
+    request<{ events: ActivityEntry[] }>("GET", activityPath(query)),
   notify: ({ mode, ...body }: NotifyRequest) =>
     request<NotifyResponse>("POST", `/${mode}`, { body }),
 };

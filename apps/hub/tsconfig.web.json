@@ -11,5 +11,6 @@
     "isolatedModules": true,
     "types": ["vite/client"]
   },
-  "include": ["web", "plugins/**/*.tsx", "vite.config.ts"]
+  "include": ["web", "plugins/**/*.tsx", "vite.config.ts"],
+  "exclude": ["plugins/*/ui.tsx", "plugins/*/ui"]
 }

@@ -95,7 +95,11 @@ Save the certificates in one PEM file and set `NODE_EXTRA_CA_CERTS` to its path.
 Create `plugins/<id>/` and list `<id>` in `hub.yaml`. There is nothing else to register.
 
 - `.ts` files run on the server, `.tsx` files run in the browser.
-- Import only your own files, `server/sdk`, `web/sdk` and npm packages. A test enforces this.
+- `ui.tsx` holds the cards for the Expo app. Its helpers go in `ui/`. Both use `client/sdk` and React
+  Native components instead of `web/sdk` and HTML.
+- Import only your own files, npm packages and the SDK for that kind of file: `server/sdk` in `.ts`,
+  `web/sdk` in `.tsx`, `client/sdk` in `ui.tsx` and `ui/`. This also applies to the files you import.
+  A test enforces this.
 - Leave out `web.tsx` if the plugin has no card.
 
 `plugins/weather/types.ts`

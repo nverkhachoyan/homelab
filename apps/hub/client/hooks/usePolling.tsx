@@ -70,6 +70,13 @@ export function RefreshProvider({ children }: { children: ReactNode }) {
   return <RefreshContext value={value}>{children}</RefreshContext>;
 }
 
+const PollingActiveContext = createContext(true);
+
+/** Pauses the polling below it, for pages that stay mounted while another one is shown. */
+export function PollingScope({ active, children }: { active: boolean; children: ReactNode }) {
+  return <PollingActiveContext value={active}>{children}</PollingActiveContext>;
+}
+
 export function useRefreshAll(): () => void {
   return useContext(RefreshContext).refreshAll;
 }
@@ -90,8 +97,9 @@ export interface PollingOptions {
 export function usePolling<T>(
   fetcher: () => Promise<T>,
   intervalMs: number,
-  { topic, enabled = true }: PollingOptions = {},
+  { topic, enabled: requested = true }: PollingOptions = {},
 ): Polled<T> {
+  const enabled = useContext(PollingActiveContext) && requested;
   const { version, watchTopic } = useContext(RefreshContext);
   const source = sourceFor(fetcher);
   const seenVersion = useRef(version);
