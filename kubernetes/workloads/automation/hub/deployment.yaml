@@ -123,7 +123,12 @@ spec:
                 secretKeyRef:
                   name: automation-secrets
                   key: hub_oidc_client_secret
-            # Self-signed certificates of the router, solar monitor, backup server, and PVE cluster.
+            - name: FRIGATE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: automation-secrets
+                  key: frigate_password
+            # Self-signed certificates of the router, solar monitor, backup server, PVE cluster, and Frigate.
             - name: NODE_EXTRA_CA_CERTS
               value: /etc/hub/device-certs.pem
           resources:

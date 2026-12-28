@@ -27,6 +27,7 @@ oidc:
   publicUrl: https://hub.nverk.me
   adminGroup: admin
   sessionTtlDays: 60
+  mobileRedirectSchemes: [hub, exp]
 
 push:
   type: ntfy
@@ -77,6 +78,10 @@ plugins:
 
   frigate:
     doorbell: { camera: doorbell, label: doorbell }
+    url: https://192.168.1.22:8971
+    username: hub
+    password: ${FRIGATE_PASSWORD}
+    certificateName: frigate
 
   unifi:
     url: https://192.168.1.1

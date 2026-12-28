@@ -50,7 +50,7 @@ Real-Debrid-only streaming pipeline—no local torrenting or NFS:
   - Reads the SunPower PVS6 (`192.168.1.235`) and Enphase IQ Gateway (`192.168.1.204`) solar monitors every 5 minutes and persists daily totals and 5-minute samples in Postgres (`solar_days`, `solar_samples`). Both gateways have fixed IPs in UniFi.
   - Shows backup status with a token that can only list backups, and warns when a VM has had no backup for 36 hours.
   - Monitors the 5-node Proxmox VE cluster (`hub@pve!hub`, read-only `PVEAuditor`), the in-cluster k3s node/pods/root disk (read-only `hub-reader` ServiceAccount), the `zeus` NUT UPS (`cyberpower`), and the media pipeline (Jellyfin, Real-Debrid, Jellyseerr, Radarr, Sonarr, and Decypharr's `/mnt/debrid/rd` mount).
-  - Trusts only the certificates in `kubernetes/workloads/automation/hub/device-certs.pem` for the router, PVS6, Enphase IQ Gateway, backup server, and Proxmox VE cluster CA. Update that file when one of them changes.
+  - Trusts only the certificates in `kubernetes/workloads/automation/hub/device-certs.pem` for the router, PVS6, Enphase IQ Gateway, backup server, Proxmox VE cluster CA, and Frigate. Update that file when one of them changes.
   - Controls the blinds and bed light through the Matter server on `matter-pi`, without Alexa or the internet.
 - **`matter-pi`** (`192.168.1.16`, Raspberry Pi 4): Runs the Matter server outside the cluster, set up by `proxmox/ansible/matter.yml`.
   - The server has no login, so its firewall accepts port 5580 only from `k3s-server-01`. Every pod there shares that address.
