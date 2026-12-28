@@ -1,6 +1,6 @@
 import { Maximize2, RefreshCw } from "lucide-react-native";
 import { useState } from "react";
-import { Image, StyleSheet, View } from "react-native";
+import { Image, Platform, StyleSheet, View } from "react-native";
 import { Button, ChipGroup, Switch, Text } from "../../../client/sdk";
 import type { FrigateCameraSummary, FrigateCameras, FrigateSnapshotSummary } from "../types.js";
 import { mediaSource } from "./api";
@@ -63,10 +63,13 @@ export function LiveView({ cameras, snapshots, paused, onRefresh }: LiveViewProp
   const showsVideo = configured && live && camera.live && !videoFailed;
   const showsFrames = configured && live && !showsVideo;
 
+  const useWebRtc = Platform.OS === "web";
   const feed = showsVideo ? (
     <CameraPlayer
-      source={mediaSource(`cameras/${name}/live/stream.m3u8`)}
-      kind="hls"
+      source={mediaSource(
+        useWebRtc ? `cameras/${name}/webrtc` : `cameras/${name}/live/stream.m3u8`,
+      )}
+      kind={useWebRtc ? "webrtc" : "hls"}
       live
       label={`Live video from ${friendlyName}`}
       onError={() => setVideoFailed(true)}

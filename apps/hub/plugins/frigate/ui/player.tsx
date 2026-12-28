@@ -4,10 +4,9 @@ import type { MediaSource } from "./api";
 
 export interface CameraPlayerProps {
   source: MediaSource;
-  kind: "hls" | "mp4";
+  kind: "webrtc" | "hls" | "mp4";
   label: string;
   live?: boolean;
-  /** Replaces the player's own message when the video cannot be played. */
   onError?(): void;
 }
 

@@ -17,7 +17,9 @@ export const CameraPlayer = createCameraPlayer(function NativePlayer({
   reportError.current = onError;
 
   const player = useVideoPlayer(
-    { uri, headers, contentType: kind === "hls" ? "hls" : "progressive" },
+    kind === "webrtc"
+      ? null
+      : { uri, headers, contentType: kind === "hls" ? "hls" : "progressive" },
     (created) => {
       created.muted = live;
       created.play();
@@ -25,6 +27,11 @@ export const CameraPlayer = createCameraPlayer(function NativePlayer({
   );
 
   useEffect(() => {
+    if (kind === "webrtc") {
+      setState("failed");
+      reportError.current?.();
+      return;
+    }
     const update = (status: typeof player.status) => {
       if (status === "readyToPlay") setState("ready");
       if (status !== "error") return;
@@ -34,7 +41,7 @@ export const CameraPlayer = createCameraPlayer(function NativePlayer({
     update(player.status);
     const subscription = player.addListener("statusChange", ({ status }) => update(status));
     return () => subscription.remove();
-  }, [player]);
+  }, [player, kind]);
 
   return (
     <>
