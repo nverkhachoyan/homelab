@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { iosFontSize, iosPalettes } from "../theme/ios.ts";
 import { metrics, palettes } from "../theme/tokens.ts";
 
 const HEX = /^#[0-9a-f]{6}$/;
@@ -12,11 +13,21 @@ function isColor(value: string): boolean {
   return match?.slice(1, 4).every((channel) => Number(channel) <= 255) ?? false;
 }
 
-test("both palettes define the same tokens", () => {
-  assert.deepEqual(Object.keys(palettes.light).sort(), Object.keys(palettes.dark).sort());
+const allPalettes = {
+  dark: palettes.dark,
+  light: palettes.light,
+  "iOS dark": iosPalettes.dark,
+  "iOS light": iosPalettes.light,
+};
+
+test("all palettes define the same tokens", () => {
+  const names = Object.keys(palettes.light).sort();
+  for (const palette of Object.values(allPalettes)) {
+    assert.deepEqual(Object.keys(palette).sort(), names);
+  }
 });
 
-for (const [scheme, palette] of Object.entries(palettes)) {
+for (const [scheme, palette] of Object.entries(allPalettes)) {
   test(`the ${scheme} palette has only valid colors and shadows`, () => {
     for (const [name, value] of Object.entries(palette)) {
       const valid = name.startsWith("shadow")
@@ -34,8 +45,10 @@ for (const [scheme, palette] of Object.entries(palettes)) {
 }
 
 test("the palettes differ where the scheme has to show", () => {
-  for (const name of ["bg", "surface", "text", "border"] as const) {
-    assert.notEqual(palettes.dark[name], palettes.light[name], name);
+  for (const { dark, light } of [palettes, iosPalettes]) {
+    for (const name of ["bg", "surface", "text", "border"] as const) {
+      assert.notEqual(dark[name], light[name], name);
+    }
   }
 });
 
@@ -47,4 +60,13 @@ test("metrics are positive whole numbers with usable touch targets", () => {
   assert.ok(metrics.tabBarHeight >= metrics.touchTarget);
   assert.ok(metrics.controlRadius < metrics.radius);
   assert.ok(metrics.mobileGap < metrics.gap);
+});
+
+test("iOS text sizes grow with the shared sizes and stay legible", () => {
+  let previous = 11;
+  for (let size = 9; size <= 48; size += 0.5) {
+    const points = iosFontSize(size);
+    assert.ok(Number.isInteger(points) && points >= previous, `${size}: ${points}`);
+    previous = points;
+  }
 });

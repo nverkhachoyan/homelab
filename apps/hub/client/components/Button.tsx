@@ -4,6 +4,7 @@ import { useHover } from "../hooks/useHover";
 import { useLayout } from "../hooks/useLayout";
 import { withAlpha } from "../lib/color";
 import { metrics, type ThemeColors, useTheme } from "../theme";
+import { Icon } from "./Icon";
 import { Spin } from "./Spin";
 import { Text } from "./Text";
 
@@ -59,7 +60,7 @@ function variantStyle(variant: ButtonVariant, active: boolean, colors: ThemeColo
 export function Button({
   variant = "secondary",
   size = "md",
-  icon: Icon,
+  icon,
   label,
   loading = false,
   spinning = false,
@@ -112,9 +113,9 @@ export function Button({
             {loading ? (
               <ActivityIndicator size={iconSize} color={color} />
             ) : (
-              Icon && (
+              icon && (
                 <Spin active={spinning}>
-                  <Icon size={iconSize} color={color} />
+                  <Icon icon={icon} size={iconSize} color={color} />
                 </Spin>
               )
             )}

@@ -1,7 +1,9 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { setBackgroundColorAsync } from "expo-system-ui";
+import { Appearance, Platform } from "react-native";
+import { palettes } from "./appearance";
 import { parsePreference, THEME_STORAGE_KEY, type ThemePreference } from "./preference";
-import { type ColorScheme, palettes } from "./tokens";
+import type { ColorScheme } from "./tokens";
 
 export function readPreferenceSync(): ThemePreference | null {
   return null;
@@ -22,7 +24,11 @@ export function savePreference(preference: ThemePreference): void {
   });
 }
 
-export function applyScheme(scheme: ColorScheme): void {
+export function applyScheme(scheme: ColorScheme, preference: ThemePreference): void {
+  // Native bars, menus and sheets follow the window rather than the palette.
+  if (Platform.OS === "ios") {
+    Appearance.setColorScheme(preference === "system" ? "auto" : preference);
+  }
   setBackgroundColorAsync(palettes[scheme].bg).catch((err: unknown) => {
     console.warn("could not set the window background", err);
   });

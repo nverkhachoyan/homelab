@@ -35,9 +35,19 @@
             "noReactNativeRawText": {
               "level": "error",
               "options": {
-                "skip": ["Badge", "Button", "TextOrNode"]
+                "skip": ["Badge", "Button", "TextOrNode", "MenuAction"]
               }
             }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["client/**/*.ios.tsx"],
+      "linter": {
+        "rules": {
+          "a11y": {
+            "useValidAriaRole": { "level": "error", "options": { "ignoreNonDom": true } }
           }
         }
       }

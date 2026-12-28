@@ -1,48 +1,21 @@
 import { Activity, Search, X } from "lucide-react-native";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Pressable, StyleSheet, TextInput, View } from "react-native";
-import type { ActivityCategory, ActivityEntry } from "../../server/types.js";
-import { hubApi } from "../api";
-import { useDebounced } from "../hooks/useDebounced";
+import type { ActivityEntry } from "../../server/types.js";
+import { ACTIVITY_FILTERS, type ActivityFilter, useActivity } from "../hooks/useActivity";
 import { useLayout } from "../hooks/useLayout";
-import { usePolling } from "../hooks/usePolling";
-import { type ActivityQuery, describeSource, filterActivity } from "../lib/activity";
+import { describeSource } from "../lib/activity";
 import { formatTimeAgo } from "../lib/format";
-import { metrics, useTheme } from "../theme";
+import { metrics, separatorWidth, useTheme } from "../theme";
 import { Badge } from "./Badge";
 import { Button } from "./Button";
 import { Card } from "./Card";
-import { ChipGroup, type ChipOption } from "./ChipGroup";
+import { ChipGroup } from "./ChipGroup";
+import { Icon } from "./Icon";
 import { CardSkeleton } from "./Skeleton";
 import { Text } from "./Text";
 
-const POLL_MS = 30_000;
-const SEARCH_DEBOUNCE_MS = 350;
 const INITIAL_VISIBLE = 8;
-
-type Filter = "all" | ActivityCategory;
-
-const FILTERS: ChipOption<Filter>[] = [
-  { value: "all", label: "All" },
-  { value: "home", label: "Home" },
-  { value: "security", label: "Security" },
-  { value: "system", label: "System" },
-  { value: "notify", label: "Notify" },
-];
-
-function useActivity({ q, category }: ActivityQuery) {
-  const fetcher = useMemo(
-    () => (q || category ? () => hubApi.getActivity({ q, category }) : hubApi.getActivity),
-    [q, category],
-  );
-  const { data, error } = usePolling(fetcher, POLL_MS, { topic: "activity" });
-  const recent = usePolling(hubApi.getActivity, POLL_MS, { enabled: false }).data;
-  return {
-    events: data?.events ?? filterActivity(recent?.events ?? [], { q, category }),
-    isLoading: !data && !error,
-    error,
-  };
-}
 
 function SearchField({ value, onChange }: { value: string; onChange(value: string): void }) {
   const { colors } = useTheme();
@@ -60,7 +33,7 @@ function SearchField({ value, onChange }: { value: string; onChange(value: strin
         },
       ]}
     >
-      <Search size={15} color={colors.muted} />
+      <Icon icon={Search} size={15} color={colors.muted} />
       <TextInput
         aria-label="Search activity"
         placeholder="Search activity…"
@@ -83,7 +56,7 @@ function SearchField({ value, onChange }: { value: string; onChange(value: strin
           onPress={() => onChange("")}
           style={[styles.clear, { width: height }]}
         >
-          <X size={15} color={colors.muted} />
+          <Icon icon={X} size={15} color={colors.muted} />
         </Pressable>
       )}
     </View>
@@ -93,7 +66,12 @@ function SearchField({ value, onChange }: { value: string; onChange(value: strin
 function ActivityRow({ entry, isFirst }: { entry: ActivityEntry; isFirst: boolean }) {
   const { colors } = useTheme();
   return (
-    <View style={[styles.row, { borderColor: colors.border, borderTopWidth: isFirst ? 0 : 1 }]}>
+    <View
+      style={[
+        styles.row,
+        { borderColor: colors.border, borderTopWidth: isFirst ? 0 : separatorWidth },
+      ]}
+    >
       <View aria-hidden style={[styles.dot, { backgroundColor: colors[entry.tone] }]} />
       <View style={styles.main}>
         <Text size={13.5} weight="500">
@@ -111,17 +89,11 @@ function ActivityRow({ entry, isFirst }: { entry: ActivityEntry; isFirst: boolea
 }
 
 export function ActivityCard() {
-  const [filter, setFilter] = useState<Filter>("all");
+  const [filter, setFilter] = useState<ActivityFilter>("all");
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState(false);
 
-  const typed = search.trim();
-  const settled = useDebounced(typed, SEARCH_DEBOUNCE_MS);
-  const q = typed && settled;
-  const { events, isLoading, error } = useActivity({
-    q: q || undefined,
-    category: filter === "all" ? undefined : filter,
-  });
+  const { events, isLoading, error, q } = useActivity(search, filter);
   const visible = expanded ? events : events.slice(0, INITIAL_VISIBLE);
   const kind = filter === "all" ? "" : `${filter} `;
 
@@ -147,7 +119,7 @@ export function ActivityCard() {
       />
       <ChipGroup
         label="Filter activity by category"
-        options={FILTERS}
+        options={ACTIVITY_FILTERS}
         value={filter}
         onChange={(value) => {
           setFilter(value);

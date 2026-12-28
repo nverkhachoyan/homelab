@@ -11,6 +11,8 @@ import { metrics, type ThemePreference, useTheme } from "../theme";
 import { AccountMenu } from "./AccountMenu";
 import { Badge } from "./Badge";
 import { Button } from "./Button";
+import { Icon } from "./Icon";
+import { ProblemBadges } from "./ProblemBadges";
 import { Text } from "./Text";
 
 const THEME_BUTTONS = {
@@ -25,7 +27,6 @@ interface HeaderProps {
   paddingRight: number;
 }
 
-/** Shows only what needs attention. The System page lists every connection. */
 export function Header({ title, paddingLeft, paddingRight }: HeaderProps) {
   const { colors, preference, cycleTheme } = useTheme();
   const { isWide } = useLayout();
@@ -36,22 +37,6 @@ export function Header({ title, paddingLeft, paddingRight }: HeaderProps) {
   const { state } = useAuth();
   const signedIn = state.status === "signed-in" ? state : null;
   const user = status?.user ?? signedIn?.user;
-
-  const pills = (status?.plugins ?? []).flatMap(({ id, pill }) =>
-    pill && (pill.tone === "warn" || pill.tone === "err") ? [{ id, ...pill }] : [],
-  );
-  const mqttOffline = status?.mqttConnected === false;
-  const problems = (error || mqttOffline || pills.length > 0) && (
-    <View style={[styles.badges, !isWide && styles.badgeRow]}>
-      {error && <Badge tone="err">Hub unreachable</Badge>}
-      {mqttOffline && <Badge tone="err">MQTT offline</Badge>}
-      {pills.map(({ id, tone, text }) => (
-        <Badge key={id} tone={tone}>
-          {text}
-        </Badge>
-      ))}
-    </View>
-  );
 
   return (
     <View style={{ paddingTop: insets.top, borderBottomWidth: 1, borderColor: colors.border }}>
@@ -69,11 +54,11 @@ export function Header({ title, paddingLeft, paddingRight }: HeaderProps) {
               {title}
             </Text>
             {!status && !error && <Badge tone="muted">Connecting…</Badge>}
-            {isWide && problems}
+            {isWide && <ProblemBadges />}
             {status?.quietHours.active && (
               <View role="img" aria-label="Quiet hours">
                 <Badge tone="muted">
-                  <Moon size={12} color={colors.muted} />
+                  <Icon icon={Moon} size={12} color={colors.muted} />
                   {isWide && "Quiet hours"}
                 </Badge>
               </View>
@@ -91,7 +76,7 @@ export function Header({ title, paddingLeft, paddingRight }: HeaderProps) {
             {user && <AccountMenu user={user} oidcEnabled={signedIn?.oidcEnabled ?? false} />}
           </View>
         </View>
-        {!isWide && problems}
+        {!isWide && <ProblemBadges style={styles.badgeRow} />}
       </View>
     </View>
   );
@@ -108,7 +93,6 @@ const styles = StyleSheet.create({
   },
   lead: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10 },
   title: { flexShrink: 1, letterSpacing: -0.36 },
-  badges: { flexShrink: 1, flexDirection: "row", flexWrap: "wrap", gap: 6 },
   badgeRow: { paddingBottom: 10 },
   actions: { flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 4 },
 });

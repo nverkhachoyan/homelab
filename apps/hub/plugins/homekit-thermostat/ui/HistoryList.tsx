@@ -4,7 +4,9 @@ import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import {
   formatRunTime,
   formatWhen,
+  Icon,
   metrics,
+  separatorWidth,
   Text,
   usePolling,
   useTheme,
@@ -74,7 +76,6 @@ function EventList() {
 export function HistoryList() {
   const { colors } = useTheme();
   const [open, setOpen] = useState(false);
-  const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <View>
       <Pressable
@@ -83,7 +84,7 @@ export function HistoryList() {
         onPress={() => setOpen((current) => !current)}
         style={styles.toggle}
       >
-        <Chevron size={14} color={colors.muted} />
+        <Icon icon={open ? ChevronDown : ChevronRight} size={14} color={colors.muted} />
         <Text color="muted" size={13}>
           Thermostat history
         </Text>
@@ -96,7 +97,7 @@ export function HistoryList() {
 const styles = StyleSheet.create({
   toggle: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: metrics.touchTarget },
   list: { maxHeight: 280, flexGrow: 0 },
-  row: { flexDirection: "row", gap: 10, paddingVertical: 8, borderTopWidth: 1 },
+  row: { flexDirection: "row", gap: 10, paddingVertical: 8, borderTopWidth: separatorWidth },
   time: { width: 104, lineHeight: 18, fontVariant: ["tabular-nums"] },
   event: { flex: 1, minWidth: 0, gap: 1 },
 });

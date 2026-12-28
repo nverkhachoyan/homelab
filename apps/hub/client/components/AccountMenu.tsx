@@ -8,20 +8,21 @@ import {
   Trash2,
   User,
 } from "lucide-react-native";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { AuthSessionSummary, AuthUser } from "../../server/types.js";
-import { authApi } from "../api";
 import { useAuth } from "../auth/AuthProvider";
 import { useHover } from "../hooks/useHover";
 import { useLayout } from "../hooks/useLayout";
+import { useSessions } from "../hooks/useSessions";
 import { withAlpha } from "../lib/color";
 import { errorMessage, formatTimeAgo, initialsFor } from "../lib/format";
 import { sectionHref } from "../sections";
 import { metrics, useTheme } from "../theme";
 import { Badge } from "./Badge";
 import { Button } from "./Button";
+import { Icon } from "./Icon";
 import { ErrorNotice } from "./Notice";
 import { Text } from "./Text";
 
@@ -33,11 +34,11 @@ interface SessionRowProps {
 
 function SessionRow({ session, busy, onRevoke }: SessionRowProps) {
   const { colors } = useTheme();
-  const Icon = session.kind === "bearer" ? Smartphone : Laptop;
+  const icon = session.kind === "bearer" ? Smartphone : Laptop;
   const name = session.deviceName ?? "Browser";
   return (
     <View style={[styles.session, { backgroundColor: colors.surface2 }]}>
-      <Icon size={16} color={colors.muted} />
+      <Icon icon={icon} size={16} color={colors.muted} />
       <View style={styles.identity}>
         <Text size={13} weight="500" numberOfLines={1}>
           {name}
@@ -63,43 +64,7 @@ function SessionRow({ session, busy, onRevoke }: SessionRowProps) {
 }
 
 function ActiveDevices({ onError }: { onError(message: string | null): void }) {
-  const { forgetSession } = useAuth();
-  const [sessions, setSessions] = useState<AuthSessionSummary[] | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    authApi
-      .listSessions()
-      .then((res) => {
-        if (active) setSessions(res.sessions);
-      })
-      .catch((err: unknown) => {
-        if (!active) return;
-        setSessions([]);
-        onError(errorMessage(err, "Could not load your devices"));
-      });
-    return () => {
-      active = false;
-    };
-  }, [onError]);
-
-  const revoke = async (session: AuthSessionSummary) => {
-    setBusyId(session.id);
-    onError(null);
-    try {
-      await authApi.revokeSession(session.id);
-      if (session.current) {
-        await forgetSession();
-        return;
-      }
-      setSessions((prev) => prev?.filter(({ id }) => id !== session.id) ?? null);
-    } catch (err) {
-      onError(errorMessage(err, "Could not revoke session"));
-    } finally {
-      setBusyId(null);
-    }
-  };
+  const { sessions, busyId, revoke } = useSessions(onError);
 
   return (
     <View style={styles.devices}>
@@ -176,11 +141,11 @@ function AccountPanel({ user, oidcEnabled, onClose }: AccountMenuProps & { onClo
             { backgroundColor: hovered ? withAlpha(colors.accent, 0.2) : colors.accentSoft },
           ]}
         >
-          <Shield size={16} color={colors.accent} />
+          <Icon icon={Shield} size={16} color={colors.accent} />
           <Text color="accent" size={13.5} weight="500" style={styles.identity}>
             Admin & family access
           </Text>
-          <ChevronRight size={16} color={colors.accent} />
+          <Icon icon={ChevronRight} size={16} color={colors.accent} />
         </Pressable>
       )}
 
@@ -237,7 +202,7 @@ export function AccountMenu({ user, oidcEnabled }: AccountMenuProps) {
               {initials}
             </Text>
           ) : (
-            <User size={16} color={colors.accent} />
+            <Icon icon={User} size={16} color={colors.accent} />
           )}
         </View>
       </Pressable>

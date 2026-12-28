@@ -8,6 +8,7 @@ import {
   ChipGroup,
   type ChipOption,
   formatTimeAgo,
+  Icon,
   metrics,
   Text,
   useTheme,
@@ -54,7 +55,7 @@ function EventCard({ event, cameraName, onOpen }: EventCardProps) {
             style={StyleSheet.absoluteFill}
           />
         ) : (
-          <Camera size={18} color={colors.muted} />
+          <Icon icon={Camera} size={18} color={colors.muted} />
         )}
       </View>
       <View style={styles.main}>

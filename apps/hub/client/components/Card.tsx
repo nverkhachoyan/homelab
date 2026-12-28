@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 import { mix } from "../lib/color";
 import { metrics, useTheme } from "../theme";
+import { Icon } from "./Icon";
 import { Text } from "./Text";
 
 export interface CardProps {
@@ -15,7 +16,7 @@ export interface CardProps {
   children?: ReactNode;
 }
 
-export function Card({ icon: Icon, title, titleBadge, action, error, tone, children }: CardProps) {
+export function Card({ icon, title, titleBadge, action, error, tone, children }: CardProps) {
   const { colors } = useTheme();
   return (
     <View
@@ -31,7 +32,7 @@ export function Card({ icon: Icon, title, titleBadge, action, error, tone, child
     >
       <View style={styles.header}>
         <View style={styles.title}>
-          <Icon size={17} color={colors.muted} />
+          <Icon icon={icon} size={17} color={colors.muted} />
           <Text role="heading" aria-level={2} weight="600" style={styles.titleText}>
             {title}
           </Text>
@@ -41,7 +42,7 @@ export function Card({ icon: Icon, title, titleBadge, action, error, tone, child
       </View>
       {error ? (
         <View role="alert" style={[styles.error, { backgroundColor: colors.errSoft }]}>
-          <TriangleAlert size={13} color={colors.err} />
+          <Icon icon={TriangleAlert} size={13} color={colors.err} />
           <Text color="err" size={13} style={styles.errorText}>
             Could not update: {error}
           </Text>

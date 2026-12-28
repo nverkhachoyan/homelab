@@ -49,3 +49,29 @@ export function filterActivity(
       `${entry.title}\n${entry.detail ?? ""}`.toLowerCase().includes(needle),
   );
 }
+
+export interface ActivityDay {
+  title: string;
+  data: ActivityEntry[];
+}
+
+/** Groups events, which arrive newest first, under the local day they happened on. */
+export function groupByDay(events: ActivityEntry[], now: Date): ActivityDay[] {
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const days: ActivityDay[] = [];
+  for (const entry of events) {
+    const date = new Date(entry.timestamp);
+    const key = date.toDateString();
+    const title =
+      key === now.toDateString()
+        ? "Today"
+        : key === yesterday.toDateString()
+          ? "Yesterday"
+          : date.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+    const last = days.at(-1);
+    if (last?.title === title) last.data.push(entry);
+    else days.push({ title, data: [entry] });
+  }
+  return days;
+}

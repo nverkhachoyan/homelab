@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ActivityEntry } from "../../server/types.js";
-import { activityPath, describeSource, filterActivity } from "../lib/activity.ts";
+import { activityPath, describeSource, filterActivity, groupByDay } from "../lib/activity.ts";
 
 const entry = (id: string, changes: Partial<ActivityEntry>): ActivityEntry => ({
   id,
@@ -37,4 +37,25 @@ test("local filtering matches category, title and detail", () => {
 test("sources use friendly names", () => {
   assert.equal(describeSource(entry("a", { source: "sunpower" })), "Solar");
   assert.equal(describeSource(entry("a", { source: "new", detail: "x" })), "new · x");
+});
+
+test("activity is grouped under the local day it happened on", () => {
+  const at = (day: number, hour: number) => new Date(2026, 11, day, hour).toISOString();
+  const days = groupByDay(
+    [
+      entry("a", { timestamp: at(27, 9) }),
+      entry("b", { timestamp: at(27, 0) }),
+      entry("c", { timestamp: at(26, 23) }),
+      entry("d", { timestamp: at(20, 12) }),
+    ],
+    new Date(2026, 11, 27, 10),
+  );
+  assert.deepEqual(
+    days.map(({ data }) => data.map(({ id }) => id)),
+    [["a", "b"], ["c"], ["d"]],
+  );
+  assert.deepEqual(
+    days.slice(0, 2).map(({ title }) => title),
+    ["Today", "Yesterday"],
+  );
 });

@@ -2,6 +2,7 @@ import type { LucideIcon } from "lucide-react-native";
 import { StyleSheet, View } from "react-native";
 import type { SectionHealth } from "../lib/shell";
 import { useTheme } from "../theme";
+import { Icon } from "./Icon";
 
 interface SectionIconProps {
   icon: LucideIcon;
@@ -10,11 +11,11 @@ interface SectionIconProps {
   health?: SectionHealth;
 }
 
-export function SectionIcon({ icon: Icon, color, size = 18, health }: SectionIconProps) {
+export function SectionIcon({ icon, color, size = 18, health }: SectionIconProps) {
   const { colors } = useTheme();
   return (
     <View>
-      <Icon size={size} color={color} />
+      <Icon icon={icon} size={size} color={color} />
       {health && (
         <View
           role="img"

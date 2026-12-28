@@ -9,6 +9,7 @@ import { DEFAULT_HUB_URL, normalizeHubUrl } from "../lib/auth";
 import { errorMessage } from "../lib/format";
 import { metrics, useTheme } from "../theme";
 import { Button } from "./Button";
+import { Icon } from "./Icon";
 import { ErrorNotice } from "./Notice";
 import { Text } from "./Text";
 
@@ -145,7 +146,7 @@ export function LoginScreen({ oidcEnabled, unreachable }: LoginScreenProps) {
       >
         <View style={styles.brand}>
           <View style={[styles.logo, { backgroundColor: colors.accentStrong }]}>
-            <Activity size={20} color="#ffffff" />
+            <Icon icon={Activity} size={20} color="#ffffff" />
           </View>
           <View style={styles.brandText}>
             <Text role="heading" aria-level={1} size={18} weight="600">

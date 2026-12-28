@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, View } from "react-native";
 import { useLayout } from "../hooks/useLayout";
 import { pressOnSpace } from "../lib/spaceKey";
 import { metrics, useTheme } from "../theme";
+import { Icon } from "./Icon";
 import { Text } from "./Text";
 
 export interface SegmentedOption<T extends string | number> {
@@ -41,7 +42,7 @@ export function SegmentedControl<T extends string | number>({
         },
       ]}
     >
-      {options.map(({ value: option, label: text, icon: Icon }) => {
+      {options.map(({ value: option, label: text, icon }) => {
         const selected = option === value;
         const select = () => {
           if (!disabled && !selected) onChange(option);
@@ -61,7 +62,7 @@ export function SegmentedControl<T extends string | number>({
               selected && { backgroundColor: colors.accentStrong },
             ]}
           >
-            {Icon && <Icon size={14} color={selected ? "#ffffff" : colors.muted} />}
+            {icon && <Icon icon={icon} size={14} color={selected ? "#ffffff" : colors.muted} />}
             <Text
               color="muted"
               size={13}

@@ -7,6 +7,7 @@ import { useHover } from "../hooks/useHover";
 import type { SectionHealth } from "../lib/shell";
 import { type Section, type SectionId, sectionHref } from "../sections";
 import { metrics, useTheme } from "../theme";
+import { Icon } from "./Icon";
 import { SectionIcon } from "./SectionIcon";
 import { Text } from "./Text";
 
@@ -77,7 +78,7 @@ function ServiceLink({ label, url }: HubLink) {
         <Text color={hovered ? "text" : "muted"} size={13} weight="500">
           {label}
         </Text>
-        <ExternalLink size={12} color={hovered ? colors.text : colors.muted} />
+        <Icon icon={ExternalLink} size={12} color={hovered ? colors.text : colors.muted} />
       </Pressable>
     </Link>
   );
@@ -110,7 +111,7 @@ export function Sidebar({ title, sections, current, health, links }: SidebarProp
     >
       <View style={[styles.brand, { borderColor: colors.border }]}>
         <View style={[styles.logo, { backgroundColor: colors.accentStrong }]}>
-          <Activity size={15} color="#ffffff" />
+          <Icon icon={Activity} size={15} color="#ffffff" />
         </View>
         <Text weight="600" numberOfLines={1} style={styles.title}>
           {title}

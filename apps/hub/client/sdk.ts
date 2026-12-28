@@ -6,6 +6,7 @@ export { Button, type ButtonProps, type ButtonSize, type ButtonVariant } from ".
 export { Card, type CardProps } from "./components/Card";
 export { ChipGroup, type ChipGroupProps, type ChipOption } from "./components/ChipGroup";
 export { Columns } from "./components/Columns";
+export { Icon, type IconProps } from "./components/Icon";
 export { InlineMeters, List, ListRow, type ListRowProps } from "./components/List";
 export { InlineMeter, Meter, type MeterTone } from "./components/Meter";
 export {
@@ -19,7 +20,7 @@ export { Subsection } from "./components/Subsection";
 export { Switch } from "./components/Switch";
 export { Text, TextOrNode, type TextProps } from "./components/Text";
 export { TextField, type TextFieldProps } from "./components/TextField";
-export { Tile, type TileProps, TileSectionContext } from "./components/Tile";
+export { Tile, type TileProps } from "./components/Tile";
 export { type ShowToast, type ToastKind, ToastProvider, useToast } from "./components/Toast";
 export { useAction } from "./hooks/useAction";
 export { HubContext, useCanControl, useHub } from "./hooks/useHub";
@@ -35,11 +36,13 @@ export {
   useRefreshAll,
 } from "./hooks/usePolling";
 export * from "./lib/format";
+export { haptics } from "./lib/haptics";
 export type { PluginUi } from "./plugin";
 export { SECTIONS, type Section, type SectionId, sectionHref } from "./sections";
 export {
   type ColorScheme,
   metrics,
+  separatorWidth,
   type Theme,
   type ThemeColors,
   type ThemePreference,

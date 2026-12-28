@@ -3,6 +3,7 @@ import {
   Badge,
   Card,
   CardSkeleton,
+  Icon,
   type PluginUi,
   Tile,
   usePolling,
@@ -22,7 +23,7 @@ function HvacBadge({ thermostat }: { thermostat: ThermostatStatus }) {
   if (thermostat.action === "heating") {
     return (
       <Badge tone="warn">
-        <Flame size={11} color={colors.warn} />
+        <Icon icon={Flame} size={11} color={colors.warn} />
         Heating
       </Badge>
     );
@@ -30,7 +31,7 @@ function HvacBadge({ thermostat }: { thermostat: ThermostatStatus }) {
   if (thermostat.action === "cooling") {
     return (
       <Badge tone="accent">
-        <Snowflake size={11} color={colors.accent} />
+        <Icon icon={Snowflake} size={11} color={colors.accent} />
         Cooling
       </Badge>
     );

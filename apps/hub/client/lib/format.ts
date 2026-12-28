@@ -28,9 +28,13 @@ export function formatRunTime(seconds: number): string {
   return seconds < 60 ? `${seconds}s` : formatUptime(seconds);
 }
 
+export function formatTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
 export function formatWhen(iso: string): string {
   const date = new Date(iso);
-  const time = date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const time = formatTime(iso);
   if (date.toDateString() === new Date().toDateString()) return time;
   return `${date.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
 }
