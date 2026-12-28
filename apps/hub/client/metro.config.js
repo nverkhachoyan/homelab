@@ -1,3 +1,4 @@
+const http = require("node:http");
 const path = require("node:path");
 const { getDefaultConfig } = require("expo/metro-config");
 
@@ -38,6 +39,27 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
     );
   }
   return context.resolveRequest(context, moduleName, platform);
+};
+
+// The web app calls the hub on its own origin, so `pnpm web` passes those calls on.
+const hubUrl = new URL(process.env.HUB_URL ?? "http://127.0.0.1:8080");
+
+config.server.enhanceMiddleware = (middleware) => (req, res, next) => {
+  if (!/^\/(?:api|speak|announce)(?:[/?]|$)/.test(req.url)) return middleware(req, res, next);
+  const upstream = http.request(
+    new URL(req.url, hubUrl),
+    { method: req.method, headers: req.headers },
+    (answer) => {
+      res.writeHead(answer.statusCode, answer.headers);
+      answer.pipe(res);
+    },
+  );
+  upstream.on("error", () => {
+    if (!res.headersSent) res.writeHead(502, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: `Could not reach the hub at ${hubUrl.origin}` }));
+  });
+  res.on("close", () => upstream.destroy());
+  req.pipe(upstream);
 };
 
 module.exports = config;

@@ -10,7 +10,9 @@ import { type AuthMethod, checkCookieCsrf, createAuthenticator, hasScope } from 
 import { createAuthRoutes } from "./auth-routes.js";
 import type { AuthScope, HubConfig } from "./config.js";
 import type { AuthStore } from "./db/auth-store.js";
+import type { PushTokenStore } from "./db/push-token-store.js";
 import type { EventBus, HubEvents } from "./events.js";
+import { EXPO_PUSH_TOKEN } from "./expo-push.js";
 import { errorResponse, readBody } from "./http.js";
 import { createActivityTools } from "./mcp/activity-tools.js";
 import { createMcpRoutes } from "./mcp/routes.js";
@@ -33,6 +35,14 @@ const notifySchema = z.object({
   device: z.string().optional(),
 });
 
+const pushTokenSchema = z.object({
+  token: z.string().max(256).regex(EXPO_PUSH_TOKEN, "not an Expo push token"),
+  platform: z.enum(["ios", "android"]),
+  deviceName: z.string().trim().min(1).max(120).optional(),
+});
+
+const deletePushTokenSchema = z.object({ token: z.string().min(1).max(256) });
+
 interface AppVariables {
   userEmail?: string;
   user?: AuthUser;
@@ -50,6 +60,7 @@ interface AppOptions {
   authStore?: AuthStore;
   oidcClient?: OidcClient;
   permissions?: PermissionManager;
+  pushTokens?: PushTokenStore;
   isMqttConnected(): boolean | null;
   isShuttingDown?(): boolean;
   systemAlerts?(): HubAlert[];
@@ -83,6 +94,7 @@ export function createApp({
   authStore,
   oidcClient,
   permissions,
+  pushTokens,
   isMqttConnected,
   isShuttingDown,
   systemAlerts,
@@ -149,9 +161,22 @@ export function createApp({
     app.use("/mcp", requireAuth);
   }
 
+  const isReadOnlyPost = (method: string, requestPath: string) =>
+    method === "POST" &&
+    host.plugins.some(({ id, parts }) => {
+      const prefix = `/api/plugins/${id}`;
+      return (
+        requestPath.startsWith(`${prefix}/`) &&
+        parts.readOnlyPosts?.some((pattern) => pattern.test(requestPath.slice(prefix.length)))
+      );
+    });
+
   app.use("/api/*", async (c, next) => {
+    const { method, path: requestPath } = c.req;
     const required: AuthScope =
-      c.req.method === "GET" || c.req.method === "HEAD" ? "read" : "control";
+      method === "GET" || method === "HEAD" || isReadOnlyPost(method, requestPath)
+        ? "read"
+        : "control";
     if (!hasScope(c.get("scopes"), required)) {
       console.warn(`[http] rejected insufficient scope for ${c.req.method} ${c.req.path}`);
       return c.json({ error: "forbidden" }, 403);
@@ -197,6 +222,27 @@ export function createApp({
       oidcIssuer: config.oidc?.issuer,
     }),
   );
+
+  app.post("/api/devices/push-token", async (c) => {
+    const user = c.get("user");
+    const sessionId = c.get("sessionId");
+    if (!pushTokens || !user || !sessionId) {
+      return c.json({ error: "push notifications need a signed-in user session" }, 400);
+    }
+    const body = await readBody(c, pushTokenSchema);
+    await pushTokens.upsertToken({ ...body, userId: user.id, sessionId });
+    return c.json({ ok: true });
+  });
+
+  app.delete("/api/devices/push-token", async (c) => {
+    const user = c.get("user");
+    if (!pushTokens || !user || !c.get("sessionId")) {
+      return c.json({ error: "push notifications need a signed-in user session" }, 400);
+    }
+    const token = c.req.query("token") || (await readBody(c, deletePushTokenSchema)).token;
+    await pushTokens.deleteToken(token, user.id);
+    return c.json({ ok: true });
+  });
 
   app.get("/api/notifications", async (c) => {
     const rawLimit = c.req.query("limit");
@@ -288,7 +334,10 @@ export function createApp({
 
   for (const { id, parts } of host.plugins) {
     app.use(`/api/plugins/${id}/*`, async (c, next) => {
-      const required = SAFE_METHODS.has(c.req.method) ? "read" : "control";
+      const required =
+        SAFE_METHODS.has(c.req.method) || isReadOnlyPost(c.req.method, c.req.path)
+          ? "read"
+          : "control";
       if (!perms.canAccessPlugin(getPrincipal(c), id, required)) {
         console.warn(
           `[http] rejected plugin ${id} ${required} access for ${c.req.method} ${c.req.path}`,
@@ -310,6 +359,8 @@ export function createApp({
     if (!oidcEnabled) app.use("/*", requireScope("read"));
     app.get("/", (c) => c.html(indexHtml));
     app.use("/*", serveStatic({ root: path.relative(process.cwd(), webDir) || "." }));
+    // The page's HTML under a script's address could end up in a CDN's cache.
+    app.get("/_expo/*", (c) => c.text("not found", 404));
     app.get("*", (c) => c.html(indexHtml));
   }
   return app;

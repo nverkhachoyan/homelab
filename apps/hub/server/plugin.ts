@@ -8,6 +8,7 @@ import type { MqttClient } from "./mqtt.js";
 import type { Store } from "./store.js";
 import type {
   ActivityInput,
+  MobilePushRequest,
   NotifyMode,
   NotifyRequest,
   NotifyResponse,
@@ -23,6 +24,8 @@ export interface PluginContext<Settings> {
   db?: SqlExecutor;
   every(intervalMs: number, task: () => unknown): void;
   notify(request: NotifyRequest): Promise<NotifyResponse>;
+  /** Sends to the phones of users who may view this plugin. Never rejects. */
+  pushToEligible(request: MobilePushRequest): Promise<void>;
   recordActivity(entry: ActivityInput): void;
   inQuietHours(): boolean;
 }
@@ -34,6 +37,8 @@ export interface Speaker {
 
 export interface PluginParts {
   routes?(app: Hono): void;
+  /** Paths below the plugin's own whose POST changes nothing, so viewing access is enough. */
+  readOnlyPosts?: RegExp[];
   alerts?(): string[];
   pill?(): StatusPill;
   speaker?: Speaker;

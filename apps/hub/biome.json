@@ -11,6 +11,9 @@
   },
   "linter": {
     "enabled": true,
+    "domains": {
+      "react": "recommended"
+    },
     "rules": {
       "preset": "recommended"
     }
@@ -23,7 +26,9 @@
           "correctness": {
             "noReactNativeRawText": {
               "level": "error",
-              "options": { "skip": ["Badge", "Button", "TextOrNode"] }
+              "options": {
+                "skip": ["Badge", "Button", "TextOrNode"]
+              }
             }
           }
         }

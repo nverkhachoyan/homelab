@@ -13,6 +13,7 @@ export { createMemoryStore, type Store } from "./store.js";
 export type {
   ActivityCategory,
   ActivityInput,
+  MobilePushRequest,
   NotifyMode,
   NotifyRequest,
   StatusPill,

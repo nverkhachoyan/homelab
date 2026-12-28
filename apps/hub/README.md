@@ -11,10 +11,8 @@ It is meant for people who are happy to edit a config file and a bit of TypeScri
 |---|---|
 | `server/` | The core. It knows nothing about specific devices. |
 | `server/sdk.ts` | Everything a plugin's server side can use. |
-| `web/` | The dashboard shell: sections, header, alerts, shared components and hooks. |
-| `web/sdk.ts` | Everything a plugin's cards can use. |
-| `client/` | The Expo app (web, iOS, Android) that will replace `web/`. Not served by the hub yet. |
-| `client/sdk.ts` | Everything a plugin's `ui.tsx` can use in the Expo app. |
+| `client/` | The Expo app for web, iOS and Android: sections, header, alerts, shared components and hooks. |
+| `client/sdk.ts` | Everything a plugin's cards can use. |
 | `plugins/<id>/` | One integration: device code, cards, types and tests. |
 | `hub.example.yaml` | A starting point for your `hub.yaml`. |
 
@@ -26,6 +24,8 @@ cp hub.example.yaml hub.yaml          # then edit it
 pnpm build
 HUB_API_TOKEN=change-me MQTT_PASSWORD=... JELLYFIN_API_KEY=... pnpm start
 ```
+
+`pnpm build` compiles the server and exports the web app to `dist/web`, which the hub serves.
 
 `HUB_CONFIG` points to a config file elsewhere. In the container image it is `/etc/hub/hub.yaml`:
 
@@ -54,8 +54,41 @@ one of:
 - **Cloudflare Access** (optional / transitional): verified via `Cf-Access-Jwt-Assertion`.
 
 For local work, `DEV_BYPASS_AUTH=true pnpm start` turns auth off (and uses a dev-safe MQTT
-`clientId`, also overridable via `MQTT_CLIENT_ID`), and `pnpm dev:web` serves the dashboard with
-live reload.
+`clientId`, also overridable via `MQTT_CLIENT_ID`), and `pnpm dev:web` serves the web app with live
+reload. It passes API calls on to the hub at `HUB_URL` (default `http://127.0.0.1:8080`).
+
+## Mobile app
+
+The app in `client/` is built with [EAS](https://docs.expo.dev/build/introduction/). Run these in
+`client/`:
+
+```sh
+pnpm dlx eas-cli login
+pnpm dlx eas-cli build --profile development --platform ios   # with the developer menu
+pnpm dlx eas-cli build --profile preview --platform ios       # for registered devices
+pnpm dlx eas-cli build --profile production --platform ios --auto-submit   # TestFlight
+```
+
+`production` raises the build number by itself. Android needs a Firebase key in EAS before it can
+receive notifications.
+
+### Push notifications
+
+The app asks for permission after sign-in and registers its Expo push token with the hub. This needs
+`database:` and `oidc:`, and a real device with a build from above, not Expo Go.
+
+| Notification | Who gets it | Quiet hours |
+|---|---|---|
+| New dashboard alerts | Admins | Sent anyway |
+| Doorbell rings | Users who may view `frigate` | Sent anyway |
+| People seen by a camera | Users who may view `frigate` | Held back |
+
+They are sent through Expo's push service, alongside `push:`. Expo sees their text, camera names and
+event ids, but no images. Set `EXPO_ACCESS_TOKEN` if the Expo project requires one. Signing out,
+revoking a session or disabling a user stops them for that device.
+
+- `POST /api/devices/push-token` takes `{ token, platform: "ios" | "android", deviceName? }`.
+- `DELETE /api/devices/push-token` takes `{ token }` or `?token=`, and removes only your own devices.
 
 ## Settings
 
@@ -110,17 +143,21 @@ need access to the hub.
 - Frigate makes clips while sending them and ignores `Range`, so they may not be seekable. The
   timeline of an event is, and iOS starts with it.
 
+- `POST /api/plugins/frigate/cameras/<name>/webrtc` passes a WebRTC offer to go2rtc and returns its
+  answer. Send the SDP as `application/sdp` or as JSON `{ "sdp": "..." }`. Viewing access is enough.
+  The video itself goes straight from Frigate to the viewer, so port 8555 must be reachable. The app
+  does not use this yet.
+
 ## Write a plugin
 
 Create `plugins/<id>/` and list `<id>` in `hub.yaml`. There is nothing else to register.
 
-- `.ts` files run on the server, `.tsx` files run in the browser.
-- `ui.tsx` holds the cards for the Expo app. Its helpers go in `ui/`. Both use `client/sdk` and React
-  Native components instead of `web/sdk` and HTML.
-- Import only your own files, npm packages and the SDK for that kind of file: `server/sdk` in `.ts`,
-  `web/sdk` in `.tsx`, `client/sdk` in `ui.tsx` and `ui/`. This also applies to the files you import.
-  A test enforces this.
-- Leave out `web.tsx` if the plugin has no card.
+- `ui.tsx` holds the cards, made of React Native components. Its helpers go in `ui/`. All other files
+  run on the server.
+- Import only your own files, npm packages and the SDK for that kind of file: `client/sdk` in `ui.tsx`
+  and `ui/`, `server/sdk` everywhere else. This also applies to the files you import. A test enforces
+  this.
+- Leave out `ui.tsx` if the plugin has no card.
 
 `plugins/weather/types.ts`
 
@@ -155,11 +192,11 @@ export default definePlugin({
 });
 ```
 
-`plugins/weather/web.tsx`
+`plugins/weather/ui.tsx`
 
 ```tsx
-import { CloudSun } from "lucide-react";
-import { Card, pluginApi, Tile, usePolling, type PluginUi } from "../../web/sdk";
+import { CloudSun } from "lucide-react-native";
+import { Card, pluginApi, Text, Tile, usePolling, type PluginUi } from "../../client/sdk";
 import type { Weather } from "./types.js";
 
 const getStatus = () => pluginApi("weather").get<Weather>("status");
@@ -168,7 +205,7 @@ function WeatherCard() {
   const { data, error } = usePolling(getStatus, 60_000);
   return (
     <Card icon={CloudSun} title="Weather" error={error}>
-      <strong className="stat-value">{data?.temperature ?? "—"}°</strong>
+      <Text size={24}>{`${data?.temperature ?? "—"}°`}</Text>
     </Card>
   );
 }
@@ -187,7 +224,7 @@ export default {
 ```
 
 `section` picks the page that holds the cards: `overview`, `devices`, `cameras`, `media` or `system`.
-The list is in `web/sections.ts`, and a page without cards is hidden. `tiles` are optional summaries
+The list is in `client/sections.ts`, and a page without cards is hidden. `tiles` are optional summaries
 on the overview that lead to that page. Pass a function defined outside the component to
 `usePolling`, because the last answer is remembered for each function.
 
@@ -201,13 +238,16 @@ on the overview that lead to that page. Pass a function defined outside the comp
 | `mqtt` | `subscribe` and `publish` |
 | `events` | Send events to, and receive them from, other plugins. The list is in `server/events.ts` |
 | `notify(...)` | Speak through whichever plugin provides a speaker |
+| `pushToEligible(...)` | Push to the phones of users who may view the plugin. Quiet hours hold it back unless it is `urgent` |
 | `inQuietHours()` | Whether quiet hours are active |
 | `log` | Log lines prefixed with the plugin's id |
 
 ### What `setup` can return
 
 All of these are optional: `routes` (served under `/api/plugins/<id>/`), `alerts`, `pill` (a status on
-the System page, and in the header when it is a problem), `speaker`, `tools` (for AI agents, served at `/mcp`) and `stop`.
+the System page, and in the header when it is a problem), `speaker`, `tools` (for AI agents, served at
+`/mcp`), `stop` and `readOnlyPosts`. Requests other than `GET` need control of the plugin, except `POST`
+to a path that matches one of `readOnlyPosts`, such as `/^\/search$/`.
 
 ## Check your changes
 

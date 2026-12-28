@@ -122,6 +122,24 @@ export const MIGRATIONS: readonly Migration[] = [
         ON solar_samples (sampled_at DESC);
     `,
   },
+  {
+    version: 3,
+    name: "device_push_tokens",
+    sql: `
+      CREATE TABLE IF NOT EXISTS device_push_tokens (
+        token TEXT PRIMARY KEY,
+        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        session_id UUID NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        platform TEXT NOT NULL CHECK (platform IN ('ios', 'android')),
+        device_name TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+      CREATE INDEX IF NOT EXISTS device_push_tokens_user_id_idx ON device_push_tokens (user_id);
+      CREATE INDEX IF NOT EXISTS device_push_tokens_session_id_idx
+        ON device_push_tokens (session_id);
+    `,
+  },
 ];
 
 export async function runMigrations(

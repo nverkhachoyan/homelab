@@ -1,7 +1,8 @@
 import { definePlugin, z } from "../../server/sdk.js";
 import { FrigateFeed } from "./activity.js";
 import { FrigateClient } from "./client.js";
-import { addFrigateRoutes } from "./routes.js";
+import { EVENTS_URL, PLUGIN_URL } from "./normalize.js";
+import { addFrigateRoutes, WEBRTC_ROUTE } from "./routes.js";
 
 export default definePlugin({
   settings: z
@@ -29,6 +30,7 @@ export default definePlugin({
     mqtt,
     log,
     notify,
+    pushToEligible,
     recordActivity,
   }) {
     const changed = () => events.emit("invalidate", { topic: "frigate" });
@@ -51,6 +53,11 @@ export default definePlugin({
       },
       // An event is marked as announced only after this has finished.
       notify: (request) => notify(request).finally(changed),
+      pushToEligible,
+      snapshotUrl: ({ id, camera, label }) =>
+        url
+          ? `${EVENTS_URL}/${encodeURIComponent(id)}/snapshot`
+          : `${PLUGIN_URL}/snapshots/${encodeURIComponent(camera)}/${encodeURIComponent(label)}`,
       recordActivity,
     });
 
@@ -59,6 +66,7 @@ export default definePlugin({
       : undefined;
 
     return {
+      readOnlyPosts: [WEBRTC_ROUTE],
       routes(app) {
         app.get("/activity", (c) => c.json(feed.getActivity()));
         app.get("/snapshots/:camera/:label", (c) => {

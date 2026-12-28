@@ -1,10 +1,16 @@
 import type { ReactNode } from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { useAuth } from "../auth/AuthProvider";
+import { usePushNotifications } from "../auth/push";
 import { HubStatusProvider } from "../hooks/useHubStatus";
 import { RefreshProvider } from "../hooks/usePolling";
 import { useTheme } from "../theme";
 import { LoginScreen } from "./LoginScreen";
+
+function PushNotifications() {
+  usePushNotifications();
+  return null;
+}
 
 /** Polling and live updates start in here, so never before sign-in. */
 export function AuthGate({ children }: { children: ReactNode }) {
@@ -27,6 +33,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }
   return (
     <RefreshProvider>
+      <PushNotifications />
       <HubStatusProvider>{children}</HubStatusProvider>
     </RefreshProvider>
   );

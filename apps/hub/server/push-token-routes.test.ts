@@ -1,0 +1,109 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createApp } from "./app.js";
+import { parseConfig } from "./config.js";
+import { MemoryAuthStore } from "./db/auth-store.js";
+import { MemoryPushTokenStore } from "./db/push-token-store.js";
+import { EventBus } from "./events.js";
+import { Notifier } from "./notifier.js";
+import { PluginHost } from "./plugin-host.js";
+import { createMemoryStore } from "./store.js";
+
+const URL_PATH = "/api/devices/push-token";
+const TOKEN = "ExponentPushToken[phone]";
+
+async function setup({ withStore = true } = {}) {
+  const { hub: config } = parseConfig("apiToken: secret");
+  const authStore = new MemoryAuthStore();
+  const pushTokens = new MemoryPushTokenStore(authStore);
+  const notifier = new Notifier("");
+  const host = new PluginHost({
+    events: new EventBus(),
+    mqtt: null,
+    store: () => createMemoryStore(),
+    notify: (request) => notifier.send(request),
+    inQuietHours: () => false,
+  });
+  const app = createApp({
+    config,
+    host,
+    notifier,
+    authStore,
+    pushTokens: withStore ? pushTokens : undefined,
+    isMqttConnected: () => null,
+    webDir: "/nonexistent",
+  });
+  const signIn = async (name: string) => {
+    const user = await authStore.upsertUserFromOidc({ sub: name, name, role: "member" });
+    const session = { userId: user.id, kind: "bearer", ttlMs: 60_000 } as const;
+    return { userId: user.id, bearer: (await authStore.createSession(session)).token };
+  };
+  const send = (method: string, bearer: string | null, body?: unknown, query = "") =>
+    app.request(`${URL_PATH}${query}`, {
+      method,
+      headers: bearer ? { authorization: `Bearer ${bearer}` } : {},
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  const owners = async () =>
+    (await pushTokens.listActiveRecipients()).map(({ token, userId }) => [token, userId]);
+  return { signIn, send, owners };
+}
+
+test("registering a device needs a user session and storage", async () => {
+  const { send, signIn, owners } = await setup();
+  const body = { token: TOKEN, platform: "ios" };
+  for (const method of ["POST", "DELETE"]) {
+    assert.equal((await send(method, null, body)).status, 401);
+    assert.equal((await send(method, "secret", body)).status, 400);
+  }
+  assert.deepEqual(await owners(), []);
+
+  const { bearer } = await signIn("alice");
+  assert.equal((await send("POST", bearer, body)).status, 200);
+
+  const bare = await setup({ withStore: false });
+  const guest = await bare.signIn("alice");
+  assert.equal((await bare.send("POST", guest.bearer, body)).status, 400);
+  assert.equal((await bare.send("DELETE", guest.bearer, body)).status, 400);
+});
+
+test("registration rejects malformed devices", async () => {
+  const { send, signIn, owners } = await setup();
+  const { bearer } = await signIn("alice");
+  for (const body of [
+    undefined,
+    {},
+    { token: TOKEN },
+    { token: TOKEN, platform: "web" },
+    { token: "abc", platform: "ios" },
+    { token: "ExponentPushToken[]", platform: "ios" },
+    { token: "ExponentPushToken[a b]", platform: "ios" },
+    { token: TOKEN, platform: "ios", deviceName: 5 },
+  ]) {
+    assert.equal((await send("POST", bearer, body)).status, 400, JSON.stringify(body));
+  }
+  assert.equal((await send("DELETE", bearer, {})).status, 400);
+  assert.deepEqual(await owners(), []);
+});
+
+test("users remove only their own devices", async () => {
+  const { send, signIn, owners } = await setup();
+  const alice = await signIn("alice");
+  const bob = await signIn("bob");
+  const register = async (token: string) => {
+    const body = { token, platform: "android", deviceName: "Pixel" };
+    const response = await send("POST", alice.bearer, body);
+    assert.deepEqual(await response.json(), { ok: true });
+  };
+  await register(TOKEN);
+  await register("ExpoPushToken[tablet]");
+
+  assert.deepEqual(await (await send("DELETE", bob.bearer, { token: TOKEN })).json(), { ok: true });
+  assert.equal((await owners()).length, 2);
+
+  assert.equal((await send("DELETE", alice.bearer, { token: TOKEN })).status, 200);
+  assert.deepEqual(await owners(), [["ExpoPushToken[tablet]", alice.userId]]);
+  const query = `?token=${encodeURIComponent("ExpoPushToken[tablet]")}`;
+  assert.equal((await send("DELETE", alice.bearer, undefined, query)).status, 200);
+  assert.deepEqual(await owners(), []);
+});

@@ -448,6 +448,7 @@ test("serves the web app for unknown paths", async (t) => {
   assert.equal(await (await request("/another/spa/route")).text(), html);
 
   assert.equal(await (await request("/app.js")).text(), "export {};");
+  assert.equal((await request("/_expo/static/js/web/old.js")).status, 404);
   assert.equal((await request("/api/nope")).status, 404);
   assert.equal((await app.request("/some/spa/route")).status, 401);
 });

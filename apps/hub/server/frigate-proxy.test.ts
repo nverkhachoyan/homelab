@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { text } from "node:stream/consumers";
 import { type TestContext, test } from "node:test";
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
@@ -11,8 +12,9 @@ import { EventBus } from "./events.js";
 import type { MqttClient, MqttMessage } from "./mqtt.js";
 import { Notifier } from "./notifier.js";
 import { PermissionManager } from "./permissions.js";
-import { PluginHost } from "./plugin-host.js";
+import { type HostServices, PluginHost } from "./plugin-host.js";
 import { createMemoryStore } from "./store.js";
+import type { MobilePushRequest } from "./types.js";
 
 const BASE = "/api/plugins/frigate";
 const EVENT_ID = "1766800000.123456-abc123";
@@ -61,7 +63,10 @@ function json(res: ServerResponse, body: unknown, status = 200): void {
   res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(body));
 }
 
-async function startHub(settings: Record<string, unknown> = {}) {
+async function startHub(
+  settings: Record<string, unknown> = {},
+  pushToEligible?: HostServices["pushToEligible"],
+) {
   const { hub: config } = parseConfig("apiToken: secret");
   const authStore = new MemoryAuthStore();
   const events = new EventBus();
@@ -75,6 +80,7 @@ async function startHub(settings: Record<string, unknown> = {}) {
     } as unknown as MqttClient,
     store: () => createMemoryStore(),
     notify: (request) => notifier.send(request),
+    pushToEligible,
     inQuietHours: () => false,
   });
   await host.loadAll({ frigate: settings });
@@ -503,4 +509,156 @@ test("turns Frigate's failures into JSON errors without affecting other routes",
 test("rejects incomplete sign-in settings", async () => {
   await assert.rejects(startHub({ url: "http://frigate", username: "hub" }), /set together/);
   await assert.rejects(startHub({ url: "ftp://frigate" }));
+});
+
+const OFFER = "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\n";
+const ANSWER = "v=0\r\no=- 2 2 IN IP4 0.0.0.0\r\n";
+const WEBRTC = "cameras/doorbell/webrtc";
+
+async function startSignaling(t: TestContext) {
+  const offers: string[] = [];
+  const frigate = await startFrigate(t, (req, res) => {
+    void text(req).then((body) => {
+      offers.push(body);
+      res.writeHead(201, { "Content-Type": "application/sdp" }).end(ANSWER);
+    });
+  });
+  return { frigate, offers };
+}
+
+test("viewing access is enough for WebRTC signaling, and for no other POST", async (t) => {
+  const { frigate, offers } = await startSignaling(t);
+  const { app, authStore, permissions, request } = await startHub({ url: frigate.url });
+  const user = await authStore.upsertUserFromOidc({ sub: "m", name: "Member", role: "member" });
+  const { token } = await authStore.createSession({
+    userId: user.id,
+    kind: "bearer",
+    ttlMs: 60_000,
+  });
+  const send = (path: string, headers: Record<string, string> = {}, method = "POST") =>
+    app.request(`${BASE}/${path}`, {
+      method,
+      headers: { "content-type": "application/sdp", ...headers },
+      body: OFFER,
+    });
+  const member = { authorization: `Bearer ${token}` };
+
+  assert.equal(permissions.getMemberPermissions().plugins.frigate, "read");
+  assert.equal((await send(WEBRTC)).status, 401);
+  assert.equal((await send(WEBRTC, member)).status, 200);
+  assert.equal((await request(WEBRTC, { method: "POST", body: OFFER })).status, 200);
+  assert.equal(offers.length, 2);
+
+  for (const path of ["cameras", `${WEBRTC}/`, `${WEBRTC}/x`, `x/${WEBRTC}`, "events"]) {
+    assert.equal((await send(path, member)).status, 403, path);
+  }
+  for (const method of ["PUT", "PATCH", "DELETE"]) {
+    assert.equal((await send(WEBRTC, member, method)).status, 403, method);
+  }
+
+  permissions.updateMemberPermissions({
+    ...permissions.getMemberPermissions(),
+    plugins: { frigate: "none" },
+  });
+  assert.equal((await send(WEBRTC, member)).status, 403);
+  assert.equal(offers.length, 2);
+});
+
+test("exchanges SDP as text or JSON", async (t) => {
+  const { frigate, offers } = await startSignaling(t);
+  const { request } = await startHub({ url: frigate.url });
+  const send = (type: string, body: string, accept?: string) =>
+    request(WEBRTC, {
+      method: "POST",
+      headers: { "content-type": type, ...(accept ? { accept } : {}) },
+      body,
+    });
+  const asJson = JSON.stringify({ type: "offer", sdp: OFFER });
+
+  for (const response of [
+    await send("application/sdp", OFFER),
+    await send("text/plain", OFFER, "*/*"),
+    await send("application/json", asJson, "application/sdp"),
+  ]) {
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "application/sdp");
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.equal(await response.text(), ANSWER);
+  }
+  for (const response of [
+    await send("application/json", asJson),
+    await send("application/sdp", OFFER, "application/json"),
+  ]) {
+    assert.deepEqual(await response.json(), { sdp: ANSWER });
+  }
+  assert.deepEqual(offers, Array(5).fill(OFFER));
+  assert.equal(frigate.paths()[0], "POST /api/go2rtc/webrtc?src=doorbell");
+  assert.equal(frigate.requests[0].headers["content-type"], "application/sdp");
+});
+
+test("repeats the offer after signing in to Frigate", async (t) => {
+  const offers: string[] = [];
+  const frigate = await startFrigate(t, (req, res) => {
+    void text(req).then((body) => {
+      if (req.url === "/api/login") {
+        res.writeHead(200, { "Set-Cookie": "frigate_token=x" }).end();
+      } else if (req.headers.cookie === "frigate_token=x") {
+        offers.push(body);
+        res.writeHead(200).end(ANSWER);
+      } else {
+        res.writeHead(401).end();
+      }
+    });
+  });
+  const { request } = await startHub({ url: frigate.url, username: "hub", password: "pw" });
+  const response = await request(WEBRTC, { method: "POST", body: OFFER });
+  assert.equal(await response.text(), ANSWER);
+  assert.deepEqual(offers, [OFFER]);
+});
+
+test("rejects bad WebRTC offers before they reach Frigate", async (t) => {
+  const { frigate } = await startSignaling(t);
+  const { request } = await startHub({ url: frigate.url });
+  const status = async (path: string, body: string, type = "application/sdp") =>
+    (await request(path, { method: "POST", headers: { "content-type": type }, body })).status;
+
+  assert.equal(await status("cameras/a%20b/webrtc", OFFER), 400);
+  assert.equal(await status(`cameras/${"a".repeat(65)}/webrtc`, OFFER), 400);
+  assert.equal(await status(WEBRTC, " \r\n"), 400);
+  assert.equal(await status(WEBRTC, JSON.stringify({ sdp: "" }), "application/json"), 400);
+  assert.equal(await status(WEBRTC, "{}", "application/json"), 400);
+  assert.equal(await status(WEBRTC, "not json", "application/json"), 400);
+  assert.equal(await status(WEBRTC, "x".repeat(64 * 1024 + 1)), 413);
+  assert.equal(frigate.requests.length, 0);
+
+  const unconfigured = await startHub();
+  const response = await unconfigured.request(WEBRTC, { method: "POST", body: OFFER });
+  assert.equal(response.status, 503);
+});
+
+test("Frigate events reach the phones of users who may see the cameras", async () => {
+  const pushed: Array<[string, MobilePushRequest]> = [];
+  const { receive } = await startHub(
+    { doorbell: { camera: "doorbell", label: "doorbell" }, url: "http://127.0.0.1:1" },
+    async (pluginId, request) => void pushed.push([pluginId, request]),
+  );
+  const after = { id: EVENT_ID, camera: "porch", label: "person" };
+  const payload = Buffer.from(JSON.stringify({ type: "new", after }));
+  receive[0]({ topic: "frigate/events", payload, retained: false });
+  assert.deepEqual(pushed, [
+    [
+      "frigate",
+      {
+        title: "Person detected",
+        body: "Seen on porch",
+        data: {
+          url: "/cameras",
+          camera: "porch",
+          label: "person",
+          eventId: EVENT_ID,
+          snapshotUrl: `${BASE}/events/${EVENT_ID}/snapshot`,
+        },
+      },
+    ],
+  ]);
 });

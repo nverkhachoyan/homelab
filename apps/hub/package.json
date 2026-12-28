@@ -5,12 +5,13 @@
   "type": "module",
   "packageManager": "pnpm@12.28.0",
   "scripts": {
-    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.web.json",
-    "build": "tsc -p tsconfig.server.json && vite build",
+    "typecheck": "tsc -p tsconfig.server.json --noEmit",
+    "build": "tsc -p tsconfig.server.json && pnpm run build:web",
+    "build:web": "node -e \"fs.rmSync('dist/web',{recursive:true,force:true})\" && pnpm --filter hub-client exec expo export --platform web --output-dir ../dist/web",
     "test": "tsc -p tsconfig.server.json && node --test \"dist/server/**/*.test.js\" \"dist/plugins/**/*.test.js\"",
     "lint": "biome check .",
     "format": "biome check --write .",
-    "dev:web": "vite",
+    "dev:web": "pnpm --filter hub-client web",
     "start": "node dist/server/index.js"
   },
   "dependencies": {
@@ -26,15 +27,9 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",
+    "@electric-sql/pglite": "^0.6.4",
     "@types/node": "^22.15.29",
     "@types/pg": "^8.23.1",
-    "@types/react": "^19.1.2",
-    "@types/react-dom": "^19.1.2",
-    "@vitejs/plugin-react": "^4.4.1",
-    "lucide-react": "^0.511.0",
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0",
-    "typescript": "^5.8.3",
-    "vite": "^6.3.5"
+    "typescript": "^5.8.3"
   }
 }

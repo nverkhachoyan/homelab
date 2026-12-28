@@ -6,7 +6,8 @@ COPY client/package.json client/
 COPY plugins/vangogh-diffuser/bridge/package.json plugins/vangogh-diffuser/bridge/
 
 FROM base AS build
-RUN pnpm install --frozen-lockfile --filter homelab-hub
+ENV CI=1 EXPO_NO_TELEMETRY=1
+RUN pnpm install --frozen-lockfile --filter homelab-hub --filter hub-client
 COPY . .
 RUN pnpm run build
 

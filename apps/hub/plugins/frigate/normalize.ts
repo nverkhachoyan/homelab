@@ -4,7 +4,8 @@ import type { FrigateActivity, FrigateCameraSummary, FrigateRecordedEvent } from
 export const CAMERA_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 export const EVENT_ID = /^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
-const EVENTS_URL = "/api/plugins/frigate/events";
+export const PLUGIN_URL = "/api/plugins/frigate";
+export const EVENTS_URL = `${PLUGIN_URL}/events`;
 
 const configSchema = z.object({
   cameras: z.record(

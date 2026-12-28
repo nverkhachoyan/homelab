@@ -16,13 +16,10 @@ export interface FrigateClientOptions {
 }
 
 export interface OpenOptions {
-  headers?: Record<string, string>;
-  signal?: AbortSignal;
-}
-
-interface SendOptions extends OpenOptions {
   method?: string;
+  headers?: Record<string, string>;
   body?: string;
+  signal?: AbortSignal;
 }
 
 class TimeoutError extends Error {}
@@ -83,8 +80,8 @@ export class FrigateClient {
     }
   }
 
-  async getText(target: string, signal?: AbortSignal): Promise<string> {
-    const response = await this.open(target, { signal });
+  async getText(target: string, options?: OpenOptions): Promise<string> {
+    const response = await this.open(target, options);
     const timer = setTimeout(() => response.destroy(new TimeoutError()), this.timeoutMs);
     try {
       return await text(response);
@@ -96,7 +93,7 @@ export class FrigateClient {
   }
 
   async getJson(target: string, signal?: AbortSignal): Promise<unknown> {
-    const body = await this.getText(target, signal);
+    const body = await this.getText(target, { signal });
     try {
       return JSON.parse(body);
     } catch {
@@ -130,7 +127,7 @@ export class FrigateClient {
 
   private send(
     target: string,
-    { method = "GET", headers, body, signal }: SendOptions,
+    { method = "GET", headers, body, signal }: OpenOptions,
   ): Promise<IncomingMessage> {
     const url = this.resolve(target);
     const options: https.RequestOptions = {

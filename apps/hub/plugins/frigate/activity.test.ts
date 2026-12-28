@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type MqttMessage, type NotifyRequest, topicMatches } from "../../server/sdk.js";
-import { FrigateFeed } from "./activity.js";
+import {
+  type MobilePushRequest,
+  type MqttMessage,
+  type NotifyRequest,
+  topicMatches,
+} from "../../server/sdk.js";
+import { FrigateFeed, type FrigateOptions } from "./activity.js";
 
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0x00]);
 
-function setup() {
+function setup(options: Partial<FrigateOptions> = {}) {
   const handlers = new Map<string, (message: MqttMessage) => void>();
   const sent: NotifyRequest[] = [];
   const frigate = new FrigateFeed({
@@ -14,6 +19,7 @@ function setup() {
     mqtt: { subscribe: (filter, handler) => void handlers.set(filter, handler) },
     log: console,
     notify: async (request) => void sent.push(request),
+    ...options,
   });
   const receive = (topic: string, payload: Buffer, retained = false) => {
     for (const [filter, handler] of handlers) {
@@ -60,4 +66,44 @@ test("keeps the latest JPEG for each camera and label", () => {
   assert.equal("image" in snapshot, false);
   assert.deepEqual(frigate.getSnapshotImage("doorbell", "person"), JPEG);
   assert.equal(frigate.getSnapshotImage("doorbell", "car"), undefined);
+});
+
+test("pushes doorbell rings as urgent and people as normal", async () => {
+  const pushed: MobilePushRequest[] = [];
+  const { receive } = setup({
+    pushToEligible: async (request) => void pushed.push(request),
+    snapshotUrl: ({ id }) => `/snapshots/${id}`,
+  });
+  const event = (after: Record<string, unknown>, type = "new") =>
+    receive("frigate/events", Buffer.from(JSON.stringify({ type, after })));
+  event({ id: "1", camera: "doorbell", label: "doorbell" });
+  event({ id: "2", camera: "porch", label: "person" });
+  event({ id: "2", camera: "porch", label: "person" }, "update");
+  event({ id: "3", camera: "porch", label: "person", sub_label: ["Alice", 0.9] });
+  event({ id: "4", camera: "porch", label: "car" });
+
+  const data = (camera: string, label: string, eventId: string) => ({
+    url: "/cameras",
+    camera,
+    label,
+    eventId,
+    snapshotUrl: `/snapshots/${eventId}`,
+  });
+  assert.deepEqual(pushed, [
+    { title: "Front Door", body: "Ding", urgent: true, data: data("doorbell", "doorbell", "1") },
+    { title: "Person detected", body: "Seen on porch", data: data("porch", "person", "2") },
+    { title: "Person (Alice)", body: "Seen on porch", data: data("porch", "person", "3") },
+  ]);
+});
+
+test("a failing push does not keep the doorbell from being announced", async () => {
+  const { frigate, sent, receive } = setup({
+    log: { ...console, warn: () => {} },
+    pushToEligible: () => Promise.reject(new Error("offline")),
+  });
+  const after = { id: "1", camera: "doorbell", label: "doorbell" };
+  receive("frigate/events", Buffer.from(JSON.stringify({ type: "new", after })));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sent.length, 1);
+  assert.equal(frigate.getActivity().events[0].announced, true);
 });

@@ -1,9 +1,10 @@
 import type { IncomingMessage } from "node:http";
 import { Readable } from "node:stream";
 import type { Context, Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { z } from "../../server/sdk.js";
+import { readBody, z } from "../../server/sdk.js";
 import type { FrigateFeed } from "./activity.js";
 import type { FrigateClient } from "./client.js";
 import {
@@ -30,6 +31,12 @@ const MEDIA_HEADERS = [
 ];
 const NO_STORE = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 const JPEG = { "Content-Type": "image/jpeg", "X-Content-Type-Options": "nosniff" };
+
+const MAX_SDP_BYTES = 64 * 1024;
+const offerSchema = z.object({ sdp: z.string() });
+
+/** Offering to watch a camera changes nothing. */
+export const WEBRTC_ROUTE = /^\/cameras\/[^/]+\/webrtc$/;
 
 const flag = z.enum(["0", "1", "true", "false"]).transform((v) => (/1|true/.test(v) ? "1" : "0"));
 const timestamp = z.string().regex(/^\d{1,12}(\.\d{1,9})?$/);
@@ -94,7 +101,7 @@ export function addFrigateRoutes(app: Hono, feed: FrigateFeed, client?: FrigateC
     const target = `${root}${file}${query}`;
     if (!file.endsWith(".m3u8")) return sendMedia(c, target);
     const frigate = requireClient();
-    const playlist = await frigate.getText(target, c.req.raw.signal);
+    const playlist = await frigate.getText(target, { signal: c.req.raw.signal });
     const body = rewritePlaylist(playlist, frigate.resolve(target), frigate.resolve(root).pathname);
     return c.body(body, 200, { ...NO_STORE, "Content-Type": "application/vnd.apple.mpegurl" });
   };
@@ -146,6 +153,28 @@ export function addFrigateRoutes(app: Hono, feed: FrigateFeed, client?: FrigateC
       if (n) query.set("n", n);
     }
     return sendHls(c, "/api/go2rtc/api/", file, `?${query}`);
+  });
+
+  app.post("/cameras/:name/webrtc", bodyLimit({ maxSize: MAX_SDP_BYTES }), async (c) => {
+    const name = readParam(c, "name", CAMERA_NAME);
+    const frigate = requireClient();
+    const sentJson = /^application\/json\b/i.test(c.req.header("content-type") ?? "");
+    const offer = sentJson ? (await readBody(c, offerSchema)).sdp : await c.req.text();
+    if (!offer.trim()) throw new HTTPException(400, { message: "the SDP offer is empty" });
+
+    // Frigate does not accept a POST to /api/go2rtc/api/webrtc, only to this path.
+    const sdp = await frigate.getText(`/api/go2rtc/webrtc?src=${name}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/sdp" },
+      body: offer,
+      signal: c.req.raw.signal,
+    });
+    const accept = c.req.header("accept") ?? "";
+    const wantsJson =
+      /application\/json/i.test(accept) || (sentJson && !/application\/sdp/i.test(accept));
+    return wantsJson
+      ? c.json({ sdp }, 200, NO_STORE)
+      : c.body(sdp, 200, { ...NO_STORE, "Content-Type": "application/sdp" });
   });
 
   app.get("/cameras/:name/vod/:path{.+}", (c) => {

@@ -5,9 +5,8 @@ import { test } from "node:test";
 
 const PLUGINS = "plugins";
 const SERVER_SDK = path.join("server", "sdk");
-const WEB_SDK = path.join("web", "sdk");
 const CLIENT_SDK = path.join("client", "sdk");
-const SDKS = [SERVER_SDK, WEB_SDK, CLIENT_SDK];
+const SDKS = [SERVER_SDK, CLIENT_SDK];
 
 function listSources(dir: string): string[] {
   return fs
@@ -26,8 +25,7 @@ const listImports = (file: string) => parseImports(file, fs.readFileSync(file, "
 
 function sdkFor(file: string): string {
   const [, , ...inPlugin] = file.split(path.sep);
-  if (inPlugin[0] === "ui.tsx" || inPlugin[0] === "ui") return CLIENT_SDK;
-  return file.endsWith(".tsx") ? WEB_SDK : SERVER_SDK;
+  return inPlugin[0] === "ui.tsx" || inPlugin[0] === "ui" ? CLIENT_SDK : SERVER_SDK;
 }
 
 function findFile(target: string): string | undefined {
@@ -62,7 +60,7 @@ test("plugins import only their own files and the SDK", () => {
   assert.deepEqual(fs.readdirSync(PLUGINS).flatMap(findForbiddenImports), []);
 });
 
-test("server, web and universal plugin files each reach only their own SDK", () => {
+test("server and app plugin files each reach only their own SDK", () => {
   const violations = listSources(PLUGINS).flatMap((file) =>
     [...findReachedSdks(file)]
       .filter((sdk) => sdk !== sdkFor(file))
@@ -71,10 +69,17 @@ test("server, web and universal plugin files each reach only their own SDK", () 
   assert.deepEqual(violations, []);
 });
 
+test("only the app's files in a plugin use JSX", () => {
+  const strays = listSources(PLUGINS).filter(
+    (file) => file.endsWith(".tsx") && sdkFor(file) !== CLIENT_SDK,
+  );
+  assert.deepEqual(strays, []);
+});
+
 test("files are matched to the SDK of the place they run in", () => {
   const inPlugin = (...parts: string[]) => path.join(PLUGINS, "example", ...parts);
   assert.equal(sdkFor(inPlugin("server.ts")), SERVER_SDK);
-  assert.equal(sdkFor(inPlugin("web.tsx")), WEB_SDK);
+  assert.equal(sdkFor(inPlugin("helper.ts")), SERVER_SDK);
   assert.equal(sdkFor(inPlugin("ui.tsx")), CLIENT_SDK);
   assert.equal(sdkFor(inPlugin("ui", "Chart.tsx")), CLIENT_SDK);
 });
@@ -82,10 +87,10 @@ test("files are matched to the SDK of the place they run in", () => {
 test("static, side-effect and dynamic imports are all seen", () => {
   const file = path.join(PLUGINS, "example", "ui.tsx");
   const source =
-    'import { a } from "./a.js";\nimport "../../web/sdk";\nimport("../../server/sdk.js");';
+    'import { a } from "./a.js";\nimport "../../client/sdk";\nimport("../../server/sdk.js");';
   assert.deepEqual(parseImports(file, source), [
     path.join(PLUGINS, "example", "a"),
-    WEB_SDK,
+    CLIENT_SDK,
     SERVER_SDK,
   ]);
 });

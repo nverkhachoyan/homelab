@@ -2,6 +2,7 @@
   "expo": {
     "name": "Homelab Hub",
     "slug": "homelab-hub",
+    "owner": "nverkhachoyan",
     "version": "0.1.0",
     "scheme": "hub",
     "orientation": "default",
@@ -11,7 +12,10 @@
     "platforms": ["ios", "android", "web"],
     "ios": {
       "bundleIdentifier": "me.nverk.hub",
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
       "package": "me.nverk.hub",
@@ -34,9 +38,25 @@
       "themeColor": "#0d0e11",
       "backgroundColor": "#0d0e11"
     },
-    "plugins": ["expo-router", "expo-secure-store", "expo-video", "expo-web-browser"],
+    "plugins": [
+      "expo-router",
+      "expo-notifications",
+      "expo-secure-store",
+      "expo-video",
+      "expo-web-browser"
+    ],
     "experiments": {
       "tsconfigPaths": false
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "08db9301-eb86-4f00-af70-e4a73060de62"
+      }
     }
   }
 }

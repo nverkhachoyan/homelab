@@ -1,6 +1,7 @@
 import type {
   ActivityInput,
   Logger,
+  MobilePushRequest,
   MqttClient,
   MqttMessage,
   NotifyRequest,
@@ -38,12 +39,14 @@ export interface Doorbell {
   message: string;
 }
 
-interface FrigateOptions {
+export interface FrigateOptions {
   topicPrefix: string;
   doorbell?: Doorbell;
   mqtt: Pick<MqttClient, "subscribe">;
   log: Logger;
   notify(request: NotifyRequest): Promise<unknown>;
+  pushToEligible?(request: MobilePushRequest): Promise<void>;
+  snapshotUrl?(event: FrigateEventSummary): string;
   recordActivity?(entry: ActivityInput): void;
 }
 
@@ -113,7 +116,13 @@ export class FrigateFeed {
     const { doorbell } = this.options;
     const isDoorbell = after.camera === doorbell?.camera && after.label === doorbell.label;
     if (isDoorbell) {
+      this.pushEvent(summary, { title: "Front Door", body: doorbell.message, urgent: true });
       summary.announced = await this.announce(doorbell.message);
+    } else if (summary.label === "person") {
+      this.pushEvent(summary, {
+        title: summary.subLabel ? `Person (${summary.subLabel})` : "Person detected",
+        body: `Seen on ${summary.camera}`,
+      });
     }
     const subject = summary.subLabel ? `${summary.label} (${summary.subLabel})` : summary.label;
     this.options.recordActivity?.({
@@ -122,6 +131,19 @@ export class FrigateFeed {
       detail: summary.announced ? "Doorbell announced" : undefined,
       tone: isDoorbell ? "warn" : "muted",
     });
+  }
+
+  private pushEvent(event: FrigateEventSummary, message: Omit<MobilePushRequest, "data">): void {
+    const { pushToEligible, snapshotUrl, log } = this.options;
+    const { id, camera, label } = event;
+    const data = {
+      url: "/cameras",
+      camera,
+      label,
+      eventId: id,
+      ...(snapshotUrl && { snapshotUrl: snapshotUrl(event) }),
+    };
+    pushToEligible?.({ ...message, data }).catch(() => log.warn("a mobile push failed"));
   }
 
   private async announce(message: string): Promise<boolean> {

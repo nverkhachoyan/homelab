@@ -18,6 +18,7 @@ export { ApiError } from "./lib/http";
 
 const SIGN_OUT_TIMEOUT_MS = 8_000;
 const EXCHANGE_TIMEOUT_MS = 15_000;
+const PUSH_TOKEN_TIMEOUT_MS = 5_000;
 
 function request<T>(method: string, path: string, options?: RequestOptions): Promise<T> {
   return sendRequest<T>(getConnection(), method, path, options);
@@ -59,6 +60,19 @@ export const adminApi = {
       "DELETE",
       `/api/admin/users/${encodeURIComponent(id)}/sessions`,
     ),
+};
+
+export const devicesApi = {
+  registerPushToken: (token: string, platform: "ios" | "android", deviceName?: string) =>
+    request<{ ok: boolean }>("POST", "/api/devices/push-token", {
+      body: { token, platform, deviceName: deviceName || undefined },
+      timeoutMs: PUSH_TOKEN_TIMEOUT_MS,
+    }),
+  unregisterPushToken: (token: string) =>
+    request<{ ok: boolean }>("DELETE", "/api/devices/push-token", {
+      body: { token },
+      timeoutMs: PUSH_TOKEN_TIMEOUT_MS,
+    }),
 };
 
 export const hubApi = {

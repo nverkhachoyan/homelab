@@ -113,6 +113,15 @@ export interface NotifyResponse {
   reason?: string;
 }
 
+export interface MobilePushRequest {
+  title: string;
+  body: string;
+  /** Delivered with high priority, even during quiet hours. */
+  urgent?: boolean;
+  /** `url` is the app page that a tap opens. */
+  data: { url: string } & Record<string, string>;
+}
+
 export type ActivityCategory = "home" | "security" | "system" | "notify";
 
 export interface ActivityEntry {

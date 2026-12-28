@@ -9,7 +9,7 @@ import { createLogger, type Logger } from "./logger.js";
 import type { MqttClient } from "./mqtt.js";
 import type { Plugin, PluginContext, PluginParts } from "./plugin.js";
 import type { Store } from "./store.js";
-import type { ActivityInput, NotifyRequest, NotifyResponse } from "./types.js";
+import type { ActivityInput, MobilePushRequest, NotifyRequest, NotifyResponse } from "./types.js";
 
 const PLUGINS_DIR = fileURLToPath(new URL("../plugins", import.meta.url));
 
@@ -19,6 +19,7 @@ export interface HostServices {
   store<T>(name: string): Store<T>;
   db?: SqlExecutor;
   notify(request: NotifyRequest & { source: string }): Promise<NotifyResponse>;
+  pushToEligible?(pluginId: string, request: MobilePushRequest): Promise<void>;
   recordActivity?(source: string, entry: ActivityInput): void;
   inQuietHours(): boolean;
 }
@@ -120,7 +121,8 @@ export class PluginHost {
     log: Logger,
     tasks: Task[],
   ): PluginContext<Settings> {
-    const { events, mqtt, store, db, notify, recordActivity, inQuietHours } = this.services;
+    const { events, mqtt, store, db, notify, pushToEligible, recordActivity, inQuietHours } =
+      this.services;
     return {
       settings,
       log,
@@ -133,6 +135,13 @@ export class PluginHost {
       db,
       every: (intervalMs, task) => void tasks.push(createTask(intervalMs, task, log)),
       notify: (request) => notify({ ...request, source: id }),
+      pushToEligible: async (request) => {
+        try {
+          await pushToEligible?.(id, request);
+        } catch (err) {
+          log.warn(`mobile push failed: ${errorMessage(err)}`);
+        }
+      },
       recordActivity: (entry) => recordActivity?.(id, entry),
       inQuietHours,
     };

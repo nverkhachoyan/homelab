@@ -11,6 +11,7 @@ import {
 import type { AuthUser } from "../../server/types.js";
 import { authApi } from "../api";
 import { resetSources } from "../lib/pollSource";
+import { unregisterPush } from "./push";
 import { clearSession, loadSession, saveHubUrl, signsOutOffline } from "./session";
 import { type SignInOutcome, signIn } from "./signIn";
 
@@ -87,6 +88,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const signOut = useCallback(async () => {
+    await unregisterPush();
     try {
       await authApi.logout();
     } catch (err) {

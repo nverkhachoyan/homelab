@@ -105,6 +105,9 @@ export class AlertWatcher {
   private timer?: ReturnType<typeof setInterval>;
   private running = false;
   private readonly onTransition?: (transition: AlertTransition) => void;
+  private readonly pushToMobile?: (alert: HubAlert) => Promise<void>;
+  /** Keeps retries of a failed sink from repeating the mobile push. */
+  private readonly mobilePushed = new Set<string>();
 
   constructor(
     private readonly collectAlerts: () => HubAlert[],
@@ -114,11 +117,13 @@ export class AlertWatcher {
       intervalMs?: number;
       store?: Store<string[]>;
       onTransition?: (transition: AlertTransition) => void;
+      pushToMobile?: (alert: HubAlert) => Promise<void>;
     } = {},
   ) {
     this.intervalMs = options.intervalMs ?? 60_000;
     this.store = options.store;
     this.onTransition = options.onTransition;
+    this.pushToMobile = options.pushToMobile;
     const saved = this.store?.read();
     this.active = new Set(
       Array.isArray(saved) ? saved.filter((item): item is string => typeof item === "string") : [],
@@ -153,6 +158,10 @@ export class AlertWatcher {
       const currentKeys = new Set(current.map(alertKey));
       let changed = false;
 
+      for (const key of this.mobilePushed) {
+        if (!currentKeys.has(key)) this.mobilePushed.delete(key);
+      }
+
       for (const key of [...this.active]) {
         if (!currentKeys.has(key)) {
           this.active.delete(key);
@@ -169,6 +178,12 @@ export class AlertWatcher {
         if (this.active.has(key)) continue;
         this.active.add(key);
         changed = true;
+        if (!this.mobilePushed.has(key)) {
+          this.mobilePushed.add(key);
+          void this.pushToMobile?.(alert).catch((err: unknown) => {
+            log.warn(`mobile push failed for ${alert.plugin}: ${errorMessage(err)}`);
+          });
+        }
         if (this.sink) {
           try {
             await this.sink.send({
