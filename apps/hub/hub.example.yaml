@@ -83,3 +83,10 @@ plugins:
 
   frigate:
     doorbell: { camera: doorbell, label: doorbell }
+    # Optional: live video, recordings and past events from Frigate's own API.
+    # url: https://192.168.1.22:8971
+    # Leave these out if Frigate has no sign-in, as on its internal port 5000.
+    # username: hub
+    # password: ${FRIGATE_PASSWORD}
+    # The name on a certificate pinned in NODE_EXTRA_CA_CERTS, if it differs from the url's host.
+    # certificateName: frigate.lan

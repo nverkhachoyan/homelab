@@ -18,6 +18,10 @@ export interface Connection {
   credentials: RequestCredentials;
 }
 
+export function authHeaders({ token }: Pick<Connection, "token">): Record<string, string> {
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 export interface RequestOptions {
   body?: unknown;
   timeoutMs?: number;
@@ -39,7 +43,7 @@ export async function sendRequest<T>(
       credentials,
       headers: {
         "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...authHeaders({ token }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: controller.signal,

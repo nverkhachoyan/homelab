@@ -26,9 +26,9 @@ test("presets set plugin levels, the system page and infra links", () => {
 
 test("plugins are grouped by section before they have a ui.tsx", () => {
   const findSection = (id: string) => PLUGIN_SECTION_FALLBACK[id] ?? "system";
-  assert.deepEqual(groupPlugins(["kubernetes", "frigate", "matter", "alexa"], findSection), [
+  assert.deepEqual(groupPlugins(["kubernetes", "media", "matter", "alexa"], findSection), [
     { section: "devices", ids: ["matter", "alexa"] },
-    { section: "cameras", ids: ["frigate"] },
+    { section: "media", ids: ["media"] },
     { section: "system", ids: ["kubernetes"] },
   ]);
 });

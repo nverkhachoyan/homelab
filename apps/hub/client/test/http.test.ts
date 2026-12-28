@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
-import { ApiError, type Connection, sendRequest } from "../lib/http.ts";
+import { ApiError, authHeaders, type Connection, sendRequest } from "../lib/http.ts";
 
 const native: Connection = { baseUrl: "https://hub.test", token: "tok", credentials: "omit" };
 const web: Connection = { baseUrl: "", token: null, credentials: "same-origin" };
@@ -24,6 +24,11 @@ test("native requests go to the hub with the token, web requests stay relative",
   assert.equal(new Headers(calls[0].init.headers).get("authorization"), "Bearer tok");
   assert.equal(calls[1].url, "/api/status");
   assert.equal(new Headers(calls[1].init.headers).get("authorization"), null);
+});
+
+test("media gets the token on native and relies on cookies on web", () => {
+  assert.deepEqual(authHeaders(native), { Authorization: "Bearer tok" });
+  assert.deepEqual(authHeaders(web), {});
 });
 
 test("failed responses become an ApiError with the hub's message", async (t) => {

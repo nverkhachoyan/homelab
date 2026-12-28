@@ -26,6 +26,7 @@ export {
   type Polled,
   type PollingOptions,
   RefreshProvider,
+  useIsActive,
   usePolling,
   useRefreshAll,
 } from "./hooks/usePolling";

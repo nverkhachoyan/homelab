@@ -12,7 +12,7 @@ import type {
 } from "../server/types.js";
 import { getConnection } from "./auth/session";
 import { type ActivityQuery, activityPath } from "./lib/activity";
-import { type RequestOptions, sendRequest } from "./lib/http";
+import { authHeaders, type RequestOptions, sendRequest } from "./lib/http";
 
 export { ApiError } from "./lib/http";
 
@@ -75,6 +75,8 @@ export function pluginApi(id: string) {
   const route = (path: string) => `/api/plugins/${id}/${path}`;
   return {
     url: (path: string) => `${getConnection().baseUrl}${route(path)}`,
+    /** For images and videos, which the platform loads by itself. Empty on web, which has cookies. */
+    headers: () => authHeaders(getConnection()),
     get: <T>(path: string) => request<T>("GET", route(path)),
     post: <T>(path: string, body?: unknown) => request<T>("POST", route(path), { body }),
     patch: <T>(path: string, body?: unknown) => request<T>("PATCH", route(path), { body }),

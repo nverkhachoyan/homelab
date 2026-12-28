@@ -34,7 +34,7 @@
       "themeColor": "#0d0e11",
       "backgroundColor": "#0d0e11"
     },
-    "plugins": ["expo-router", "expo-secure-store", "expo-web-browser"],
+    "plugins": ["expo-router", "expo-secure-store", "expo-video", "expo-web-browser"],
     "experiments": {
       "tsconfigPaths": false
     }

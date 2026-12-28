@@ -4,7 +4,6 @@ import type { SectionId } from "../sections";
 export const PLUGIN_SECTION_FALLBACK: Record<string, SectionId> = {
   matter: "devices",
   alexa: "devices",
-  frigate: "cameras",
   media: "media",
   "notion-tasks": "overview",
 };

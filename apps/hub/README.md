@@ -74,7 +74,7 @@ live reload.
 | Plugin | Talks to | Notes |
 |---|---|---|
 | `alexa` | Speaks and announces on Echo speakers | Uses an unofficial API. [Sign-in](plugins/alexa/README.md) |
-| `frigate` | Frigate over MQTT | Can announce a doorbell |
+| `frigate` | Frigate over MQTT, and optionally its HTTP API | Can announce a doorbell. [Video](#frigate-video) |
 | `homekit-thermostat` | A HomeKit thermostat on your network | Fahrenheit only. [Pairing](plugins/homekit-thermostat/README.md) |
 | `kubernetes` | In-cluster Kubernetes (`k3s`) nodes, pods, and root disk space | Uses a read-only ServiceAccount |
 | `matter` | Matter lights and blinds, through a Matter server | [Adding devices](plugins/matter/README.md) |
@@ -87,8 +87,28 @@ live reload.
 | `unifi` | A UniFi router | Read-only |
 | `vangogh-diffuser` | A Vangogh Bluetooth scent diffuser | Needs the program in `bridge/` near the diffuser |
 
-`sunpower`, `unifi`, `proxmox-backup`, and `proxmox-ve` use HTTPS with self-signed certificates.
+`sunpower`, `unifi`, `proxmox-backup`, `proxmox-ve`, and `frigate` with an `https` url use HTTPS with self-signed certificates.
 Save the certificates in one PEM file and set `NODE_EXTRA_CA_CERTS` to its path.
+
+### Frigate video
+
+With only MQTT, `frigate` shows new events and the latest snapshots. Set `url` to add past events,
+clips, recordings and live images:
+
+| Setting | Use |
+|---|---|
+| `url` | Frigate's address, such as `https://192.168.1.22:8971` |
+| `username`, `password` | A Frigate user. The `viewer` role is enough. Leave both out if Frigate has no sign-in |
+| `certificateName` | The name on Frigate's pinned certificate, if it differs from the host in `url` |
+
+The hub signs in to Frigate and passes everything on under `/api/plugins/frigate/`, so viewers only
+need access to the hub.
+
+- Live video needs a go2rtc stream with the camera's name, and go2rtc's HLS API at
+  `/api/go2rtc/api/stream.m3u8` on `url`. Frigate 0.18 does not expose that API on its own ports. The
+  Expo app then shows a new image every second instead.
+- Frigate makes clips while sending them and ignores `Range`, so they may not be seekable. The
+  timeline of an event is, and iOS starts with it.
 
 ## Write a plugin
 

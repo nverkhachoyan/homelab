@@ -1,19 +1,36 @@
 import { definePlugin, z } from "../../server/sdk.js";
 import { FrigateFeed } from "./activity.js";
+import { FrigateClient } from "./client.js";
+import { addFrigateRoutes } from "./routes.js";
 
 export default definePlugin({
-  settings: z.strictObject({
-    topicPrefix: z.string().default("frigate"),
-    doorbell: z
-      .strictObject({
-        camera: z.string(),
-        label: z.string(),
-        message: z.string().default("Someone is at the front door"),
-      })
-      .optional(),
-  }),
+  settings: z
+    .strictObject({
+      topicPrefix: z.string().default("frigate"),
+      doorbell: z
+        .strictObject({
+          camera: z.string(),
+          label: z.string(),
+          message: z.string().default("Someone is at the front door"),
+        })
+        .optional(),
+      url: z.url({ protocol: /^https?$/ }).optional(),
+      username: z.string().min(1).optional(),
+      password: z.string().min(1).optional(),
+      certificateName: z.string().min(1).optional(),
+    })
+    .refine(({ username, password }) => Boolean(username) === Boolean(password), {
+      message: "username and password have to be set together",
+    }),
 
-  setup({ settings, events, mqtt, log, notify, recordActivity }) {
+  setup({
+    settings: { url, username, password, certificateName, ...settings },
+    events,
+    mqtt,
+    log,
+    notify,
+    recordActivity,
+  }) {
     const changed = () => events.emit("invalidate", { topic: "frigate" });
     /** Changes whenever there is a new event or snapshot. */
     const revision = () => {
@@ -37,6 +54,10 @@ export default definePlugin({
       recordActivity,
     });
 
+    const client = url
+      ? new FrigateClient({ url, username, password, certificateName })
+      : undefined;
+
     return {
       routes(app) {
         app.get("/activity", (c) => c.json(feed.getActivity()));
@@ -49,6 +70,7 @@ export default definePlugin({
             "X-Content-Type-Options": "nosniff",
           });
         });
+        addFrigateRoutes(app, feed, client);
       },
     };
   },

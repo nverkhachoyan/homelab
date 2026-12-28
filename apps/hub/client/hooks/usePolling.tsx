@@ -77,6 +77,11 @@ export function PollingScope({ active, children }: { active: boolean; children: 
   return <PollingActiveContext value={active}>{children}</PollingActiveContext>;
 }
 
+/** Whether the page is the one being shown. */
+export function useIsActive(): boolean {
+  return useContext(PollingActiveContext);
+}
+
 export function useRefreshAll(): () => void {
   return useContext(RefreshContext).refreshAll;
 }
