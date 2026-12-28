@@ -10,9 +10,10 @@ import {
   useState,
 } from "react";
 import { useColorScheme } from "react-native";
+import { palettes } from "./appearance";
 import { applyScheme, readPreference, readPreferenceSync, savePreference } from "./platform";
 import { nextPreference, type ThemePreference } from "./preference";
-import { type ColorScheme, palettes, type ThemeColors } from "./tokens";
+import type { ColorScheme, ThemeColors } from "./tokens";
 
 export interface Theme {
   preference: ThemePreference;
@@ -54,7 +55,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const systemTheme: ColorScheme = systemScheme === "light" ? "light" : "dark";
   const scheme = preference === "system" ? systemTheme : preference;
 
-  useEffect(() => applyScheme(scheme), [scheme]);
+  useEffect(() => applyScheme(scheme, preference), [scheme, preference]);
 
   const theme = useMemo<Theme>(
     () => ({ preference, scheme, colors: palettes[scheme], setPreference, cycleTheme }),

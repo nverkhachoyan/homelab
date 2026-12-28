@@ -1,6 +1,6 @@
-import { Camera } from "lucide-react-native";
+import { Camera, ChevronRight } from "lucide-react-native";
 import { useState } from "react";
-import { Image, Pressable, StyleSheet, View } from "react-native";
+import { Image, Platform, Pressable, StyleSheet, View } from "react-native";
 import {
   Badge,
   Button,
@@ -8,6 +8,7 @@ import {
   ChipGroup,
   type ChipOption,
   formatTimeAgo,
+  Icon,
   metrics,
   Text,
   useTheme,
@@ -22,6 +23,7 @@ const FILTERS: ChipOption<EventFilter>[] = [
   { value: "car", label: "Car" },
 ];
 const INITIAL_VISIBLE = 8;
+const IS_IOS = Platform.OS === "ios";
 
 interface EventCardProps {
   event: FeedEvent;
@@ -41,7 +43,8 @@ function EventCard({ event, cameraName, onOpen }: EventCardProps) {
         styles.card,
         {
           borderColor: colors.border,
-          backgroundColor: pressed ? colors.surfaceHover : colors.surface,
+          backgroundColor: pressed && !IS_IOS ? colors.surfaceHover : colors.surface,
+          opacity: pressed && IS_IOS ? 0.5 : 1,
         },
       ]}
     >
@@ -54,7 +57,7 @@ function EventCard({ event, cameraName, onOpen }: EventCardProps) {
             style={StyleSheet.absoluteFill}
           />
         ) : (
-          <Camera size={18} color={colors.muted} />
+          <Icon icon={Camera} size={18} color={colors.muted} />
         )}
       </View>
       <View style={styles.main}>
@@ -66,6 +69,7 @@ function EventCard({ event, cameraName, onOpen }: EventCardProps) {
         </Text>
       </View>
       {event.announced && <Badge tone="ok">Announced</Badge>}
+      {IS_IOS && <Icon icon={ChevronRight} size={11} color={colors.muted} />}
     </Pressable>
   );
 }
@@ -125,14 +129,14 @@ export function EventFeed({ events, loading, filter, nameOf, onFilter, onOpen }:
 }
 
 const styles = StyleSheet.create({
-  list: { gap: 8 },
+  list: { gap: IS_IOS ? 12 : 8 },
   card: {
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
-    minHeight: 64,
-    padding: 8,
-    borderWidth: 1,
+    minHeight: IS_IOS ? undefined : 64,
+    padding: IS_IOS ? 0 : 8,
+    borderWidth: IS_IOS ? 0 : 1,
     borderRadius: metrics.controlRadius,
   },
   thumbnail: {
@@ -141,7 +145,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     overflow: "hidden",
-    borderRadius: 5,
+    borderRadius: IS_IOS ? 10 : 5,
   },
   main: { flex: 1, minWidth: 0, gap: 2 },
 });

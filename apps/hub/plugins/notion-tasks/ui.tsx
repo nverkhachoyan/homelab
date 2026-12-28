@@ -9,6 +9,7 @@ import {
   CardSkeleton,
   ChipGroup,
   type ChipOption,
+  Icon,
   List,
   metrics,
   type PluginUi,
@@ -60,7 +61,7 @@ function DateBadge({ tone, text }: { tone: "err" | "accent" | "muted"; text: str
   const { colors } = useTheme();
   return (
     <Badge tone={tone}>
-      <Calendar size={11} color={colors[tone]} />
+      <Icon icon={Calendar} size={11} color={colors[tone]} />
       {text}
     </Badge>
   );
@@ -127,7 +128,7 @@ function TaskRow({ task, canControl, onChanged }: TaskRowProps) {
               },
             ]}
           >
-            {busy && <Check size={14} color={colors.bg} />}
+            {busy && <Icon icon={Check} size={14} color={colors.bg} />}
           </View>
         )}
       </Pressable>
@@ -148,7 +149,7 @@ function TaskRow({ task, canControl, onChanged }: TaskRowProps) {
         onPress={() => openLink(task.url)}
         style={styles.linkTarget}
       >
-        <ExternalLink size={15} color={colors.muted} />
+        <Icon icon={ExternalLink} size={15} color={colors.muted} />
       </Pressable>
     </View>
   );

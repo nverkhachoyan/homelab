@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
-import { useTheme } from "../theme";
+import { separatorWidth, useTheme } from "../theme";
 import { Text } from "./Text";
 
 export function Subsection({ label, children }: { label?: string; children: ReactNode }) {
@@ -18,5 +18,5 @@ export function Subsection({ label, children }: { label?: string; children: Reac
 }
 
 const styles = StyleSheet.create({
-  subsection: { gap: 12, paddingTop: 14, borderTopWidth: 1 },
+  subsection: { gap: 12, paddingTop: 14, borderTopWidth: separatorWidth },
 });

@@ -10,6 +10,7 @@ import { sectionHref } from "../sections";
 import { metrics, useTheme } from "../theme";
 import { Button } from "./Button";
 import { Card } from "./Card";
+import { Icon } from "./Icon";
 import { List, ListRow } from "./List";
 import { Text } from "./Text";
 
@@ -82,14 +83,14 @@ export function AdminShortcutCard() {
           },
         ])}
       >
-        <Shield size={17} color={colors.accent} />
+        <Icon icon={Shield} size={17} color={colors.accent} />
         <View style={styles.shortcutText}>
           <Text weight="600">Admin & Family Access</Text>
           <Text color="muted" size={12}>
             Manage permissions, users & devices
           </Text>
         </View>
-        <ChevronRight size={16} color={colors.muted} />
+        <Icon icon={ChevronRight} size={16} color={colors.muted} />
       </Pressable>
     </Link>
   );

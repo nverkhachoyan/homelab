@@ -1,7 +1,7 @@
 import { useIsFocused } from "expo-router";
 import { TriangleAlert } from "lucide-react-native";
 import { type ReactElement, useMemo } from "react";
-import { StyleSheet, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 import type { PluginStatus } from "../../server/types.js";
 import { useHub } from "../hooks/useHub";
 import { useLayout } from "../hooks/useLayout";
@@ -16,7 +16,7 @@ import { Card } from "./Card";
 import { Columns } from "./Columns";
 import { AdminShortcutCard, ConnectionsCard, ServicesCard } from "./SystemCards";
 import { Text } from "./Text";
-import { TileCellContext, TileSectionContext } from "./Tile";
+import { TileCellContext, TileSectionContext } from "./tileContext";
 
 interface PluginErrorProps {
   id: string;
@@ -95,7 +95,7 @@ function EmptySection({ section }: { section: SectionId }) {
 
 export function SectionView({ section }: { section: SectionId }) {
   const { plugins, capabilities, links } = useHub();
-  const { isWide } = useLayout();
+  const { hasSidebar } = useLayout();
   const isFocused = useIsFocused();
   const isOverview = section === "overview";
 
@@ -106,10 +106,12 @@ export function SectionView({ section }: { section: SectionId }) {
 
   return (
     <PollingScope active={isFocused}>
-      {section === "system" && !isWide && capabilities?.admin && <AdminShortcutCard />}
+      {section === "system" && Platform.OS !== "ios" && !hasSidebar && capabilities?.admin && (
+        <AdminShortcutCard />
+      )}
       {tiles.length > 0 && <TileGrid tiles={tiles} />}
       {cards.length > 0 && <Columns>{cards}</Columns>}
-      {isOverview && !isWide && links.length > 0 && <ServicesCard links={links} />}
+      {isOverview && !hasSidebar && links.length > 0 && <ServicesCard links={links} />}
       {tiles.length + cards.length === 0 && <EmptySection section={section} />}
     </PollingScope>
   );

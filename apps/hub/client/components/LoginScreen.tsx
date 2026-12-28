@@ -9,6 +9,7 @@ import { DEFAULT_HUB_URL, normalizeHubUrl } from "../lib/auth";
 import { errorMessage } from "../lib/format";
 import { metrics, useTheme } from "../theme";
 import { Button } from "./Button";
+import { Icon } from "./Icon";
 import { ErrorNotice } from "./Notice";
 import { Text } from "./Text";
 
@@ -139,13 +140,13 @@ export function LoginScreen({ oidcEnabled, unreachable }: LoginScreenProps) {
           {
             backgroundColor: colors.surface,
             borderColor: colors.border,
-            boxShadow: colors.shadowFloat,
+            boxShadow: Platform.OS === "ios" ? undefined : colors.shadowFloat,
           },
         ]}
       >
         <View style={styles.brand}>
           <View style={[styles.logo, { backgroundColor: colors.accentStrong }]}>
-            <Activity size={20} color="#ffffff" />
+            <Icon icon={Activity} size={20} color="#ffffff" />
           </View>
           <View style={styles.brandText}>
             <Text role="heading" aria-level={1} size={18} weight="600">
@@ -209,8 +210,9 @@ const styles = StyleSheet.create({
     maxWidth: 380,
     gap: 16,
     padding: 24,
-    borderWidth: 1,
-    borderRadius: 14,
+    borderWidth: Platform.OS === "ios" ? 0 : 1,
+    borderRadius: Platform.OS === "ios" ? metrics.radius : 14,
+    borderCurve: "continuous",
   },
   brand: { flexDirection: "row", alignItems: "center", gap: 12 },
   brandText: { flexShrink: 1, gap: 2 },

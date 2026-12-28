@@ -1,6 +1,6 @@
 import { Children, isValidElement, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
-import { useTheme } from "../theme";
+import { separatorWidth, useTheme } from "../theme";
 import { Text } from "./Text";
 
 export function List({ children }: { children: ReactNode }) {
@@ -12,7 +12,7 @@ export function List({ children }: { children: ReactNode }) {
           key={isValidElement(child) ? child.key : index}
           style={{
             borderColor: colors.border,
-            borderTopWidth: index === 0 ? 0 : 1,
+            borderTopWidth: index === 0 ? 0 : separatorWidth,
             paddingTop: index === 0 ? 0 : 10,
             paddingBottom: index === length - 1 ? 0 : 10,
           }}

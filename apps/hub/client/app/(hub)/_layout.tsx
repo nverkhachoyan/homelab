@@ -1,10 +1,10 @@
 import { AuthGate } from "../../components/AuthGate";
-import { NavigationShell } from "../../components/NavigationShell";
+import { RootStack } from "../../components/RootStack";
 
 export default function HubLayout() {
   return (
     <AuthGate>
-      <NavigationShell />
+      <RootStack />
     </AuthGate>
   );
 }

@@ -4,9 +4,11 @@ import { Modal, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button, Text, useTheme } from "../../../client/sdk";
 
-interface MediaModalProps {
+export interface MediaModalProps {
   title: string;
   detail: string;
+  /** Gives the whole screen to the picture, where the platform otherwise shows a sheet. */
+  immersive?: boolean;
   onClose(): void;
   children: ReactNode;
 }

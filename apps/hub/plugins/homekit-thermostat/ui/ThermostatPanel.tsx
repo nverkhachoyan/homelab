@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import {
   Button,
+  haptics,
   type Polled,
   SegmentedControl,
   type SegmentedOption,
@@ -51,6 +52,7 @@ export function ThermostatPanel({ status, setData }: ThermostatPanelProps) {
     if (target === null) return;
     const next = Math.max(MIN_TARGET_F, Math.min(MAX_TARGET_F, target + delta));
     setDraftTarget(next);
+    haptics.selection();
     clearTimeout(timer.current);
     timer.current = setTimeout(() => {
       void apply({ targetTempF: next }, `Thermostat target set to ${next}°F`).finally(() => {

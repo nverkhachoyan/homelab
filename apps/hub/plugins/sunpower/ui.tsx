@@ -1,6 +1,6 @@
 import { Sun } from "lucide-react-native";
 import { useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 import {
   Badge,
   Card,
@@ -73,7 +73,15 @@ function ArrayRow({ array }: { array: SolarArrayStatus }) {
   ].filter(Boolean);
 
   return (
-    <View style={[styles.array, { backgroundColor: colors.bg, borderColor: colors.border }]}>
+    <View
+      style={[
+        styles.array,
+        {
+          backgroundColor: Platform.OS === "ios" ? colors.surface2 : colors.bg,
+          borderColor: colors.border,
+        },
+      ]}
+    >
       <View style={styles.arrayText}>
         <Text size={13.5} weight="500">
           {array.name}
@@ -214,7 +222,7 @@ const styles = StyleSheet.create({
     gap: 12,
     paddingVertical: 10,
     paddingHorizontal: 12,
-    borderWidth: 1,
+    borderWidth: Platform.OS === "ios" ? 0 : 1,
     borderRadius: 7,
   },
   arrayText: { flex: 1, minWidth: 0, gap: 2 },

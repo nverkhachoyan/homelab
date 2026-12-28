@@ -1,6 +1,6 @@
 import { Children, type ReactNode } from "react";
 import { Text as NativeText, type TextProps as NativeTextProps, Platform } from "react-native";
-import { type ThemeColors, useTheme } from "../theme";
+import { fontSize, type ThemeColors, useTheme } from "../theme";
 
 const FONT_FAMILY = Platform.select({
   web: '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif',
@@ -18,7 +18,12 @@ export function Text({ color = "text", size = 14, weight = "400", style, ...prop
     <NativeText
       {...props}
       style={[
-        { color: colors[color], fontFamily: FONT_FAMILY, fontSize: size, fontWeight: weight },
+        {
+          color: colors[color],
+          fontFamily: FONT_FAMILY,
+          fontSize: fontSize(size),
+          fontWeight: weight,
+        },
         style,
       ]}
     />

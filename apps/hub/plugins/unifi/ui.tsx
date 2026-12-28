@@ -7,6 +7,7 @@ import {
   formatBitrate,
   formatTimeAgo,
   formatUptime,
+  Icon,
   type PluginUi,
   pluginApi,
   Stat,
@@ -42,11 +43,11 @@ interface RateProps {
   bps: number | null | undefined;
 }
 
-function Rate({ icon: Icon, label, bps }: RateProps) {
+function Rate({ icon, label, bps }: RateProps) {
   const { colors } = useTheme();
   return (
     <View style={styles.rate}>
-      <Icon size={13} color={colors.muted} />
+      <Icon icon={icon} size={13} color={colors.muted} />
       <Text
         aria-label={`${label} ${formatBitrate(bps)}`}
         weight="600"

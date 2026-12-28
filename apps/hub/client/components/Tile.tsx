@@ -1,17 +1,14 @@
 import { Link } from "expo-router";
 import { ChevronRight, type LucideIcon } from "lucide-react-native";
-import { createContext, type ReactNode, useContext } from "react";
-import { Pressable, StyleSheet, View, type ViewStyle } from "react-native";
+import { type ReactNode, useContext } from "react";
+import { Pressable, StyleSheet, View } from "react-native";
 import { useHover } from "../hooks/useHover";
 import { mix } from "../lib/color";
 import { type SectionId, sectionHref } from "../sections";
 import { metrics, useTheme } from "../theme";
+import { Icon } from "./Icon";
 import { TextOrNode } from "./Text";
-
-export const TileSectionContext = createContext<SectionId>("overview");
-
-/** Sizes the tile itself, so a tile that renders nothing leaves no hole in the grid. */
-export const TileCellContext = createContext<ViewStyle | null>(null);
+import { TileCellContext, TileSectionContext } from "./tileContext";
 
 export interface TileProps {
   icon: LucideIcon;
@@ -23,7 +20,7 @@ export interface TileProps {
   onPress?(): void;
 }
 
-export function Tile({ icon: Icon, label, value, detail, tone, section, onPress }: TileProps) {
+export function Tile({ icon, label, value, detail, tone, section, onPress }: TileProps) {
   const { colors } = useTheme();
   const { hovered, hoverProps } = useHover();
   const surroundingSection = useContext(TileSectionContext);
@@ -52,12 +49,12 @@ export function Tile({ icon: Icon, label, value, detail, tone, section, onPress 
     >
       <View style={styles.head}>
         <View style={styles.label}>
-          <Icon size={13} color={colors.muted} />
+          <Icon icon={icon} size={13} color={colors.muted} />
           <TextOrNode color="muted" size={11.5} weight="500" numberOfLines={1} style={styles.caps}>
             {label}
           </TextOrNode>
         </View>
-        <ChevronRight size={13} color={colors.muted} opacity={hovered ? 1 : 0.4} />
+        <Icon icon={ChevronRight} size={13} color={colors.muted} opacity={hovered ? 1 : 0.4} />
       </View>
       <TextOrNode
         color={tone ?? "text"}

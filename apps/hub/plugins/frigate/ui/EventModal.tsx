@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { Image, Platform, StyleSheet } from "react-native";
+import { Image, Platform, StyleSheet, useWindowDimensions } from "react-native";
 import { formatWhen, SegmentedControl, type SegmentedOption, Text } from "../../../client/sdk";
 import { mediaSource } from "./api";
 import { CameraPlayer } from "./CameraPlayer";
+import { EventDetails } from "./EventDetails";
 import { describeEvent, type FeedEvent, timelinePath } from "./events";
 import { Frame, MessageOverlay } from "./Frame";
 import { MediaModal } from "./MediaModal";
@@ -33,6 +34,8 @@ export function EventModal({ event, cameraName, onClose }: EventModalProps) {
   const [view, setView] = useState<View>(() => firstView(event));
   const [clipFailed, setClipFailed] = useState(false);
   const [timeline] = useState(() => timelinePath(event, Date.now()));
+  const { width, height } = useWindowDimensions();
+  const isSheet = Platform.OS === "ios" && height > width;
   const views = listViews(event);
   const title = describeEvent(event);
 
@@ -58,7 +61,7 @@ export function EventModal({ event, cameraName, onClose }: EventModalProps) {
           The clip could not be played, so this is the recording from that time.
         </Text>
       )}
-      <Frame fill>
+      <Frame fill={!isSheet}>
         {view === "clip" && event.clip && (
           <CameraPlayer
             source={mediaSource(event.clip)}
@@ -86,6 +89,7 @@ export function EventModal({ event, cameraName, onClose }: EventModalProps) {
             <MessageOverlay message="There is no picture or recording of this event." />
           ))}
       </Frame>
+      {isSheet && <EventDetails event={event} cameraName={cameraName} />}
     </MediaModal>
   );
 }
