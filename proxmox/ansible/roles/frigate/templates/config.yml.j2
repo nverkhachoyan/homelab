@@ -88,6 +88,16 @@ cameras:
       width: 640
       height: 480
       fps: 5
+    # Mask the ticking Reolink clock and the swaying trees/streetlight above the
+    # gate so motion detection stays quiet when the driveway is still.
+    motion:
+      mask:
+        timestamp:
+          friendly_name: Timestamp
+          coordinates: 0,0,1,0,1,0.14,0,0.14
+        trees_and_sky:
+          friendly_name: Trees and Sky
+          coordinates: 0.23,0.25,0.66,0.32,0.66,0.51,0.23,0.51
     objects:
       track:
         - person
@@ -97,6 +107,33 @@ cameras:
       # Ignore cars on the street. They're so small that Frigate keeps losing and
       # finding them again, and each time sends a new alert. In pixels of the
       # detect stream: street cars are under 1600, driveway cars over 5000.
+      # Also mask the left parking spot and front porch steps where a partially
+      # occluded parked car and night glare otherwise jitter and re-trigger.
       filters:
         car:
           min_area: 2500
+          mask:
+            left_parked_and_porch:
+              friendly_name: Left Parked Car & Porch
+              coordinates: 0.2,0.6,0.325,0.6,0.325,0.81,0.6,0.81,0.6,1,0.2,1
+    # Alert on cars only when they pass through the middle/gate approach, not
+    # while sitting in the left or right parking spots. People still alert
+    # anywhere in view.
+    zones:
+      driveway_entry:
+        friendly_name: Driveway Entry
+        coordinates: 0.33,0.6,0.45,0.6,0.45,0.79,0.33,0.79
+        inertia: 4
+        objects:
+          - car
+      front_yard:
+        friendly_name: Front Yard
+        coordinates: 0,0,1,0,1,1,0,1
+        inertia: 3
+        objects:
+          - person
+    review:
+      alerts:
+        required_zones:
+          - driveway_entry
+          - front_yard
