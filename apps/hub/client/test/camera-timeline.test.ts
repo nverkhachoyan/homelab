@@ -259,6 +259,14 @@ test("thumbnails keep their distance and show what matters most", () => {
   assert.deepEqual(pickThumbnails([], span, 600), []);
 });
 
+test("an event that begins during a long one still gets its own picture", () => {
+  const events = [event("late", 3000, 3100), event("long", 1000, 3050)];
+  assert.deepEqual(
+    pickThumbnails(events, { start: 500, end: 9000 }, 600).map(({ time }) => time),
+    [1000, 3000],
+  );
+});
+
 test("a camera that recorded a moment ago is still recording", () => {
   const [range] = assumeOngoing([{ start: 1000, end: 1600 }], 1700);
   assert.equal(range.start, 1000);

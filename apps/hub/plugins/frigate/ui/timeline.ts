@@ -246,11 +246,15 @@ export function pickThumbnails(
   everyS: number,
 ): TimelineThumbnail[] {
   const thumbnails: TimelineThumbnail[] = [];
-  for (const { start, events: joined } of groupMarkers(events, span, 0)) {
-    const event = joined.reduce((best, next) => (rankEvent(next) <= rankEvent(best) ? next : best));
+  const seconds = (iso: string) => Date.parse(iso) / 1000;
+  const sorted = [...events].sort((a, b) => seconds(a.startTime) - seconds(b.startTime));
+  for (const event of sorted) {
+    if (event.endTime && seconds(event.endTime) < span.start) continue;
+    if (seconds(event.startTime) > span.end) break;
+    const time = clamp(seconds(event.startTime), span);
     const last = thumbnails.at(-1);
-    if (!last || start - last.time >= everyS) thumbnails.push({ time: start, event });
-    else if (rankEvent(event) < rankEvent(last.event)) last.event = event;
+    if (!last || time - last.time >= everyS) thumbnails.push({ time, event });
+    else if (rankEvent(event) <= rankEvent(last.event)) last.event = event;
   }
   return thumbnails;
 }
