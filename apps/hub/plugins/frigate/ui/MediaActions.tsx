@@ -7,7 +7,7 @@ import { canShare, FileProblem, type MediaFile, saveFile, shareFile } from "./fi
 interface MediaActionsProps {
   /** Null while there is nothing to save yet. */
   file: MediaFile | null;
-  what: "clip" | "picture";
+  what: "clip" | "picture" | "video";
 }
 
 /** Says how it went right here, as toasts would be hidden behind the sheet. */

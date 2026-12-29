@@ -1,7 +1,5 @@
 import type { FeedEvent } from "./events";
 
-export const HISTORY_DAYS = 14;
-
 export type EventKind = "all" | "person" | "doorbell" | "car" | "animal";
 export type KnownKind = Exclude<EventKind, "all">;
 
@@ -9,8 +7,11 @@ const KINDS: Record<string, KnownKind> = {
   person: "person",
   doorbell: "doorbell",
   car: "car",
+  motorcycle: "car",
+  bus: "car",
   dog: "animal",
   cat: "animal",
+  bird: "animal",
 };
 
 export function kindOf(label: string): KnownKind | null {
@@ -18,6 +19,8 @@ export function kindOf(label: string): KnownKind | null {
 }
 
 export interface Day {
+  /** Such as 2026-12-24, on this device's calendar. */
+  key: string;
   /** Days before today. */
   ago: number;
   /** In milliseconds since 1970. */
@@ -25,21 +28,57 @@ export interface Day {
   end: number;
 }
 
-export function dayBefore(nowMs: number, ago: number): Day {
-  const date = new Date(nowMs);
-  date.setHours(0, 0, 0, 0);
-  date.setDate(date.getDate() - ago);
-  const start = date.getTime();
-  date.setDate(date.getDate() + 1);
-  return { ago, start, end: date.getTime() };
+const DAY_MS = 24 * 60 * 60_000;
+const pad = (value: number) => String(value).padStart(2, "0");
+
+export function dayKey(timeMs: number): string {
+  const date = new Date(timeMs);
+  return [date.getFullYear(), pad(date.getMonth() + 1), pad(date.getDate())].join("-");
 }
 
-export function dayLabel({ ago, start }: Day): string {
-  if (ago === 0) return "Today";
-  if (ago === 1) return "Yesterday";
-  const date = new Date(start);
-  if (ago < 7) return date.toLocaleDateString([], { weekday: "long" });
-  return date.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+/** Goes through Date, as days last 23 or 25 hours when the clocks change. */
+export function dayFrom(key: string, nowMs: number): Day {
+  const [year, month, date] = key.split("-").map(Number);
+  const start = new Date(year, month - 1, date).getTime();
+  const end = new Date(year, month - 1, date + 1).getTime();
+  const now = new Date(nowMs);
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  return { key, ago: Math.round((today - start) / DAY_MS), start, end };
+}
+
+export const dayAt = (timeMs: number, nowMs: number): Day => dayFrom(dayKey(timeMs), nowMs);
+
+export function dayBefore(nowMs: number, ago: number): Day {
+  const now = new Date(nowMs);
+  return dayAt(new Date(now.getFullYear(), now.getMonth(), now.getDate() - ago).getTime(), nowMs);
+}
+
+const formatDate = ({ start }: Day, options: Intl.DateTimeFormatOptions) =>
+  new Date(start).toLocaleDateString([], options);
+
+export function dayLabel(day: Day): string {
+  if (day.ago === 0) return "Today";
+  if (day.ago === 1) return "Yesterday";
+  return formatDate(day, { weekday: "short", month: "short", day: "numeric" });
+}
+
+export const dateLabel = (day: Day): string =>
+  formatDate(day, { weekday: "long", month: "long", day: "numeric" });
+
+/** For headings and for screen readers, which have the room. */
+export function longDayLabel(day: Day): string {
+  const date = dateLabel(day);
+  if (day.ago === 0) return `Today, ${date}`;
+  if (day.ago === 1) return `Yesterday, ${date}`;
+  return date;
+}
+
+export function clockLabel(timeMs: number, withSeconds = false): string {
+  return new Date(timeMs).toLocaleTimeString([], {
+    hour: "numeric",
+    minute: "2-digit",
+    ...(withSeconds && { second: "2-digit" }),
+  });
 }
 
 export interface HistoryFilter {
@@ -95,8 +134,6 @@ export function neighborsOf(events: FeedEvent[], id: string): Neighbors {
 /** A name for a saved file that sorts by time. */
 export function fileName(camera: string, timeMs: number, extension: "mp4" | "jpg"): string {
   const date = new Date(timeMs);
-  const pad = (value: number) => String(value).padStart(2, "0");
-  const day = [date.getFullYear(), pad(date.getMonth() + 1), pad(date.getDate())].join("-");
   const time = [date.getHours(), date.getMinutes(), date.getSeconds()].map(pad).join("-");
-  return `${camera}_${day}_${time}.${extension}`;
+  return `${camera}_${dayKey(timeMs)}_${time}.${extension}`;
 }

@@ -13,6 +13,8 @@ interface FullScreenProps {
   title: string;
   status: ReactNode;
   controls: ReactNode;
+  /** Goes above the controls, from edge to edge. */
+  timeline?: ReactNode;
   /** Turns phones sideways, which makes the picture as large as it can be. */
   landscape: boolean;
   /** Keeps the controls in view. */
@@ -43,7 +45,16 @@ export function FullScreen(props: FullScreenProps) {
   );
 }
 
-function Contents({ title, status, controls, busy, sheet, onClose, children }: FullScreenProps) {
+function Contents({
+  title,
+  status,
+  controls,
+  timeline,
+  busy,
+  sheet,
+  onClose,
+  children,
+}: FullScreenProps) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const [showsControls, setShowsControls] = useState(true);
@@ -77,7 +88,14 @@ function Contents({ title, status, controls, busy, sheet, onClose, children }: F
             </Text>
             {status}
           </View>
-          <View style={[styles.bottom, { paddingBottom: Math.max(insets.bottom, 16) + 4 }]}>
+          <View
+            style={[
+              styles.bottom,
+              timeline ? styles.shade : null,
+              { paddingBottom: Math.max(insets.bottom, 16) + 4 },
+            ]}
+          >
+            {timeline && <View style={styles.timeline}>{timeline}</View>}
             <View style={styles.controls}>{controls}</View>
           </View>
         </>
@@ -113,5 +131,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     pointerEvents: "box-none",
   },
+  shade: { paddingTop: 10, backgroundColor: "rgba(0, 0, 0, 0.55)" },
+  timeline: { alignSelf: "stretch", marginBottom: 8 },
   controls: { width: "100%", maxWidth: 420 },
 });

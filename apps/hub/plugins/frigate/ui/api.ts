@@ -3,6 +3,8 @@ import { pluginApi } from "../../../client/sdk";
 import type {
   FrigateActivity,
   FrigateCameras,
+  FrigatePreviews,
+  FrigateRecordedDays,
   FrigateRecordedEvent,
   FrigateRecordedEvents,
   FrigateRecordings,
@@ -16,7 +18,6 @@ export const REFRESH_MS = 60_000;
 export const CAMERAS_REFRESH_MS = 60_000;
 const PAGE_SIZE = 100;
 const MAX_PAGES = 10;
-const DAY_MS = 24 * 60 * 60_000;
 
 export const getActivity = () => api.get<FrigateActivity>("activity");
 export const getCameras = () => api.get<FrigateCameras>("cameras");
@@ -45,20 +46,37 @@ async function listEventsBetween(start: number, end: number): Promise<FrigateRec
   return events;
 }
 
-const dayFetcher = remember((key: string) => () => {
-  const [start, end] = key.split("-").map(Number);
-  return listEventsBetween(start, end);
-});
+type Bounds = Pick<Day, "start" | "end">;
+
+/** One fetcher for every day, and for every camera if there is one. */
+function perDay<Result>(ask: (bounds: Bounds, camera: string) => Promise<Result>) {
+  const fetcher = remember((key: string) => {
+    const [camera, start, end] = key.split("/");
+    return () => ask({ start: Number(start), end: Number(end) }, camera);
+  });
+  return ({ start, end }: Bounds, camera = "") => fetcher(`${camera}/${start}/${end}`);
+}
+
+const spanQuery = ({ start, end }: Bounds) => `after=${start / 1000}&before=${end / 1000}`;
 
 /** All events of a day, newest first. */
-export const eventsOf = ({ start, end }: Pick<Day, "start" | "end">) =>
-  dayFetcher(`${start}-${end}`);
+export const eventsOf = perDay(({ start, end }) => listEventsBetween(start, end));
 
-/** What was recorded in the last day. */
-export const recordingsOf = remember((camera: string) => async () => {
-  const now = Date.now();
-  const query = `after=${(now - DAY_MS) / 1000}&before=${now / 1000}`;
-  return (await api.get<FrigateRecordings>(`cameras/${camera}/recordings?${query}`)).ranges;
+/** What was recorded on a day. */
+export const recordingsOf = perDay(async (bounds, camera) => {
+  const path = `cameras/${camera}/recordings?${spanQuery(bounds)}`;
+  return (await api.get<FrigateRecordings>(path)).ranges;
+});
+
+export const previewsOf = perDay((bounds, camera) =>
+  api.get<FrigatePreviews>(`cameras/${camera}/previews?${spanQuery(bounds)}`),
+);
+
+/** The days with video, on this device's calendar. */
+export const recordedDaysOf = remember((camera: string) => async () => {
+  const timezone = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const path = `cameras/${camera}/days?timezone=${timezone}`;
+  return (await api.get<FrigateRecordedDays>(path)).days;
 });
 
 export async function postOffer(path: string, sdp: string): Promise<string> {

@@ -1,6 +1,7 @@
 import { useVideoPlayer, VideoView } from "expo-video";
 import { useEffect, useImperativeHandle, useRef } from "react";
 import { StyleSheet } from "react-native";
+import { useInForeground } from "../../../client/sdk";
 import type { CameraPlayerProps } from "./player";
 
 const TIME_INTERVAL_S = 0.5;
@@ -14,6 +15,7 @@ export function CameraPlayer({
   controls = false,
   paused = false,
   muted = false,
+  speed = 1,
   ...callbacks
 }: CameraPlayerProps) {
   const latest = useRef(callbacks);
@@ -44,6 +46,16 @@ export function CameraPlayer({
   }, [player, paused]);
 
   useEffect(() => {
+    player.playbackRate = speed;
+  }, [player, speed]);
+
+  // iOS pauses videos when the app leaves the screen, and does not start them again.
+  const inForeground = useInForeground();
+  useEffect(() => {
+    if (inForeground && !paused) player.play();
+  }, [player, inForeground, paused]);
+
+  useEffect(() => {
     player.muted = muted;
   }, [player, muted]);
 
@@ -52,6 +64,7 @@ export function CameraPlayer({
     const subscriptions = [
       player.addListener("statusChange", ({ status }) => {
         if (status === "error") latest.current.onError?.();
+        else latest.current.onWaiting?.(status === "loading");
       }),
       player.addListener("timeUpdate", ({ currentTime }) => latest.current.onTime?.(currentTime)),
       player.addListener("playToEnd", () => latest.current.onEnd?.()),

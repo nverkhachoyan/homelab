@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { FeedEvent } from "../../plugins/frigate/ui/events.ts";
 import {
+  dayAt,
   dayBefore,
   dayLabel,
   eventsOfDay,
@@ -12,6 +13,8 @@ import {
   neighborsOf,
   presentKinds,
 } from "../../plugins/frigate/ui/history.ts";
+
+process.env.TZ = "America/Los_Angeles";
 
 const event = (id: string, label: string, subLabel: string | null = null, at = 0): FeedEvent => ({
   id,
@@ -57,7 +60,9 @@ test("only what was seen is offered as a filter", () => {
 test("days start at midnight, also when the clocks change", () => {
   const now = new Date(2026, 2, 9, 15, 30).getTime();
   for (const ago of [0, 1, 2]) {
-    const { start, end } = dayBefore(now, ago);
+    const { start, end, key } = dayBefore(now, ago);
+    assert.equal(key, `2026-03-0${9 - ago}`);
+    assert.equal(dayAt(end - 1, now).ago, ago);
     assert.equal(new Date(start).getHours(), 0);
     assert.equal(new Date(start).getDate(), 9 - ago);
     assert.equal(new Date(end).getDate(), 10 - ago);

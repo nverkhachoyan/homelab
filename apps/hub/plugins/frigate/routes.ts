@@ -59,8 +59,8 @@ const MAX_RECORDINGS_SPAN_S = 26 * 60 * 60;
 const MAX_CLIP_S = 10 * 60;
 const HOUR_S = 60 * 60;
 const FRESH_MS = 20_000;
-/** What is over only changes when Frigate deletes it. */
-const SETTLED_MS = 10 * 60_000;
+/** What is over only changes when Frigate deletes it to make room. */
+const SETTLED_MS = 2 * 60_000;
 /** The heights stills are made in: one for scrubbing, and the camera's own. */
 const STILL_QUERY = { small: "?height=360", full: "" };
 

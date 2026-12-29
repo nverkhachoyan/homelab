@@ -1,20 +1,20 @@
 import { Clapperboard } from "lucide-react-native";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { View } from "react-native";
 import { Button, Card, CardSkeleton, ChipGroup, type ChipOption, Text } from "../../../client/sdk";
-import { DayStrip } from "./DayStrip";
-import { EventRow } from "./EventRow";
-import type { FeedEvent } from "./events";
+import { type FeedEvent, personName } from "./events";
 import {
   type Day,
+  dayLabel,
   type EventKind,
   filterEvents,
   type HistoryFilter,
   type KnownKind,
   knownPeople,
-  NO_FILTER,
   presentKinds,
 } from "./history";
+import { MomentRow } from "./MomentRow";
+import { groupMoments, type Moment } from "./moments";
 
 const PAGE = 12;
 const KIND_LABELS: Record<KnownKind, string> = {
@@ -39,8 +39,8 @@ function listFilters(events: FeedEvent[], chosen: HistoryFilter): ChipOption<str
   else if (chosen.kind !== "all" && !kinds.includes(chosen.kind)) kinds.push(chosen.kind);
   return [
     { value: "all", label: "All" },
-    ...people.map((name) => ({ value: `who:${name}`, label: name })),
     ...kinds.map((kind) => ({ value: kind, label: KIND_LABELS[kind] })),
+    ...people.map((name) => ({ value: `who:${name}`, label: personName(name) })),
   ];
 }
 
@@ -48,76 +48,80 @@ interface EventFeedProps {
   /** Null while loading. */
   events: FeedEvent[] | null;
   error: string | null;
-  /** Empty where only the newest events are known. */
-  days: Day[];
-  ago: number;
-  onDay(ago: number): void;
-  onOpen(event: FeedEvent, shown: FeedEvent[]): void;
+  /** Null where only the newest events are known. */
+  day: Day | null;
+  filter: HistoryFilter;
+  /** The moment on screen. */
+  playing: string | null;
+  onFilter(filter: HistoryFilter): void;
+  onOpen(moment: Moment, shown: Moment[]): void;
 }
 
-export function EventFeed({ events, error, days, ago, onDay, onOpen }: EventFeedProps) {
-  const [filter, setFilter] = useState(NO_FILTER);
+export function EventFeed({
+  events,
+  error,
+  day,
+  filter,
+  playing,
+  onFilter,
+  onOpen,
+}: EventFeedProps) {
   const [limit, setLimit] = useState(PAGE);
-  const shown = filterEvents(events ?? [], filter);
+  const moments = useMemo(() => groupMoments(filterEvents(events ?? [], filter)), [events, filter]);
   const filters = listFilters(events ?? [], filter);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: every day starts with a short list
+  useEffect(() => setLimit(PAGE), [day?.key]);
 
   return (
     <Card
       icon={Clapperboard}
-      title="Events"
+      title={day ? `What happened ${dayPhrase(day)}` : "What happened"}
       error={error}
-      action={
-        events &&
-        events.length > 0 && (
-          <Text color="muted" size={12.5}>
-            {shown.length === 1 ? "1 event" : `${shown.length} events`}
-          </Text>
-        )
-      }
     >
-      {days.length > 0 && (
-        <DayStrip
-          days={days}
-          value={ago}
-          onChange={(next) => {
-            onDay(next);
-            setLimit(PAGE);
-          }}
-        />
-      )}
       {filters.length > 2 && (
         <ChipGroup
-          label="Filter events"
+          label="Show only"
           options={filters}
           value={toChip(filter)}
           onChange={(chip) => {
-            setFilter(fromChip(chip));
+            onFilter(fromChip(chip));
             setLimit(PAGE);
           }}
         />
       )}
-      {shown.length > 0 && (
+      {moments.length > 0 && (
         <View>
-          {shown.slice(0, limit).map((event) => (
-            <EventRow key={event.id} event={event} onOpen={() => onOpen(event, shown)} />
+          {moments.slice(0, limit).map((moment) => (
+            <MomentRow
+              key={moment.id}
+              moment={moment}
+              playing={moment.id === playing}
+              onOpen={() => onOpen(moment, moments)}
+            />
           ))}
         </View>
       )}
-      {shown.length > limit && (
+      {moments.length > limit && (
         <Button onPress={() => setLimit(limit + 3 * PAGE)}>
-          {`Show more (${shown.length - limit})`}
+          {`Show ${moments.length - limit} more`}
         </Button>
       )}
       {!events && !error && <CardSkeleton rows={4} />}
-      {events && shown.length === 0 && (
-        <Text color="muted" size={13}>
+      {events && moments.length === 0 && (
+        <Text color="muted" size={13.5}>
           {filter.kind !== "all"
             ? "Nothing like that on this day."
-            : ago === 0
+            : !day || day.ago === 0
               ? "Nothing has happened yet today."
               : "Nothing happened on this day."}
         </Text>
       )}
     </Card>
   );
+}
+
+function dayPhrase(day: Day): string {
+  const label = dayLabel(day);
+  return day.ago <= 1 ? label.toLowerCase() : `on ${label}`;
 }
