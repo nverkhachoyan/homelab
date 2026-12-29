@@ -67,8 +67,48 @@ export interface FrigateRecordedEvents {
 export interface RecordedRange {
   start: number;
   end: number;
+  /** How long its video plays, which differs a little where Frigate's segments overlap. */
+  length?: number;
 }
 
 export interface FrigateRecordings {
   ranges: RecordedRange[];
+}
+
+/** An hour on the clock that has video. */
+export interface RecordedHour {
+  hour: number;
+  /** Seconds of video. */
+  seconds: number;
+  events: number;
+}
+
+export interface RecordedDay {
+  /** Such as 2026-12-24, in the time zone that was asked for. */
+  day: string;
+  hours: RecordedHour[];
+}
+
+/** The days that have video, oldest first. */
+export interface FrigateRecordedDays {
+  days: RecordedDay[];
+}
+
+/** A small, silent video of about an hour in which a second is a second on the clock. */
+export interface PreviewVideo {
+  start: number;
+  end: number;
+  /** Below the camera's `previews/`. */
+  file: string;
+}
+
+export interface PreviewFrame {
+  time: number;
+  file: string;
+}
+
+/** What to show while scrubbing. Videos are made every hour, and frames fill in until then. */
+export interface FrigatePreviews {
+  videos: PreviewVideo[];
+  frames: PreviewFrame[];
 }
