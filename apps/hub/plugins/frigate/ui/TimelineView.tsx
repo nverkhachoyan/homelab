@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Image, StyleSheet, View, type ViewInstance } from "react-native";
+import { StyleSheet, View, type ViewInstance } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   cancelAnimation,
@@ -23,9 +23,9 @@ import Animated, {
 } from "react-native-reanimated";
 import { haptics, Text, useTheme } from "../../../client/sdk";
 import type { RecordedRange } from "../types.js";
-import { mediaSource } from "./api";
 import { eventColor } from "./eventColor";
 import type { FeedEvent } from "./events";
+import { Thumbnail } from "./Thumbnail";
 import {
   clockTicks,
   cutRange,
@@ -205,14 +205,7 @@ const Track = memo(function Track({
             { backgroundColor: colors.surface2, borderColor: eventColor(event, colors) },
           ]}
         >
-          {event.thumbnail && (
-            <Image
-              source={mediaSource(event.thumbnail)}
-              resizeMode="cover"
-              fadeDuration={0}
-              style={StyleSheet.absoluteFill}
-            />
-          )}
+          <Thumbnail key={event.id} path={event.thumbnail} />
         </Placed>
       ))}
     </>

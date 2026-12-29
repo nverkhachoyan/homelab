@@ -1,11 +1,10 @@
 import { Camera, ChevronRight, Play } from "lucide-react-native";
-import { useState } from "react";
-import { Image, Platform, Pressable, StyleSheet, View } from "react-native";
+import { Platform, Pressable, StyleSheet, View } from "react-native";
 import { formatRunTime, Icon, metrics, Text, useTheme } from "../../../client/sdk";
-import { mediaSource } from "./api";
 import { eventColor } from "./eventColor";
 import { clockLabel } from "./history";
 import { describeMoment, type Moment } from "./moments";
+import { Thumbnail } from "./Thumbnail";
 
 const IS_IOS = Platform.OS === "ios";
 
@@ -24,7 +23,6 @@ interface MomentRowProps {
 
 export function MomentRow({ moment, playing, onOpen }: MomentRowProps) {
   const { colors } = useTheme();
-  const [failedImage, setFailedImage] = useState<string | null>(null);
   const { main, hasVideo, start } = moment;
   const { thumbnail } = main;
   const announced = moment.events.some((event) => event.announced);
@@ -53,16 +51,11 @@ export function MomentRow({ moment, playing, onOpen }: MomentRowProps) {
       ]}
     >
       <View style={[styles.thumbnail, { backgroundColor: colors.surface2 }]}>
-        {thumbnail && thumbnail !== failedImage ? (
-          <Image
-            source={mediaSource(thumbnail)}
-            resizeMode="cover"
-            onError={() => setFailedImage(thumbnail)}
-            style={StyleSheet.absoluteFill}
-          />
-        ) : (
-          <Icon icon={Camera} size={20} color={colors.muted} />
-        )}
+        <Thumbnail
+          key={thumbnail}
+          path={thumbnail}
+          fallback={<Icon icon={Camera} size={20} color={colors.muted} />}
+        />
         {hasVideo && (
           <View style={styles.play}>
             <Icon icon={Play} size={11} color="#ffffff" />
