@@ -1,0 +1,2 @@
+kernel_log_port: 6666
+kernel_log_server_host: "{{ groups['kernel_log_server'] | first }}"

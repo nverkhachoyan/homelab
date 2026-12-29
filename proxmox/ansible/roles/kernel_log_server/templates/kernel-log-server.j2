@@ -1,0 +1,22 @@
+#!/usr/bin/python3 -u
+# Managed by Ansible (proxmox/ansible, role kernel_log_server).
+# Prints kernel messages sent by kernel-log-client on the other nodes.
+# systemd writes the output to the journal.
+import socket
+
+NODES = {
+{% for host in groups['kernel_log_clients'] %}
+    "{{ hostvars[host].ansible_host }}": "{{ host }}",
+{% endfor %}
+}
+
+sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+sock.bind(("{{ ansible_host }}", {{ kernel_log_port }}))
+while True:
+    data, (address, _) = sock.recvfrom(65535)
+    node = NODES.get(address)
+    if node is None:
+        continue
+    for line in data.decode("utf-8", "replace").splitlines():
+        if line.strip():
+            print(f"{node}: {line}")

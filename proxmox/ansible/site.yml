@@ -8,6 +8,24 @@
     - virgl_host
     - role: proxmorph
       tags: proxmorph
+    - role: freeze_recovery
+      tags: freeze_recovery
+    - role: root_mail
+      tags: root_mail
+
+- name: Record kernel messages from the other nodes
+  hosts: kernel_log_server
+  gather_facts: false
+  roles:
+    - role: kernel_log_server
+      tags: kernel_log
+
+- name: Send kernel messages to the log server
+  hosts: kernel_log_clients
+  gather_facts: false
+  roles:
+    - role: kernel_log_client
+      tags: kernel_log
 
 - name: Enable Intel GVT-g virtual GPUs
   hosts: gvt_hosts

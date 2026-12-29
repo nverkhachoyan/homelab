@@ -28,8 +28,9 @@ The inventory uses IPs because node hostnames don't resolve on the LAN.
 
 Pins every other node's MAC address on each node. Without it, any device on the
 LAN that announces a node's IP takes over that node's traffic for about 9
-seconds, long enough for the node to drop out of the cluster. A Tuya device
-that wakes up claiming 192.168.1.80 did this to zeus several times a day.
+seconds, long enough for the node to drop out of the cluster. An unidentified
+Tuya device (`d8:c8:0c:15:6b:71`) did this to zeus several times a day: whenever
+it joins the Wi-Fi it claims 192.168.1.80, zeus's IP until 2026-12-24.
 
 - Persistent: `/etc/network/if-up.d/pinned-neighbors` runs whenever `vmbr0`
   comes up.
@@ -111,6 +112,48 @@ To upgrade, bump `proxmorph_version` in `roles/proxmorph/defaults/main.yml`
 and run `ansible-playbook site.yml --tags proxmorph`. Other subcommands
 (`status`, `default-theme <key>`, `auto-theme enable`, `uninstall`) are run on a
 node with `/opt/proxmorph/install.sh`.
+
+### `freeze_recovery`
+
+Gets a frozen node running again without someone pressing the power button.
+Added after poseidon froze for 7 hours on 2026-12-28 and logged nothing.
+
+- Switches Proxmox's watchdog from `softdog` to the Intel hardware one
+  (`iTCO_wdt`), which resets the node even when the whole kernel is stuck.
+  Needs a node reboot to take effect.
+- Reboots 10 seconds after a kernel panic, and treats a CPU stuck with
+  interrupts off as a panic. The kernel saves panics to EFI storage, and systemd
+  moves them to `/var/lib/systemd/pstore` at the next boot.
+
+Check: `cat /sys/class/watchdog/watchdog0/identity` prints `iTCO_wdt`.
+
+### `kernel_log_server` (athena) and `kernel_log_client` (the other nodes)
+
+The other nodes send kernel warnings and errors to athena over UDP as they
+happen, so the messages before a crash survive even if the node can't write to
+its own disk. A small service reads them from `/dev/kmsg`. It can't send the
+panic message itself; look in `/var/lib/systemd/pstore` for that. athena's own
+messages aren't sent anywhere. Read them on athena:
+
+```sh
+journalctl -t kernel-log
+```
+
+To test it, run `echo '<3>kernel log test' > /dev/kmsg` on a node.
+
+netconsole doesn't work here: it can't use `vmbr0` while a VM with the firewall
+option is attached to it.
+
+### `root_mail`
+
+Builds `/etc/aliases.db`, which was missing on some nodes. Without it, mail to
+root (disk warnings from `smartd`, cron errors) stays in the Postfix queue. With
+it, Proxmox's notification system gets the mail and sends it to its targets.
+
+The targets are set up by hand under Datacenter > Notifications, because one
+needs a password: `proton` (email, using an SMTP token from Proton's settings)
+and `proxman` (phone). The built-in `mail-to-root` isn't used: it sends straight
+from the home IP, which Gmail rejects.
 
 ### `gvt_host` (hosts in `gvt_hosts`: zeus)
 
