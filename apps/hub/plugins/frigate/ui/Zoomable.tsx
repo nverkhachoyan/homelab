@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { StyleSheet, useWindowDimensions } from "react-native";
-import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 
 export const MAX_ZOOM = 5;
@@ -69,13 +69,10 @@ export function Zoomable({ onTap, children }: ZoomableProps) {
   }));
 
   return (
-    // Modals are outside of the root view that the app has.
-    <GestureHandlerRootView style={StyleSheet.absoluteFill}>
-      <GestureDetector gesture={gesture}>
-        <Animated.View style={StyleSheet.absoluteFill}>
-          <Animated.View style={[StyleSheet.absoluteFill, zoomed]}>{children}</Animated.View>
-        </Animated.View>
-      </GestureDetector>
-    </GestureHandlerRootView>
+    <GestureDetector gesture={gesture}>
+      <Animated.View style={StyleSheet.absoluteFill}>
+        <Animated.View style={[StyleSheet.absoluteFill, zoomed]}>{children}</Animated.View>
+      </Animated.View>
+    </GestureDetector>
   );
 }

@@ -330,7 +330,12 @@ export function CameraStage({
             )
           }
           landscape={fullScreen === "button"}
-          busy={talk.state.phase !== "idle" || talk.state.problem !== null || playback.scrubbing}
+          busy={
+            talk.state.phase !== "idle" ||
+            talk.state.problem !== null ||
+            playback.scrubbing ||
+            (!isLive && playback.paused)
+          }
           controls={
             isLive ? (
               <LiveControls {...liveControls} onPicture />
