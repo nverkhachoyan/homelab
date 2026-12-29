@@ -24,7 +24,7 @@ const MAX_MOMENT_S = 5 * 60;
 const seconds = (iso: string) => Date.parse(iso) / 1000;
 
 function toMoment(events: FeedEvent[]): Moment {
-  const ranked = events.toSorted((a, b) => rankEvent(a) - rankEvent(b));
+  const ranked = [...events].sort((a, b) => rankEvent(a) - rankEvent(b));
   const [main] = ranked;
   const ends = events.map(({ endTime }) => (endTime ? seconds(endTime) : null));
   return {
@@ -45,7 +45,7 @@ export function groupMoments(events: FeedEvent[]): Moment[] {
   const moments: FeedEvent[][] = [];
   let first = 0;
   let reach = 0;
-  for (const event of events.toSorted((a, b) => seconds(a.startTime) - seconds(b.startTime))) {
+  for (const event of [...events].sort((a, b) => seconds(a.startTime) - seconds(b.startTime))) {
     const start = seconds(event.startTime);
     const end = Math.min(event.endTime ? seconds(event.endTime) : start, start + MAX_PULL_S);
     const current = moments.at(-1);
