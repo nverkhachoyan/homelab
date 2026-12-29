@@ -77,6 +77,7 @@ function LiveCamera({ camera, answer, opened, onOpen, initial, asked, onTime }: 
     () => groupMoments(filterEvents(footage.events, filter)),
     [footage.events, filter],
   );
+  const { olderKey } = footage;
   const playing = time === null || scrubbing ? null : momentAt(moments, time, LEAD_IN_S);
 
   useEffect(() => onTime(time), [onTime, time]);
@@ -118,6 +119,7 @@ function LiveCamera({ camera, answer, opened, onOpen, initial, asked, onTime }: 
           playing={playing?.id ?? null}
           onFilter={setFilter}
           onOpen={open}
+          onOlder={olderKey ? () => go({ kind: "day", key: olderKey }) : undefined}
         />
       </View>
     </View>

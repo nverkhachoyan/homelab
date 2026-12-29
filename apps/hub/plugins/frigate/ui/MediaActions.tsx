@@ -46,6 +46,7 @@ export function MediaActions({ file, what }: MediaActionsProps) {
       <View style={styles.row}>
         <View style={styles.button}>
           <Button
+            variant={what === "video" ? "primary" : undefined}
             icon={Download}
             loading={running === "save"}
             disabled={!file || running !== null}

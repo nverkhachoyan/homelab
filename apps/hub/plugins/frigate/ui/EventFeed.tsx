@@ -55,6 +55,8 @@ interface EventFeedProps {
   playing: string | null;
   onFilter(filter: HistoryFilter): void;
   onOpen(moment: Moment, shown: Moment[]): void;
+  /** Goes to the day before, if that has video. */
+  onOlder?(): void;
 }
 
 export function EventFeed({
@@ -65,6 +67,7 @@ export function EventFeed({
   playing,
   onFilter,
   onOpen,
+  onOlder,
 }: EventFeedProps) {
   const [limit, setLimit] = useState(PAGE);
   const moments = useMemo(() => groupMoments(filterEvents(events ?? [], filter)), [events, filter]);
@@ -117,6 +120,7 @@ export function EventFeed({
               : "Nothing happened on this day."}
         </Text>
       )}
+      {events?.length === 0 && onOlder && <Button onPress={onOlder}>See the day before</Button>}
     </Card>
   );
 }

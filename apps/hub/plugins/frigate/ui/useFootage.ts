@@ -56,6 +56,8 @@ export interface CameraFootage extends Footage {
   recordedDays: RecordedDay[] | null;
   /** Why the day could not be loaded. */
   error: string | null;
+  /** The day before it, unless that has no video. */
+  olderKey: string | undefined;
   refresh(): void;
 }
 
@@ -76,13 +78,14 @@ export function useFootage(
   const todayKey = today.key;
   const days = useMemo(() => recordedDays?.map(({ day }) => day) ?? null, [recordedDays]);
   const { ago } = dayFrom(key, now);
-  const olderKey = days?.findLast((day) => day < key) ?? dayBefore(now, ago + 1).key;
+  const dayBeforeKey = dayBefore(now, ago + 1).key;
+  const olderKey = days ? days.findLast((day) => day < key) : dayBeforeKey;
   const newerKey =
     ago === 0 ? key : (days?.find((day) => day > key) ?? dayBefore(now, ago - 1).key);
   const isVisible = ({ start, end }: Day) =>
     start / 1000 < visible.end && end / 1000 > visible.start;
 
-  const older = dayFrom(olderKey, now);
+  const older = dayFrom(olderKey ?? dayBeforeKey, now);
   const newer = dayFrom(newerKey, now);
   const chosen = useDay(camera, dayFrom(key, now), { recordings: true });
   const slots = [
@@ -119,6 +122,7 @@ export function useFootage(
     dayEvents: chosen.events,
     days,
     recordedDays,
+    olderKey,
     error: chosen.ranges && chosen.events ? null : chosen.error,
     refresh: () => {
       chosen.refresh();

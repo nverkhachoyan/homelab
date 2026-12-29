@@ -63,7 +63,9 @@ export function describeRecorded(key: string, recorded: RecordedDay | undefined)
   const seconds = recorded.hours.reduce((total, hour) => total + hour.seconds, 0);
   const { start, end } = dayFrom(key, Date.now());
   const available = (Math.min(end, Date.now()) - start) / 1000;
-  if (seconds >= available * MOSTLY_RECORDED) return "Video of the whole day";
+  if (seconds >= available * MOSTLY_RECORDED) {
+    return end > Date.now() ? "Video of the whole day so far" : "Video of the whole day";
+  }
   const minutes = Math.max(1, Math.round(seconds / 60));
   if (minutes < 60) return `${minutes} ${minutes === 1 ? "minute" : "minutes"} of video`;
   const hours = Math.round(minutes / 60);

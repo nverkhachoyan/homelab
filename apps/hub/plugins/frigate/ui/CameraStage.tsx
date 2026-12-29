@@ -29,15 +29,16 @@ import { SnapshotSheet } from "./SnapshotSheet";
 import { LEAD_IN_S } from "./seek";
 import { TIMELINE_HEIGHT, type TimelineHandle, TimelineView } from "./TimelineView";
 import { isMicrophoneInUse } from "./talkStatus";
-import { MAX_CLIP_S, type Span } from "./timeline";
+import type { Span } from "./timeline";
 import { useIsPhone } from "./useLandscape";
 import { useLive } from "./useLive";
 import { type PlaybackControl, SPEEDS } from "./usePlayback";
 import { useTalk } from "./useTalk";
 import { WhenSheet } from "./WhenSheet";
 
-/** What is saved when nothing in particular is on screen. */
+/** What is saved when nothing in particular is on screen, or something that takes long. */
 const CLIP_S = 30;
+const WHOLE_MOMENT_S = 2 * 60;
 
 interface CameraStageProps {
   camera: FrigateCameraSummary;
@@ -127,8 +128,7 @@ export function CameraStage({
   const step = (seconds: number) =>
     go({ kind: seconds > 0 ? "after" : "before", time: time + seconds });
 
-  const { day, days } = footage;
-  const olderKey = days ? days.findLast((key) => key < day.key) : dayBefore(now, day.ago + 1).key;
+  const { day, days, olderKey } = footage;
   const newerKey =
     day.ago === 0
       ? undefined
@@ -179,9 +179,11 @@ export function CameraStage({
   };
   const startClip = () => {
     const shown = momentAt(moments, time, LEAD_IN_S);
-    const start = shown ? shown.start - LEAD_IN_S : time;
-    const end = shown?.end ? shown.end + LEAD_IN_S : start + CLIP_S;
-    setClip({ start, end: Math.min(Math.max(end, start + LEAD_IN_S), start + MAX_CLIP_S) });
+    setClip(
+      shown?.end && shown.end - shown.start <= WHOLE_MOMENT_S
+        ? { start: shown.start - LEAD_IN_S, end: shown.end + LEAD_IN_S }
+        : { start: time, end: time + CLIP_S },
+    );
   };
   const pictureButtons = { sound, onSound: setSound, onSnapshot: takeSnapshot };
   const playbackControls = {
