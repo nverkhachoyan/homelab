@@ -25,6 +25,7 @@ export function PreviewPlayer({ source, position, onReady }: PreviewPlayerProps)
       player={player}
       accessible={false}
       nativeControls={false}
+      allowsVideoFrameAnalysis={false}
       contentFit="contain"
       // Two surface views on top of each other would hide one of them on Android.
       surfaceType="textureView"

@@ -79,6 +79,7 @@ export function CameraPlayer({
       player={player}
       aria-label={label}
       nativeControls={controls}
+      allowsVideoFrameAnalysis={false}
       contentFit="contain"
       fullscreenOptions={{ enable: true }}
       onFirstFrameRender={() => latest.current.onReady?.()}

@@ -33,7 +33,13 @@ export function DayBar({ day, onOlder, onNewer, onChoose }: DayBarProps) {
         ]}
       >
         <Icon icon={Calendar} size={16} color={colors.accent} />
-        <Text size={14} weight="600" numberOfLines={1} style={styles.label}>
+        <Text
+          size={14}
+          weight="600"
+          numberOfLines={1}
+          maxFontSizeMultiplier={1.6}
+          style={styles.label}
+        >
           {dayLabel(day)}
         </Text>
         <Icon icon={ChevronDown} size={13} color={colors.muted} />

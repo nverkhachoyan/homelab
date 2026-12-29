@@ -87,6 +87,7 @@ export function RoundButton({
           size={11.5}
           weight="500"
           numberOfLines={1}
+          maxFontSizeMultiplier={1.35}
           color="textSecondary"
           style={onPicture && styles.onPicture}
         >

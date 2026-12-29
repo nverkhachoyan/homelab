@@ -39,6 +39,8 @@ import { WhenSheet } from "./WhenSheet";
 /** What is saved when nothing in particular is on screen, or something that takes long. */
 const CLIP_S = 30;
 const WHOLE_MOMENT_S = 2 * 60;
+/** From here on, the time and the way back to live do not fit next to each other. */
+const LARGE_TEXT = 1.3;
 
 interface CameraStageProps {
   camera: FrigateCameraSummary;
@@ -66,7 +68,7 @@ export function CameraStage({
   onVisible,
 }: CameraStageProps) {
   const { colors } = useTheme();
-  const { width, height } = useWindowDimensions();
+  const { width, height, fontScale } = useWindowDimensions();
   const active = useIsActive();
   const inForeground = useInForeground();
   const isPhone = useIsPhone();
@@ -255,7 +257,7 @@ export function CameraStage({
             <PlaybackControls {...playbackControls} />
           )}
         </View>
-        <View style={styles.moment}>
+        <View style={[styles.moment, fontScale > LARGE_TEXT && styles.stacked]}>
           <View style={styles.heading}>
             <Text size={20} weight="700" style={styles.time}>
               {heading}
@@ -435,6 +437,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
     paddingHorizontal: 4,
   },
+  stacked: { flexDirection: "column", flexWrap: "nowrap", alignItems: "stretch" },
   heading: { flexGrow: 1, flexShrink: 1, gap: 2 },
   time: { fontVariant: ["tabular-nums"] },
   tools: {
