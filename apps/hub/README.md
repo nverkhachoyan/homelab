@@ -142,9 +142,13 @@ need access to the hub.
   `<name>_sub` becomes the low-bandwidth choice. The hub only passes the offer and answer on: the video
   goes straight from Frigate to the viewer, so port 8555 must be reachable. Without WebRTC, as in Expo
   Go, the app shows a new image every second.
-- The timeline plays Frigate's recordings, one hour at a time, and shows stills while scrubbing.
+- The timeline reaches as far back as Frigate has video, which its `record` settings decide. Frigate
+  is asked which days and hours that is, so nothing changes in the hub when it keeps more or less.
+  Days are loaded one at a time, and follow the time zone of the viewer.
+- Recordings play up to an hour at a time. Gaps are drawn as gaps, and playback skips them. Scrubbing
+  shows Frigate's small preview videos, and a sharp still once it stops.
 - Frigate makes clips while sending them and ignores `Range`, so they may not be seekable. The app
-  plays the recording instead, and uses clips to save and share.
+  plays the recording instead, and uses clips to save and share, up to 10 minutes each.
 - Two-way talk works for doorbells, over a connection of its own that opens with the Talk button and
   closes with it. go2rtc needs a source that accepts sound, such as the camera's RTSP address.
 
@@ -152,7 +156,11 @@ need access to the hub.
 |---|---|
 | `POST cameras/<name>/webrtc` | View. Refuses offers that could send sound or video |
 | `POST cameras/<name>/talk` | Control. Accepts only offers for two-way sound |
-| `GET cameras/<name>/recordings` | View. The stretches of the last day that were recorded |
+| `GET cameras/<name>/days?timezone=<zone>` | View. The days with video, and how much of it every hour has |
+| `GET cameras/<name>/recordings?after=<time>&before=<time>` | View. What was recorded in up to 26 hours |
+| `GET cameras/<name>/previews?after=<time>&before=<time>` | View. The small videos and pictures to scrub through |
+| `GET cameras/<name>/previews/<file>` | View. One of those |
+| `GET cameras/<name>/clip/<start>/<end>` | View. A stretch of video to save |
 | `GET cameras/<name>/stills/<time>/<size>` | View. A picture from the recordings |
 
 Both `POST` routes take the SDP as `application/sdp` or as JSON `{ "sdp": "..." }`.
