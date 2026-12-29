@@ -25,10 +25,10 @@ import {
   TOPIC,
 } from "./api";
 import { CameraStage } from "./CameraStage";
+import { EventFeed } from "./EventFeed";
 import { EventSheet } from "./EventSheet";
 import { type FeedEvent, fromRecording, listEvents, snapshotPath } from "./events";
 import { Frame, MessageOverlay } from "./Frame";
-import { History } from "./History";
 import { dayBefore, eventsOfDay, HISTORY_DAYS } from "./history";
 import { useClock } from "./useClock";
 
@@ -75,7 +75,7 @@ function LiveCamera({ camera, answer, opened, onOpen }: CameraProps) {
   const days = Array.from({ length: HISTORY_DAYS }, (_, index) => dayBefore(now, index));
 
   const history = (
-    <History
+    <EventFeed
       events={source.data && eventsOfDay(events, day)}
       error={source.error}
       days={days}
@@ -135,7 +135,7 @@ function SnapshotCamera({ camera, onOpen }: CameraProps) {
           <LatestSnapshot camera={camera.name} snapshots={activity.data?.snapshots ?? []} />
         </Frame>
       </Card>
-      <History
+      <EventFeed
         events={activity.data && events}
         error={activity.error}
         days={[]}

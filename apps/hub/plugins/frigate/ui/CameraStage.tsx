@@ -22,7 +22,7 @@ import { describeLive } from "./liveStatus";
 import { PictureButtons, PlaybackControls } from "./PlaybackControls";
 import { RecordingSurface } from "./RecordingSurface";
 import { SnapshotSheet } from "./SnapshotSheet";
-import { Timeline } from "./Timeline";
+import { Timeline } from "./TimelineView";
 import { isMicrophoneInUse } from "./talkStatus";
 import { DAY_S, groupMarkers, neighborMarker, timelineSpan } from "./timeline";
 import { useClock } from "./useClock";

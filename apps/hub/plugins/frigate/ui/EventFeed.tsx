@@ -44,7 +44,7 @@ function listFilters(events: FeedEvent[], chosen: HistoryFilter): ChipOption<str
   ];
 }
 
-interface HistoryProps {
+interface EventFeedProps {
   /** Null while loading. */
   events: FeedEvent[] | null;
   error: string | null;
@@ -55,7 +55,7 @@ interface HistoryProps {
   onOpen(event: FeedEvent, shown: FeedEvent[]): void;
 }
 
-export function History({ events, error, days, ago, onDay, onOpen }: HistoryProps) {
+export function EventFeed({ events, error, days, ago, onDay, onOpen }: EventFeedProps) {
   const [filter, setFilter] = useState(NO_FILTER);
   const [limit, setLimit] = useState(PAGE);
   const shown = filterEvents(events ?? [], filter);
