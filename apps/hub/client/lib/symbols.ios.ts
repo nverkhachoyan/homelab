@@ -20,12 +20,14 @@ import {
   ChevronLeft,
   ChevronRight,
   Clapperboard,
+  Clock,
   DatabaseBackup,
   Dog,
   Download,
   Droplets,
   ExternalLink,
   Flame,
+  Gauge,
   KeyRound,
   Laptop,
   LayoutDashboard,
@@ -51,6 +53,7 @@ import {
   RotateCcw,
   RotateCw,
   Router,
+  Scissors,
   Search,
   Send,
   Server,
@@ -77,6 +80,8 @@ import {
   Waypoints,
   Wind,
   X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react-native";
 
 export type SymbolName = Extract<SymbolViewProps["name"], string>;
@@ -101,12 +106,14 @@ const SYMBOLS = new Map<LucideIcon, SymbolName>([
   [ChevronLeft, "chevron.left"],
   [ChevronRight, "chevron.right"],
   [Clapperboard, "play.tv.fill"],
+  [Clock, "clock"],
   [DatabaseBackup, "externaldrive.fill.badge.timemachine"],
   [Dog, "pawprint.fill"],
   [Download, "square.and.arrow.down"],
   [Droplets, "drop.fill"],
   [ExternalLink, "arrow.up.right"],
   [Flame, "flame.fill"],
+  [Gauge, "gauge.with.dots.needle.67percent"],
   [Aperture, "camera.fill"],
   [KeyRound, "person.badge.key.fill"],
   [Laptop, "laptopcomputer"],
@@ -132,6 +139,7 @@ const SYMBOLS = new Map<LucideIcon, SymbolName>([
   [RotateCcw, "gobackward.10"],
   [RotateCw, "goforward.10"],
   [Router, "wifi.router.fill"],
+  [Scissors, "scissors"],
   [Search, "magnifyingglass"],
   [Send, "paperplane.fill"],
   [Server, "server.rack"],
@@ -158,6 +166,8 @@ const SYMBOLS = new Map<LucideIcon, SymbolName>([
   [Waypoints, "point.3.connected.trianglepath.dotted"],
   [Wind, "wind"],
   [X, "xmark"],
+  [ZoomIn, "plus.magnifyingglass"],
+  [ZoomOut, "minus.magnifyingglass"],
 ]);
 
 export function symbolFor(icon: LucideIcon): SymbolName | undefined {

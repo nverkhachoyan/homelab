@@ -2,7 +2,7 @@ import { Children, type ReactNode } from "react";
 import { Text as NativeText, type TextProps as NativeTextProps, Platform } from "react-native";
 import { fontSize, type ThemeColors, useTheme } from "../theme";
 
-const FONT_FAMILY = Platform.select({
+export const FONT_FAMILY = Platform.select({
   web: '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif',
 });
 
