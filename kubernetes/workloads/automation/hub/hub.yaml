@@ -70,6 +70,12 @@ plugins:
     lights:
       - { name: Bed light, nodeId: 2 }
 
+  # The bridge runs on the Raspberry Pi, see proxmox/ansible/gate_lock.yml.
+  gate-lock:
+    name: Gate
+    secret: ${GATE_LOCK_SECRET}
+    passcode: ${GATE_LOCK_PASSCODE}
+
   vangogh-diffuser:
     name: Vangogh 2.0
 

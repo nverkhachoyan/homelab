@@ -108,6 +108,7 @@ revoking a session or disabling a user stops them for that device.
 |---|---|---|
 | `alexa` | Speaks and announces on Echo speakers | Uses an unofficial API. [Sign-in](plugins/alexa/README.md) |
 | `frigate` | Frigate over MQTT, and optionally its HTTP API | Can announce a doorbell. [Video](#frigate-video) |
+| `gate-lock` | A TTLock Bluetooth lock | Needs the program in `bridge/` near the lock. [Setup](plugins/gate-lock/README.md) |
 | `homekit-thermostat` | A HomeKit thermostat on your network | Fahrenheit only. [Pairing](plugins/homekit-thermostat/README.md) |
 | `kubernetes` | In-cluster Kubernetes (`k3s`) nodes, pods, and root disk space | Uses a read-only ServiceAccount |
 | `matter` | Matter lights and blinds, through a Matter server | [Adding devices](plugins/matter/README.md) |
@@ -260,6 +261,9 @@ All of these are optional: `routes` (served under `/api/plugins/<id>/`), `alerts
 the System page, and in the header when it is a problem), `speaker`, `tools` (for AI agents, served at
 `/mcp`), `stop` and `readOnlyPosts`. Requests other than `GET` need control of the plugin, except `POST`
 to a path that matches one of `readOnlyPosts`, such as `/^\/search$/`.
+
+`getAdmin(c)` from the SDK returns the signed-in admin behind a request, for routes that need more than
+control of the plugin. API tokens are not a person, so it returns nothing for them.
 
 ## Check your changes
 

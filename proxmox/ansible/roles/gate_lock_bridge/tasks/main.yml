@@ -1,0 +1,120 @@
+- name: Check that the secrets are set
+  ansible.builtin.assert:
+    that:
+      - gate_lock_bridge_mqtt_password | length > 0
+      - gate_lock_bridge_secret | length >= 32
+      - gate_lock_bridge_key | string | length > 0
+    fail_msg: Set MQTT_HUB_PASSWORD, GATE_LOCK_SECRET and GATE_LOCK_KEY (see .env.example).
+    quiet: true
+  no_log: true
+
+- name: Install BlueZ
+  ansible.builtin.apt:
+    name: [bluez, rfkill]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+# Raspberry Pi OS can ship with Bluetooth switched off. The choice survives restarts.
+- name: See whether Bluetooth is switched off
+  ansible.builtin.command: /usr/sbin/rfkill --noheadings --output SOFT list bluetooth
+  register: gate_lock_bridge_rfkill
+  changed_when: false
+  check_mode: false
+
+- name: Switch Bluetooth on
+  ansible.builtin.command: /usr/sbin/rfkill unblock bluetooth
+  when: gate_lock_bridge_rfkill.stdout_lines | map('trim') | select('equalto', 'blocked') | length > 0
+  changed_when: true
+
+- name: Start Bluetooth
+  ansible.builtin.systemd_service:
+    name: bluetooth
+    enabled: true
+    state: started
+
+# D-Bus on Raspberry Pi OS refuses systemd's DynamicUser, because it cannot look it up.
+- name: Create the service's user
+  ansible.builtin.user:
+    name: gate-lock
+    system: true
+    create_home: false
+    home: /nonexistent
+    shell: /usr/sbin/nologin
+  notify: Restart gate-lock
+
+- name: Create the directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ gate_lock_bridge_dir }}", mode: "0755" }
+    - { path: "{{ gate_lock_bridge_dir }}/uv", mode: "0755" }
+    - { path: "{{ gate_lock_bridge_config }}", mode: "0700" }
+
+- name: Download uv
+  ansible.builtin.get_url:
+    url: "{{ gate_lock_bridge_uv_url }}"
+    checksum: "{{ gate_lock_bridge_uv_checksum }}"
+    dest: "{{ gate_lock_bridge_dir }}/uv.tar.gz"
+    mode: "0644"
+  register: gate_lock_bridge_uv
+
+- name: Unpack uv
+  ansible.builtin.unarchive:
+    src: "{{ gate_lock_bridge_dir }}/uv.tar.gz"
+    dest: "{{ gate_lock_bridge_dir }}/uv"
+    remote_src: true
+    owner: root
+    group: root
+    extra_opts: [--strip-components=1]
+  when: gate_lock_bridge_uv is changed
+
+- name: Copy the bridge
+  ansible.builtin.copy:
+    src: "{{ gate_lock_bridge_source }}/{{ item }}"
+    dest: "{{ gate_lock_bridge_dir }}/{{ item }}"
+    mode: "0644"
+  loop: [gate_lock.py, pyproject.toml, uv.lock]
+  notify: Restart gate-lock
+
+- name: Install Python and the packages
+  ansible.builtin.command:
+    cmd: "{{ gate_lock_bridge_dir }}/uv/uv sync --frozen --no-cache --managed-python"
+    chdir: "{{ gate_lock_bridge_dir }}"
+  environment:
+    UV_PYTHON_INSTALL_DIR: "{{ gate_lock_bridge_dir }}/python"
+  register: gate_lock_bridge_sync
+  changed_when: "' + ' in gate_lock_bridge_sync.stderr or ' - ' in gate_lock_bridge_sync.stderr"
+  notify: Restart gate-lock
+
+- name: Write the lock's key
+  ansible.builtin.copy:
+    content: "{{ gate_lock_bridge_key if gate_lock_bridge_key is string else gate_lock_bridge_key | to_json }}"
+    dest: "{{ gate_lock_bridge_config }}/key.json"
+    mode: "0600"
+  no_log: true
+  notify: Restart gate-lock
+
+- name: Write the settings
+  ansible.builtin.template:
+    src: bridge.env.j2
+    dest: "{{ gate_lock_bridge_config }}/bridge.env"
+    mode: "0600"
+  no_log: true
+  notify: Restart gate-lock
+
+- name: Install the service
+  ansible.builtin.template:
+    src: gate-lock.service.j2
+    dest: /etc/systemd/system/gate-lock.service
+    mode: "0644"
+  notify: Restart gate-lock
+
+- name: Start the bridge
+  ansible.builtin.systemd_service:
+    name: gate-lock
+    enabled: true
+    state: started
+    daemon_reload: true

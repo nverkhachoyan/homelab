@@ -1,0 +1,10 @@
+gate_lock_bridge_dir: /opt/gate-lock
+gate_lock_bridge_config: /etc/gate-lock
+gate_lock_bridge_source: "{{ playbook_dir }}/../../apps/hub/plugins/gate-lock/bridge"
+gate_lock_bridge_mqtt_url: mqtt://192.168.1.21:31883
+gate_lock_bridge_mqtt_password: "{{ lookup('ansible.builtin.env', 'MQTT_HUB_PASSWORD') }}"
+gate_lock_bridge_secret: "{{ lookup('ansible.builtin.env', 'GATE_LOCK_SECRET') }}"
+gate_lock_bridge_key: "{{ lookup('ansible.builtin.env', 'GATE_LOCK_KEY') }}"
+# Installs Python and the packages pinned in uv.lock.
+gate_lock_bridge_uv_url: https://github.com/astral-sh/uv/releases/download/0.13.13/uv-aarch64-unknown-linux-gnu.tar.gz
+gate_lock_bridge_uv_checksum: sha256:0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e
