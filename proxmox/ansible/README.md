@@ -258,6 +258,18 @@ ssh nverk@192.168.1.16 'sudo systemctl stop matter-server &&
 rm -r /tmp/matter-restore
 ```
 
+### `gate_lock_bridge` (matter-pi)
+
+Run by `gate_lock.yml`. Runs the gate lock's Bluetooth bridge (`apps/hub/plugins/gate-lock/bridge`)
+on the Raspberry Pi. It needs `MQTT_HUB_PASSWORD`, `GATE_LOCK_SECRET` and `GATE_LOCK_KEY` in `.env`,
+and has to be within Bluetooth range of the lock. To see whether it is:
+
+```sh
+ssh nverk@192.168.1.16 'journalctl -u gate-lock -n 20'
+```
+
+The key is not backed up from the Pi. Keep a copy of `GATE_LOCK_KEY` somewhere safe.
+
 ### `backup_server` (athena) and `backup_client` (zeus)
 
 Run by `backups.yml`. The first installs Proxmox Backup Server with its own

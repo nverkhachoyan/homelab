@@ -128,6 +128,16 @@ spec:
                 secretKeyRef:
                   name: automation-secrets
                   key: frigate_password
+            - name: GATE_LOCK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: automation-secrets
+                  key: gate_lock_secret
+            - name: GATE_LOCK_PASSCODE
+              valueFrom:
+                secretKeyRef:
+                  name: automation-secrets
+                  key: gate_lock_passcode
             # Self-signed certificates of the router, solar monitor, backup server, PVE cluster, and Frigate.
             - name: NODE_EXTRA_CA_CERTS
               value: /etc/hub/device-certs.pem

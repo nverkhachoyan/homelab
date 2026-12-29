@@ -1,0 +1,25 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Gate lock MQTT to Bluetooth bridge
+Wants=network-online.target
+After=network-online.target bluetooth.service
+
+[Service]
+EnvironmentFile={{ gate_lock_bridge_config }}/bridge.env
+LoadCredential=key:{{ gate_lock_bridge_config }}/key.json
+ExecStart={{ gate_lock_bridge_dir }}/.venv/bin/python -B {{ gate_lock_bridge_dir }}/gate_lock.py
+User=gate-lock
+PrivateTmp=true
+ProtectSystem=strict
+Restart=always
+RestartSec=10
+TimeoutStopSec=30
+NoNewPrivileges=true
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+PrivateDevices=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

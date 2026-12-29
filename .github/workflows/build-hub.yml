@@ -32,6 +32,9 @@ jobs:
       - run: pnpm -r typecheck
       - run: pnpm -r build
       - run: pnpm -r test
+      - uses: astral-sh/setup-uv@v10
+      - run: uv run --frozen python -m unittest
+        working-directory: apps/hub/plugins/gate-lock/bridge
 
   build:
     needs: check

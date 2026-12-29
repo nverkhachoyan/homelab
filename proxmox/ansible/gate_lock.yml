@@ -1,0 +1,6 @@
+- name: Run the gate lock's Bluetooth bridge
+  hosts: gate_lock_bridge
+  gather_facts: false
+  become: true
+  roles:
+    - gate_lock_bridge

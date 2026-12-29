@@ -1,0 +1,9 @@
+[project]
+name = "gate-lock-bridge"
+version = "1.0.0"
+description = "Relays signed commands from the hub over MQTT to a TTLock lock over Bluetooth"
+requires-python = ">=3.14"
+dependencies = ["aiomqtt==2.5.1", "bleak==3.1.0", "ttlock-ble==0.4.1"]
+
+[tool.uv]
+package = false

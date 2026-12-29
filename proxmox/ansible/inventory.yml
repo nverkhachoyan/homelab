@@ -52,6 +52,10 @@ all:
         frigate:
           ansible_host: 192.168.1.22
           ansible_user: nverk
+    # Runs the gate lock's Bluetooth bridge.
+    gate_lock_bridge:
+      hosts:
+        matter-pi:
     # Raspberry Pi that controls Matter devices. It has a fixed IP in UniFi.
     matter_server:
       hosts:

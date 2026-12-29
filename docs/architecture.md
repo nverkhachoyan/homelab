@@ -55,6 +55,10 @@ Real-Debrid-only streaming pipeline—no local torrenting or NFS:
 - **`matter-pi`** (`192.168.1.16`, Raspberry Pi 4): Runs the Matter server outside the cluster, set up by `proxmox/ansible/matter.yml`.
   - The server has no login, so its firewall accepts port 5580 only from `k3s-server-01`. Every pod there shares that address.
   - Thread devices still connect through the Echo's Thread radio, so the Echo must stay on until the Pi has its own.
+- **`gate-lock`** (`apps/hub/plugins/gate-lock/bridge`, on `matter-pi`): Locks and unlocks the TTLock gate lock over Bluetooth, without TTLock's cloud. Set up by `proxmox/ansible/gate_lock.yml`.
+  - Topics: `gate-lock/command`, `gate-lock/result`, `gate-lock/state` (retained) and `gate-lock/bridge` (retained `online`/`offline`).
+  - Commands are signed with `GATE_LOCK_SECRET`, work once and expire within a minute, because other devices share the broker.
+  - The lock's key is only on the Pi. The hub never has it.
 - **`ble-bridge`** (`apps/hub/plugins/vangogh-diffuser/bridge`): Runs outside the cluster, on one machine within Bluetooth range of the diffuser.
   - Topics: `diffuser/vangogh/cmd` (commands), `diffuser/vangogh/state` (retained state and last command result), `diffuser/vangogh/bridge` (retained `online`/`offline`, set to `offline` by the broker if the bridge disappears).
   - Bursts are saved to disk, so a restart still turns the diffuser off on time; a failed auto-off is retried until it works.
