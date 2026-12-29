@@ -48,6 +48,7 @@ export function PlaybackControls({
       <RoundButton
         {...captioned}
         icon={RotateCcw}
+        mark="10"
         label="Back 10 seconds"
         caption="10 sec"
         onPress={() => onStep(-SKIP_S)}
@@ -64,6 +65,7 @@ export function PlaybackControls({
       <RoundButton
         {...captioned}
         icon={RotateCw}
+        mark="10"
         label="Forward 10 seconds"
         caption="10 sec"
         onPress={() => onStep(SKIP_S)}

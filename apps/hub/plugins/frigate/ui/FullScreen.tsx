@@ -34,10 +34,13 @@ interface FullScreenProps {
 }
 
 export function FullScreen(props: FullScreenProps) {
-  useLandscape(props.landscape);
+  // Turning before the modal is there makes iPhones turn back and forth.
+  const [isShown, setIsShown] = useState(false);
+  useLandscape(props.landscape && isShown);
   return (
     <Modal
       visible
+      onShow={() => setIsShown(true)}
       animationType="fade"
       presentationStyle="fullScreen"
       statusBarTranslucent

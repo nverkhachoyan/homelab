@@ -280,6 +280,7 @@ export function CamerasScreen() {
 
 const styles = StyleSheet.create({
   columns: { flexDirection: "row", alignItems: "flex-start" },
-  main: { flex: 3, minWidth: 0 },
-  side: { flex: 2, minWidth: 0 },
+  // With "flex", the height from before a turn would be taken for the width after it.
+  main: { flexGrow: 3, width: 0 },
+  side: { flexGrow: 2, width: 0 },
 });
