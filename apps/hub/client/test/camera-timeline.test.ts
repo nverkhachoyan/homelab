@@ -17,6 +17,7 @@ import {
   positionOf,
   rankEvent,
   stillPath,
+  suggestClip,
   tickStep,
   timeAt,
   watchableParts,
@@ -265,6 +266,18 @@ test("an event that begins during a long one still gets its own picture", () => 
     pickThumbnails(events, { start: 500, end: 9000 }, 600).map(({ time }) => time),
     [1000, 3000],
   );
+});
+
+test("what is offered for saving always has video", () => {
+  const ranges = [
+    { start: 1000, end: 1012 },
+    { start: 5000, end: 9000 },
+  ];
+  assert.deepEqual(suggestClip(6000, ranges, 30), { start: 6000, end: 6030 });
+  assert.deepEqual(suggestClip(8990, ranges, 30), { start: 8970, end: 9000 });
+  assert.deepEqual(suggestClip(1008, ranges, 30), { start: 1000, end: 1012 });
+  assert.deepEqual(suggestClip(1013, ranges, 30), { start: 1000, end: 1012 });
+  assert.deepEqual(suggestClip(500, ranges, 30), { start: 500, end: 530 });
 });
 
 test("a camera that recorded a moment ago is still recording", () => {

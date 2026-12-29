@@ -41,10 +41,11 @@ interface ClipSheetProps {
 
 /** Chooses a stretch of video to keep. What it starts and ends with is on screen all the time. */
 export function ClipSheet({ camera, footage, initial, onClose }: ClipSheetProps) {
-  const [{ start, end }, setSpan] = useState<Span>(() => ({
-    start: Math.floor(initial.start),
-    end: Math.floor(Math.min(initial.end, initial.start + MAX_CLIP_S)),
-  }));
+  const [{ start, end }, setSpan] = useState<Span>(() => {
+    const first = Math.floor(initial.start);
+    const last = Math.floor(Math.min(initial.end, initial.start + MAX_CLIP_S));
+    return { start: first, end: Math.max(last, first + STEP_S) };
+  });
   const { width } = useWindowDimensions();
   const newest = Math.floor(Date.now() / 1000) - NOT_SAVED_YET_S;
   const length = end - start;

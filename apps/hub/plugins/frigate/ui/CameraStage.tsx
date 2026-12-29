@@ -29,7 +29,7 @@ import { SnapshotSheet } from "./SnapshotSheet";
 import { LEAD_IN_S } from "./seek";
 import { TIMELINE_HEIGHT, type TimelineHandle, TimelineView } from "./TimelineView";
 import { isMicrophoneInUse } from "./talkStatus";
-import type { Span } from "./timeline";
+import { type Span, suggestClip } from "./timeline";
 import { useIsPhone } from "./useLandscape";
 import { useLive } from "./useLive";
 import { type PlaybackControl, SPEEDS } from "./usePlayback";
@@ -110,17 +110,6 @@ export function CameraStage({
     setFullScreen("answer");
   }, [answer]);
 
-  const isSideways = Platform.OS !== "web" && isPhone && width > height;
-  const canFill = active && !covered && isLive && !snapshot;
-  const canFillRef = useRef(canFill);
-  canFillRef.current = canFill;
-  useEffect(() => {
-    setFullScreen((current) => {
-      if (isSideways) return current ?? (canFillRef.current ? "rotation" : null);
-      return current === "rotation" ? null : current;
-    });
-  }, [isSideways]);
-
   const time = playback.time ?? now / 1000;
   const previous = neighborMoment(moments, time, "previous");
   const next = neighborMoment(moments, time + LEAD_IN_S, "next");
@@ -159,6 +148,17 @@ export function CameraStage({
     setFullScreen(reason);
     playback.reload();
   };
+
+  const isSideways = Platform.OS !== "web" && isPhone && width > height;
+  const canFill = active && !covered && !playback.missing && !snapshot && !choosing && !clip;
+  const followTurn = useRef(() => {});
+  followTurn.current = () => {
+    if (isSideways && fullScreen === null && canFill) showFullScreen("rotation");
+    if (!isSideways && fullScreen === "rotation") showFullScreen(null);
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only turning the phone counts.
+  useEffect(() => followTurn.current(), [isSideways]);
+
   const takeSnapshot = () => {
     setSnapshot({ time: Math.floor(playback.time ?? Date.now() / 1000), live: isLive });
   };
@@ -182,7 +182,7 @@ export function CameraStage({
     setClip(
       shown?.end && shown.end - shown.start <= WHOLE_MOMENT_S
         ? { start: shown.start - LEAD_IN_S, end: shown.end + LEAD_IN_S }
-        : { start: time, end: time + CLIP_S },
+        : suggestClip(time, footage.ranges, CLIP_S),
     );
   };
   const pictureButtons = { sound, onSound: setSound, onSnapshot: takeSnapshot };

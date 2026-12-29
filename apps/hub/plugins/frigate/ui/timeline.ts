@@ -265,6 +265,17 @@ export const previewPath = (camera: string, file: string): string =>
 /** Stays in step with what the hub allows. */
 export const MAX_CLIP_S = 10 * 60;
 
+/** What to save at a moment: a stretch of this length, or all there is when that is less. */
+export function suggestClip(time: number, ranges: RecordedRange[], lengthS: number): Span {
+  const around =
+    ranges.find(({ start, end }) => start <= time && time < end) ??
+    // A short clip may just have ended.
+    ranges.findLast(({ end }) => end <= time);
+  if (!around) return { start: time, end: time + lengthS };
+  const start = Math.max(around.start, Math.min(time, around.end - lengthS));
+  return { start, end: Math.min(around.end, start + lengthS) };
+}
+
 export const clipPath = (camera: string, { start, end }: Span): string =>
   `cameras/${camera}/clip/${Math.floor(start)}/${Math.ceil(end)}`;
 
