@@ -87,7 +87,7 @@ async function startHub(
   const { hub: config } = parseConfig("apiToken: secret");
   const authStore = new MemoryAuthStore();
   const events = new EventBus();
-  const notifier = new Notifier("");
+  const notifier = new Notifier();
   const handlers: Array<(message: MqttMessage) => void> = [];
   const host = new PluginHost({
     events,
@@ -98,7 +98,6 @@ async function startHub(
     store: () => createMemoryStore(),
     notify: (request) => notifier.send(request),
     pushToEligible,
-    inQuietHours: () => false,
   });
   await host.loadAll({ frigate: settings });
   assert.equal(host.plugins[0].error, undefined);
@@ -907,6 +906,7 @@ test("Frigate events reach the phones of users who may see the cameras", async (
     [
       "frigate",
       {
+        alert: "people",
         title: "Person detected",
         body: "Seen on porch",
         data: {

@@ -213,7 +213,7 @@ test("ActivityLog and Notifier persist to and query from Postgres", async () => 
   assert.equal(events.length, 1);
   assert.equal(events[0].title, "Opened blinds");
 
-  const notifier = new Notifier("", { db });
+  const notifier = new Notifier({ db });
   notifier.speaker = { defaultDevice: "Echo", speak: async () => {} };
   await notifier.load();
   await notifier.send({ mode: "speak", message: "Laundry is done", source: "http" });

@@ -18,7 +18,7 @@ hub  →  MQTT  →  bridge (Raspberry Pi)  →  WiFi  →  relay (ESP32 near th
   control access can unlock.
 - Access is set on the Admin page, for all members at once.
 - Every unlock is recorded in the activity list and sent to the phones of users who may view the
-  lock, also during quiet hours.
+  lock. They can turn that off, but admins always hear that the gate may be unlocked.
 - AI agents and voice assistants have no access.
 
 ## What the app shows

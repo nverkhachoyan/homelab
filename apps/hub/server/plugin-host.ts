@@ -21,7 +21,6 @@ export interface HostServices {
   notify(request: NotifyRequest & { source: string }): Promise<NotifyResponse>;
   pushToEligible?(pluginId: string, request: MobilePushRequest): Promise<void>;
   recordActivity?(source: string, entry: ActivityInput): void;
-  inQuietHours(): boolean;
 }
 
 interface Task {
@@ -126,8 +125,7 @@ export class PluginHost {
     log: Logger,
     tasks: Task[],
   ): PluginContext<Settings> {
-    const { events, mqtt, store, db, notify, pushToEligible, recordActivity, inQuietHours } =
-      this.services;
+    const { events, mqtt, store, db, notify, pushToEligible, recordActivity } = this.services;
     return {
       settings,
       log,
@@ -152,7 +150,6 @@ export class PluginHost {
         else this.earlyPushes.push(push);
       },
       recordActivity: (entry) => recordActivity?.(id, entry),
-      inQuietHours,
     };
   }
 }

@@ -1,6 +1,7 @@
 import type {
   ActivityEntry,
   AdminOverviewResponse,
+  AlertSettings,
   AuthMeResponse,
   AuthSessionSummary,
   AuthUser,
@@ -60,6 +61,12 @@ export const adminApi = {
       "DELETE",
       `/api/admin/users/${encodeURIComponent(id)}/sessions`,
     ),
+};
+
+export const alertsApi = {
+  getSettings: () => request<AlertSettings>("GET", "/api/alert-settings"),
+  updateSettings: (choices: Record<string, boolean>) =>
+    request<AlertSettings>("PATCH", "/api/alert-settings", { body: choices }),
 };
 
 export const devicesApi = {

@@ -67,6 +67,12 @@ export default definePlugin({
 
     return {
       readOnlyPosts: [WEBRTC_ROUTE],
+      phoneAlerts: [
+        ...(settings.doorbell
+          ? [{ id: "doorbell", title: "Doorbell", detail: "Someone rings" }]
+          : []),
+        { id: "people", title: "People on camera", detail: "A camera sees someone" },
+      ],
       routes(app) {
         app.get("/activity", (c) => c.json(feed.getActivity()));
         app.get("/snapshots/:camera/:label", (c) => {

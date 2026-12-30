@@ -145,7 +145,7 @@ test("shows the last valid state and warns about the battery", async () => {
     unconfirmed: null,
     lastUnlock: null,
   });
-  assert.match(parts.alerts?.()[0] ?? "", /20%/);
+  assert.match(String(parts.alerts?.()[0]), /20%/);
 });
 
 test("AI agents get no access to the lock", async () => {
@@ -219,6 +219,7 @@ test("a restart in the middle of an unlock does not make the hub forget it", asy
   const restarted = await setup({ store: createMemoryStore(structuredClone(store.read())) });
   assert.equal(restarted.sent.length, 0);
   assert.match(restarted.pushed[0].title, /may be unlocked/);
+  assert.equal(restarted.pushed[0].adminsAlways, true);
   // The lock may still act on the command for a while after this reading.
   restarted.read({ locked: true, checkedAt: new Date(Date.now() + 5_000).toISOString() });
   const { locked, unconfirmed } = await restarted.getStatus();

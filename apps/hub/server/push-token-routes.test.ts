@@ -16,13 +16,12 @@ async function setup({ withStore = true } = {}) {
   const { hub: config } = parseConfig("apiToken: secret");
   const authStore = new MemoryAuthStore();
   const pushTokens = new MemoryPushTokenStore(authStore);
-  const notifier = new Notifier("");
+  const notifier = new Notifier();
   const host = new PluginHost({
     events: new EventBus(),
     mqtt: null,
     store: () => createMemoryStore(),
     notify: (request) => notifier.send(request),
-    inQuietHours: () => false,
   });
   const app = createApp({
     config,

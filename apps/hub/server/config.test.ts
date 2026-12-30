@@ -13,15 +13,19 @@ test("fills secrets from the environment at any depth", () => {
 
 test("leaves plugin secrets to the plugins, so one missing secret cannot stop the hub", () => {
   const { hub, plugins } = parseConfig(
-    'apiToken: secret\nquietHours: "22-8"\nplugins:\n  solar:\n    password: ${NOT_SET}\n  empty:\n',
+    "apiToken: secret\nplugins:\n  solar:\n    password: ${NOT_SET}\n  empty:\n",
   );
   assert.equal(hub.port, 8080);
   assert.deepEqual(plugins, { solar: { password: "${NOT_SET}" }, empty: null });
 });
 
+test("starts with a file from before quiet hours were removed", () => {
+  assert.equal(parseConfig('apiToken: a\nquietHours: "22-8"').hub.port, 8080);
+});
+
 test("rejects unknown and malformed settings", () => {
   assert.throws(() => parseConfig("apiToken: a\nquiethours: 22-8"), /quiethours/);
-  assert.throws(() => parseConfig("apiToken: a\nquietHours: late"), /quietHours/);
+  assert.throws(() => parseConfig("apiToken: a\nport: high"), /port/);
   assert.throws(() => parseConfig(""), /apiToken/);
   assert.throws(() => parseConfig("tokens: {}"), /apiToken/);
   assert.throws(() => parseConfig("tokens:\n  notify:\n    token: a\n    scopes: []"), /scopes/);

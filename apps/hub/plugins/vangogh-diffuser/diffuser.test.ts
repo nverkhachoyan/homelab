@@ -13,7 +13,6 @@ function setup() {
     name: "Diffuser",
     automation,
     log: console,
-    inQuietHours: () => false,
     mqtt: {
       subscribe: (filter, handler) => void handlers.set(filter, handler),
       publish: (_topic, payload) => void sent.push(payload as DiffuserCommandRequest),

@@ -46,10 +46,8 @@ const configSchema = z
     dataDir: z.string().default("/data"),
     apiToken: z.string().min(1).optional(),
     tokens: z.record(z.string().min(1), tokenEntrySchema).optional(),
-    quietHours: z
-      .string()
-      .regex(/^(\d{1,2}-\d{1,2})?$/, 'must look like "22-8", or be empty')
-      .default(""),
+    /** Not used any more. Still accepted, so that an old hub.yaml does not keep the hub from starting. */
+    quietHours: z.unknown().optional(),
     links: z.array(z.strictObject({ label: z.string(), url: z.url() })).default([]),
     mqtt: z
       .strictObject({

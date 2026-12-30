@@ -9,7 +9,6 @@ apiToken: ${HUB_API_TOKEN}
 #   notify:
 #     token: ${NOTIFY_API_TOKEN}
 #     scopes: [notify, mcp]
-quietHours: "22-8"
 
 links:
   - { label: Jellyfin, url: https://jellyfin.example.com }

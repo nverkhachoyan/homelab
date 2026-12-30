@@ -57,14 +57,13 @@ const PLUGINS: Record<string, Plugin> = {
 
 async function setup(plugins: Record<string, unknown>) {
   const { hub: config } = parseConfig("apiToken: secret");
-  const notifier = new Notifier("");
+  const notifier = new Notifier();
   const host = new PluginHost(
     {
       events: new EventBus(),
       mqtt: null,
       store: () => createMemoryStore(),
       notify: (request: NotifyRequest & { source: string }) => notifier.send(request),
-      inQuietHours: () => false,
     },
     async (id) => PLUGINS[id],
   );
@@ -130,7 +129,7 @@ test("a push from a plugin that is still loading goes out once the hub has start
   const pusher = definePlugin({
     settings: z.object({}),
     async setup({ pushToEligible }) {
-      await pushToEligible({ title: "Early", body: "", data: { url: "/overview" } });
+      await pushToEligible({ alert: "early", title: "Early", body: "", data: { url: "/" } });
       return {};
     },
   });
@@ -140,7 +139,6 @@ test("a push from a plugin that is still loading goes out once the hub has start
       mqtt: null,
       store: () => createMemoryStore(),
       notify: async () => ({ status: "sent" }),
-      inQuietHours: () => false,
       pushToEligible: async (plugin, { title }) => void pushed.push(`${plugin}: ${title}`),
     },
     async () => pusher as Plugin,

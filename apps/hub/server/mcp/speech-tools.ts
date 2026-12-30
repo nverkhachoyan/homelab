@@ -10,7 +10,7 @@ const DESCRIPTIONS: Record<NotifyMode, string> = {
     "Like speak, but plays an announcement chime first. Use for things the user should notice right away.",
 };
 
-function createSpeechTool(mode: NotifyMode, quietHours: string, notifier: Notifier): McpTool {
+function createSpeechTool(mode: NotifyMode, notifier: Notifier): McpTool {
   return defineTool({
     name: mode,
     description: DESCRIPTIONS[mode],
@@ -19,20 +19,15 @@ function createSpeechTool(mode: NotifyMode, quietHours: string, notifier: Notifi
       urgent: z
         .boolean()
         .default(false)
-        .describe(
-          `Speak even during quiet hours (${quietHours || "off"}). Use only when it can't wait.`,
-        ),
+        .describe("Also push it to the user's phone. Use only when it can't wait."),
     }),
     async run({ message, urgent }) {
-      const outcome = await notifier.send({ mode, message, urgent, source: "mcp" });
-      return outcome.status === "sent" ? "Sent." : `Not sent: ${outcome.reason}.`;
+      await notifier.send({ mode, message, urgent, source: "mcp" });
+      return "Sent.";
     },
   });
 }
 
-export function createSpeechTools(quietHours: string, notifier: Notifier): McpTool[] {
-  return [
-    createSpeechTool("speak", quietHours, notifier),
-    createSpeechTool("announce", quietHours, notifier),
-  ];
+export function createSpeechTools(notifier: Notifier): McpTool[] {
+  return [createSpeechTool("speak", notifier), createSpeechTool("announce", notifier)];
 }

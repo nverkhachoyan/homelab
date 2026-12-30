@@ -28,7 +28,6 @@ interface DiffuserOptions {
   mqtt: MqttClient;
   automation: ScentAutomation;
   log: Logger;
-  inQuietHours(): boolean;
   /** Called when the bridge reports something or an automatic burst is recorded. */
   onChange?(): void;
   recordActivity?(entry: ActivityInput): void;
@@ -92,7 +91,6 @@ export class Diffuser {
     const automation = this.options.automation.get();
     const skipReason = findSkipReason({
       automation,
-      inQuietHours: this.options.inQuietHours(),
       bridgeOnline: this.bridgeOnline,
       burstPending: this.burstPending,
       nowMs: Date.now(),

@@ -4,6 +4,7 @@ import type { PushRecipient, PushTokenStore } from "./db/push-token-store.js";
 import { errorMessage } from "./errors.js";
 import { createLogger } from "./logger.js";
 import type { PermissionManager } from "./permissions.js";
+import { OTHER_PROBLEMS, type PhoneAlerts, phoneAlertId, URGENT_PROBLEMS } from "./phone-alerts.js";
 import type { HubAlert, MobilePushRequest } from "./types.js";
 
 export const EXPO_PUSH_TOKEN = /^(?:Exponent|Expo)PushToken\[[^\s\]]+\]$/;
@@ -26,6 +27,7 @@ const ticketsSchema = z.object({
 const receiptsSchema = z.object({ data: z.record(z.string(), resultSchema) });
 
 type PushResult = z.infer<typeof resultSchema>;
+export type PushContent = Omit<MobilePushRequest, "alert" | "adminsAlways">;
 type Target = Pick<PushRecipient, "token" | "platform">;
 
 export interface ExpoPushOptions {
@@ -41,7 +43,7 @@ export class ExpoPushSink {
 
   /** Sends to every active device that `isEligible` accepts. Failures are logged, never thrown. */
   async send(
-    request: MobilePushRequest,
+    request: PushContent,
     isEligible: (recipient: PushRecipient) => boolean,
   ): Promise<void> {
     let targets: Target[];
@@ -61,7 +63,7 @@ export class ExpoPushSink {
     }
   }
 
-  private async sendBatch(targets: Target[], request: MobilePushRequest): Promise<void> {
+  private async sendBatch(targets: Target[], request: PushContent): Promise<void> {
     const { title, body, urgent, data } = request;
     const { data: tickets } = ticketsSchema.parse(
       await this.post(
@@ -147,36 +149,37 @@ export class ExpoPushSink {
   }
 }
 
+interface MobilePushOptions {
+  sink: Pick<ExpoPushSink, "send">;
+  permissions: PermissionManager;
+  phoneAlerts: PhoneAlerts;
+  hubTitle: string;
+}
+
 /** Decides which users' phones a push goes to. */
 export class MobilePush {
-  constructor(
-    private readonly sink: Pick<ExpoPushSink, "send">,
-    private readonly permissions: PermissionManager,
-    private readonly inQuietHours: () => boolean,
-  ) {}
+  constructor(private readonly options: MobilePushOptions) {}
 
-  async pushAlertToAdmins({ plugin, message }: HubAlert, hubTitle: string): Promise<void> {
-    await this.sink.send(
-      {
-        title: `${hubTitle}: ${plugin}`,
-        body: message,
-        urgent: true,
-        data: { url: "/system", plugin },
-      },
-      ({ role }) => role === "admin",
+  async pushAlertToAdmins({ plugin, message, urgent }: HubAlert): Promise<void> {
+    const { sink, phoneAlerts, hubTitle } = this.options;
+    const id = urgent ? URGENT_PROBLEMS : OTHER_PROBLEMS;
+    await sink.send(
+      { title: hubTitle, body: message, urgent, data: { url: "/system", plugin } },
+      ({ userId, role }) => role === "admin" && phoneAlerts.isWanted(userId, id),
     );
   }
 
   async pushToEligible(pluginId: string, request: MobilePushRequest): Promise<void> {
-    if (!request.urgent && this.inQuietHours()) return;
-    await this.sink.send(
-      { ...request, data: { ...request.data, plugin: pluginId } },
-      ({ userId, role }) =>
-        this.permissions.canAccessPlugin(
-          { user: { id: userId, name: "", role }, scopes: scopesForRole(role) },
-          pluginId,
-          "read",
-        ),
+    const { sink, permissions, phoneAlerts } = this.options;
+    const { adminsAlways, alert, ...message } = request;
+    await sink.send(
+      { ...message, data: { ...message.data, plugin: pluginId } },
+      ({ userId, role }) => {
+        const principal = { user: { id: userId, name: "", role }, scopes: scopesForRole(role) };
+        if (!permissions.canAccessPlugin(principal, pluginId, "read")) return false;
+        if (adminsAlways && role === "admin") return true;
+        return phoneAlerts.isWanted(userId, phoneAlertId(pluginId, alert));
+      },
     );
   }
 }

@@ -11,7 +11,6 @@ test("announces low oil once per refill, across restarts", async () => {
     new OilReminder({
       store,
       getStatus: () => ({ oilPercent, isLowOnOil: oilPercent <= 15 }),
-      inQuietHours: () => false,
       speak: async (message) => void spoken.push(message),
     });
 

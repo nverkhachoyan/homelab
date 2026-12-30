@@ -15,7 +15,6 @@ const commandSchema = z.object({
 const automationSchema = z
   .object({
     enabled: z.boolean(),
-    respectQuietHours: z.boolean(),
     burstSeconds: z.int().min(30).max(1800),
     cooldownMinutes: z.int().min(5).max(720),
   })
@@ -24,7 +23,7 @@ const automationSchema = z
 export default definePlugin({
   settings: z.strictObject({ name: z.string().default("Diffuser") }),
 
-  setup({ settings, mqtt, log, store, events, every, notify, inQuietHours, recordActivity }) {
+  setup({ settings, mqtt, log, store, events, every, notify, recordActivity }) {
     const automation = new ScentAutomation(store("automation"));
     const changed = () => events.emit("invalidate", { topic: "vangogh-diffuser" });
     const diffuser = new Diffuser({
@@ -32,14 +31,12 @@ export default definePlugin({
       mqtt,
       automation,
       log,
-      inQuietHours,
       onChange: changed,
       recordActivity,
     });
     const oilReminder = new OilReminder({
       store: store("oil"),
       getStatus: () => diffuser.getStatus(),
-      inQuietHours,
       speak: (message) => notify({ mode: "speak", message }),
     });
 

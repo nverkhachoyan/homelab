@@ -20,7 +20,6 @@ const config: ScentAutomationConfig = {
   enabled: true,
   burstSeconds: 180,
   cooldownMinutes: 45,
-  respectQuietHours: true,
   lastTriggeredAt: null,
   lastTriggerReason: null,
 };

@@ -11,7 +11,6 @@ export interface ScentAutomationConfig {
   enabled: boolean;
   burstSeconds: number;
   cooldownMinutes: number;
-  respectQuietHours: boolean;
   lastTriggeredAt: string | null;
   lastTriggerReason: string | null;
 }

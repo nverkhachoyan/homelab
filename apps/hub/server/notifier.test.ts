@@ -39,7 +39,7 @@ function withoutIdentity(entry: NotificationLogEntry) {
 }
 
 test("send rejects and records nothing when no speaker is configured", async () => {
-  const notifier = new Notifier("");
+  const notifier = new Notifier();
   await assert.rejects(
     notifier.send({ mode: "speak", message: "hello", source: "test" }),
     /No enabled plugin can speak/,
@@ -49,7 +49,7 @@ test("send rejects and records nothing when no speaker is configured", async () 
 
 test("speak and announce use the default device when none is given", async () => {
   for (const mode of ["speak", "announce"] as const) {
-    const notifier = new Notifier("");
+    const notifier = new Notifier();
     const { speaker, calls } = fakeSpeaker({ defaultDevice: "kitchen" });
     notifier.speaker = speaker;
 
@@ -68,7 +68,7 @@ test("speak and announce use the default device when none is given", async () =>
 });
 
 test("send uses the trimmed device when one is given and logs the sent entry", async () => {
-  const notifier = new Notifier("");
+  const notifier = new Notifier();
   const { speaker, calls } = fakeSpeaker({ defaultDevice: "kitchen" });
   notifier.speaker = speaker;
 
@@ -94,60 +94,8 @@ test("send uses the trimmed device when one is given and logs the sent entry", a
   });
 });
 
-test("quiet hours skip non-urgent notifications without speaking", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 0, 1, 23, 0, 0) });
-  const notifier = new Notifier("22-8");
-  const { speaker, calls } = fakeSpeaker();
-  notifier.speaker = speaker;
-
-  const reason = "quiet hours (22-8); set urgent to override";
-  assert.deepEqual(await notifier.send({ mode: "speak", message: "late", source: "a" }), {
-    status: "skipped",
-    reason,
-  });
-  assert.deepEqual(
-    await notifier.send({ mode: "speak", message: "late", urgent: false, source: "a" }),
-    { status: "skipped", reason },
-  );
-
-  assert.deepEqual(calls, []);
-  const log = notifier.getLog();
-  assert.equal(log.length, 2);
-  assert.deepEqual(withoutIdentity(log[0]), {
-    mode: "speak",
-    message: "late",
-    urgent: false,
-    source: "a",
-    device: "kitchen",
-    status: "skipped",
-    reason,
-  });
-});
-
-test("outside quiet hours notifications are spoken and recorded as sent", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 0, 1, 12, 0, 0) });
-  const notifier = new Notifier("22-8");
-  const { speaker, calls } = fakeSpeaker();
-  notifier.speaker = speaker;
-
-  assert.deepEqual(await notifier.send({ mode: "speak", message: "lunch", source: "b" }), {
-    status: "sent",
-  });
-
-  assert.deepEqual(calls, [{ mode: "speak", message: "lunch", device: "kitchen" }]);
-  assert.deepEqual(withoutIdentity(notifier.getLog()[0]), {
-    mode: "speak",
-    message: "lunch",
-    urgent: false,
-    source: "b",
-    device: "kitchen",
-    status: "sent",
-  });
-});
-
-test("urgent notifications bypass quiet hours", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 0, 1, 23, 0, 0) });
-  const notifier = new Notifier("22-8");
+test("urgent notifications are logged as such", async () => {
+  const notifier = new Notifier();
   const { speaker, calls } = fakeSpeaker();
   notifier.speaker = speaker;
 
@@ -168,7 +116,7 @@ test("urgent notifications bypass quiet hours", async (t) => {
 });
 
 test("speaker Error rejections are rethrown and logged as errors", async () => {
-  const notifier = new Notifier("");
+  const notifier = new Notifier();
   const boom = new Error("speaker offline");
   const { speaker } = fakeSpeaker({ rejectWith: boom });
   notifier.speaker = speaker;
@@ -190,7 +138,7 @@ test("speaker Error rejections are rethrown and logged as errors", async () => {
 });
 
 test("non-Error speaker rejections are rethrown and logged as errors", async () => {
-  const notifier = new Notifier("");
+  const notifier = new Notifier();
   const { speaker } = fakeSpeaker({ rejectWith: "plain failure" });
   notifier.speaker = speaker;
 
@@ -211,7 +159,7 @@ test("non-Error speaker rejections are rethrown and logged as errors", async () 
 });
 
 test("log is capped at 30 entries, newest first", async () => {
-  const notifier = new Notifier("");
+  const notifier = new Notifier();
   const { speaker } = fakeSpeaker();
   notifier.speaker = speaker;
 
@@ -226,7 +174,7 @@ test("log is capped at 30 entries, newest first", async () => {
 });
 
 test("mutating the array returned by getLog does not affect later calls", async () => {
-  const notifier = new Notifier("");
+  const notifier = new Notifier();
   const { speaker } = fakeSpeaker();
   notifier.speaker = speaker;
   await notifier.send({ mode: "speak", message: "one", source: "imm" });
@@ -242,12 +190,12 @@ test("mutating the array returned by getLog does not affect later calls", async 
 
 test("persists notification history to store and reloads it on restart", async () => {
   const store = createMemoryStore<NotificationLogEntry[]>();
-  const first = new Notifier("", { store });
+  const first = new Notifier({ store });
   first.speaker = fakeSpeaker().speaker;
   await first.send({ mode: "speak", message: "first", source: "http" });
   await first.send({ mode: "announce", message: "second", urgent: true, source: "mcp" });
 
-  const reloaded = new Notifier("", { store });
+  const reloaded = new Notifier({ store });
   assert.deepEqual(
     reloaded.getLog().map((entry) => entry.message),
     ["second", "first"],
@@ -256,7 +204,7 @@ test("persists notification history to store and reloads it on restart", async (
 
 test("delivers urgent notifications to both speaker and push sink, and skips push for non-urgent", async () => {
   const pushed: PushMessage[] = [];
-  const notifier = new Notifier("", {
+  const notifier = new Notifier({
     push: { send: async (msg) => void pushed.push(msg) },
   });
   const { speaker, calls } = fakeSpeaker();
@@ -276,14 +224,14 @@ test("delivers urgent notifications via push even when no speaker is configured 
   const pushed: PushMessage[] = [];
   const push = { send: async (msg: PushMessage) => void pushed.push(msg) };
 
-  const pushOnly = new Notifier("", { push });
+  const pushOnly = new Notifier({ push });
   assert.deepEqual(
     await pushOnly.send({ mode: "announce", message: "power out", urgent: true, source: "ups" }),
     { status: "sent" },
   );
   assert.equal(pushOnly.getLog()[0].device, "push");
 
-  const brokenSpeaker = new Notifier("", { push });
+  const brokenSpeaker = new Notifier({ push });
   brokenSpeaker.speaker = fakeSpeaker({ rejectWith: new Error("alexa down") }).speaker;
   assert.deepEqual(
     await brokenSpeaker.send({

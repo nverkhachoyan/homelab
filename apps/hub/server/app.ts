@@ -20,9 +20,16 @@ import { createSpeechTools } from "./mcp/speech-tools.js";
 import type { Notifier } from "./notifier.js";
 import type { OidcClient } from "./oidc.js";
 import { PermissionManager, type Principal } from "./permissions.js";
+import { alertChoicesSchema, PhoneAlerts, PROBLEM_ALERTS, phoneAlertId } from "./phone-alerts.js";
 import type { PluginHost } from "./plugin-host.js";
-import { isInQuietHours } from "./quiet-hours.js";
-import type { ActivityCategory, AuthUser, HubAlert, HubStatus, NotifyMode } from "./types.js";
+import type {
+  ActivityCategory,
+  AuthUser,
+  HubAlert,
+  HubStatus,
+  NotifyMode,
+  PhoneAlert,
+} from "./types.js";
 
 /** Keeps proxies and tunnels from dropping an event stream that is quiet. */
 const HEARTBEAT_MS = 25_000;
@@ -61,6 +68,7 @@ interface AppOptions {
   oidcClient?: OidcClient;
   permissions?: PermissionManager;
   pushTokens?: PushTokenStore;
+  phoneAlerts?: PhoneAlerts;
   isMqttConnected(): boolean | null;
   isShuttingDown?(): boolean;
   systemAlerts?(): HubAlert[];
@@ -79,10 +87,23 @@ function requireScope(scope: AuthScope): MiddlewareHandler<{ Variables: AppVaria
 
 export function collectHubAlerts(host: PluginHost, systemAlerts?: () => HubAlert[]): HubAlert[] {
   const pluginAlerts = host.plugins.flatMap(({ id, error, parts }) => {
-    const messages = error ? [`The ${id} plugin could not start.`] : (parts.alerts?.() ?? []);
-    return messages.map((message) => ({ plugin: id, message }));
+    const alerts = error ? [`The ${id} plugin could not start.`] : (parts.alerts?.() ?? []);
+    return alerts.map((alert) =>
+      typeof alert === "string" ? { plugin: id, message: alert } : { plugin: id, ...alert },
+    );
   });
   return [...(systemAlerts?.() ?? []), ...pluginAlerts];
+}
+
+/** Every alert the plugins can send to phones, with the plugin that a user has to have access to. */
+export function listPhoneAlerts(host: PluginHost): Array<PhoneAlert & { plugin: string }> {
+  return host.plugins.flatMap(({ id: plugin, parts }) =>
+    (parts.phoneAlerts ?? []).map((alert) => ({
+      ...alert,
+      plugin,
+      id: phoneAlertId(plugin, alert.id),
+    })),
+  );
 }
 
 export function createApp({
@@ -95,6 +116,7 @@ export function createApp({
   oidcClient,
   permissions,
   pushTokens,
+  phoneAlerts = new PhoneAlerts(),
   isMqttConnected,
   isShuttingDown,
   systemAlerts,
@@ -103,7 +125,7 @@ export function createApp({
   const app = new Hono<{ Variables: AppVariables }>();
   const authenticate = createAuthenticator(config, authStore);
   const startedAtMs = Date.now();
-  const { title, links, quietHours } = config;
+  const { title, links } = config;
   const oidcEnabled = Boolean(config.oidc && authStore);
   const pluginIds = host.plugins.map(({ id }) => id);
   const perms =
@@ -203,7 +225,7 @@ export function createApp({
       ...(user ? { user } : {}),
       capabilities: perms.capabilitiesFor(principal),
       uptimeSeconds: Math.floor((Date.now() - startedAtMs) / 1000),
-      quietHours: { range: quietHours, active: isInQuietHours(quietHours) },
+      quietHours: { range: "", active: false },
       mqttConnected: canSystem ? isMqttConnected() : null,
       plugins: visiblePlugins.map(({ id, error, parts }) => ({ id, error, pill: parts.pill?.() })),
       alerts: visibleAlerts,
@@ -222,6 +244,31 @@ export function createApp({
       oidcIssuer: config.oidc?.issuer,
     }),
   );
+
+  const offeredAlerts = (principal: Principal) => [
+    ...listPhoneAlerts(host)
+      .filter(({ plugin }) => perms.canAccessPlugin(principal, plugin, "read"))
+      .map(({ plugin: _plugin, ...alert }) => alert),
+    ...(perms.isAdmin(principal) ? PROBLEM_ALERTS : []),
+  ];
+
+  app.get("/api/alert-settings", (c) => {
+    const user = c.get("user");
+    if (!user) return c.json({ error: "alert settings need a signed-in user" }, 400);
+    return c.json(phoneAlerts.getSettings(user.id, offeredAlerts(getPrincipal(c))));
+  });
+
+  app.patch("/api/alert-settings", async (c) => {
+    const user = c.get("user");
+    if (!user) return c.json({ error: "alert settings need a signed-in user" }, 400);
+    const choices = await readBody(c, alertChoicesSchema);
+    const offered = offeredAlerts(getPrincipal(c));
+    const known = new Set(offered.map(({ id }) => id));
+    const unknown = Object.keys(choices).find((id) => !known.has(id));
+    if (unknown) return c.json({ error: `there is no alert named ${unknown}` }, 400);
+    phoneAlerts.update(user.id, choices);
+    return c.json(phoneAlerts.getSettings(user.id, offered));
+  });
 
   app.post("/api/devices/push-token", async (c) => {
     const user = c.get("user");
@@ -327,7 +374,7 @@ export function createApp({
   }
 
   app.use("/mcp", requireScope("mcp"));
-  const speechTools = notifier.speaker ? createSpeechTools(quietHours, notifier) : [];
+  const speechTools = notifier.speaker ? createSpeechTools(notifier) : [];
   const activityTools = activity ? createActivityTools(activity) : [];
   const pluginTools = host.plugins.flatMap(({ parts }) => parts.tools ?? []);
   app.route("/", createMcpRoutes([...speechTools, ...activityTools, ...pluginTools]));

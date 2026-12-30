@@ -1,6 +1,20 @@
 export interface HubAlert {
   plugin: string;
   message: string;
+  /** Something that cannot wait, such as a power cut. */
+  urgent?: boolean;
+}
+
+/** A kind of push that people can turn off. */
+export interface PhoneAlert {
+  id: string;
+  title: string;
+  detail: string;
+}
+
+/** One person's choices. */
+export interface AlertSettings {
+  alerts: (PhoneAlert & { enabled: boolean })[];
 }
 
 export type Tone = "ok" | "warn" | "err" | "muted";
@@ -92,6 +106,7 @@ export interface HubStatus {
   user?: AuthUser;
   capabilities?: HubCapabilities;
   uptimeSeconds: number;
+  /** Always off. Apps installed before quiet hours were removed stop working without it. */
   quietHours: { range: string; active: boolean };
   mqttConnected: boolean | null;
   links: HubLink[];
@@ -109,15 +124,18 @@ export interface NotifyRequest {
 }
 
 export interface NotifyResponse {
-  status: "sent" | "skipped";
-  reason?: string;
+  status: "sent";
 }
 
 export interface MobilePushRequest {
+  /** The id of one of the plugin's `phoneAlerts`, by which people turn it off. */
+  alert: string;
   title: string;
   body: string;
-  /** Delivered with high priority, even during quiet hours. */
+  /** Delivered with high priority. */
   urgent?: boolean;
+  /** Admins get it whatever they chose. Only for what somebody has to act on. */
+  adminsAlways?: boolean;
   /** `url` is the app page that a tap opens. */
   data: { url: string } & Record<string, string>;
 }
@@ -148,6 +166,7 @@ export interface NotificationLogEntry {
   device: string;
   message: string;
   urgent: boolean;
+  /** Nothing is skipped any more, but older entries say so. */
   status: "sent" | "skipped" | "error";
   reason?: string;
   source: string;

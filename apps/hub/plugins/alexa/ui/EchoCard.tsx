@@ -17,7 +17,6 @@ import {
   SegmentedControl,
   type SegmentedOption,
   Subsection,
-  Switch,
   Text,
   TextField,
   useAction,
@@ -58,12 +57,10 @@ interface SpeechFormProps {
 }
 
 function SpeechForm({ overview, onSent }: SpeechFormProps) {
-  const { quietHours } = useHub();
   const { busy, run } = useAction();
   const [message, setMessage] = useState("");
   const [mode, setMode] = useState<NotifyMode>("speak");
   const [chosenDevice, setChosenDevice] = useState("");
-  const [urgent, setUrgent] = useState(false);
 
   const options = overview ? listDevices(overview) : [];
   const device = chosenDevice || (overview?.defaultDevice ?? "");
@@ -73,15 +70,11 @@ function SpeechForm({ overview, onSent }: SpeechFormProps) {
     if (busy || !text) return;
     void run(async () => {
       try {
-        const result = await hubApi.notify({
+        await hubApi.notify({
           mode,
           message: text,
-          urgent,
           device: device || undefined,
         });
-        if (result.status === "skipped") {
-          throw new Error(result.reason ?? "Skipped (quiet hours)");
-        }
         setMessage("");
         return `${mode === "announce" ? "Announced" : "Spoken"} on ${device || "Echo"}`;
       } finally {
@@ -121,11 +114,6 @@ function SpeechForm({ overview, onSent }: SpeechFormProps) {
           Send
         </Button>
       </View>
-      <Switch
-        label={`Override quiet hours (${quietHours.range || "off"})`}
-        checked={urgent}
-        onChange={setUrgent}
-      />
     </View>
   );
 }

@@ -111,15 +111,20 @@ export function AccountScreen() {
               </LabeledContent>
             </Section>
           )}
-          {isAdmin && (
-            <Section>
+          <Section>
+            <Button
+              label="Phone Alerts"
+              systemImage="bell.badge"
+              onPress={() => router.push("/account/alerts")}
+            />
+            {isAdmin && (
               <Button
                 label="Family Access & Users"
                 systemImage="person.2.badge.gearshape"
                 onPress={() => router.push("/account/admin")}
               />
-            </Section>
-          )}
+            )}
+          </Section>
           {error && (
             <Section>
               <Text modifiers={[foregroundStyle("red")]}>{error}</Text>

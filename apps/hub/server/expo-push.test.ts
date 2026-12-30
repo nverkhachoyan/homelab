@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import type { PushRecipient, PushTokenStore } from "./db/push-token-store.js";
-import { EXPO_PUSH_TOKEN, ExpoPushSink, MobilePush } from "./expo-push.js";
+import { EXPO_PUSH_TOKEN, ExpoPushSink, MobilePush, type PushContent } from "./expo-push.js";
 import { PermissionManager } from "./permissions.js";
+import { OTHER_PROBLEMS, PhoneAlerts } from "./phone-alerts.js";
 import { AlertWatcher } from "./push.js";
 import type { HubAlert, MobilePushRequest, UserRole } from "./types.js";
 
@@ -14,7 +15,7 @@ interface SentMessage {
   data: Record<string, string>;
 }
 
-const REQUEST: MobilePushRequest = { title: "Hi", body: "There", data: { url: "/overview" } };
+const REQUEST: PushContent = { title: "Hi", body: "There", data: { url: "/overview" } };
 
 const recipient = (token: string, role: UserRole = "member"): PushRecipient => ({
   token,
@@ -187,14 +188,26 @@ test("a failing batch neither throws nor stops the next one", async (t) => {
   assert.equal(warn.mock.callCount(), 4);
 });
 
-function setupRouting({ quiet = false, access = "read" as "none" | "read" | "control" } = {}) {
+const push = (changes: Partial<MobilePushRequest> = {}) => ({
+  ...REQUEST,
+  alert: "people",
+  ...changes,
+});
+
+function setupRouting({
+  access = "read",
+  phoneAlerts = new PhoneAlerts(),
+}: {
+  access?: "none" | "read" | "control";
+  phoneAlerts?: PhoneAlerts;
+} = {}) {
   const { sink, calls } = setup([recipient("admin", "admin"), recipient("member")]);
   const permissions = new PermissionManager(["frigate"], []);
   permissions.updateMemberPermissions({
     ...permissions.getMemberPermissions(),
     plugins: { frigate: access },
   });
-  const mobile = new MobilePush(sink, permissions, () => quiet);
+  const mobile = new MobilePush({ sink, permissions, phoneAlerts, hubTitle: "Hub" });
   const sentTo = () => calls.flatMap(({ messages }) => messages.map(({ to }) => to));
   return { mobile, calls, sentTo };
 }
@@ -206,24 +219,49 @@ test("plugin pushes reach only users who may view the plugin", async () => {
     ["control", ["admin", "member"]],
   ] as const) {
     const { mobile, calls, sentTo } = setupRouting({ access });
-    await mobile.pushToEligible("frigate", REQUEST);
+    await mobile.pushToEligible("frigate", push());
     assert.deepEqual(sentTo(), expected, access);
-    assert.deepEqual(calls[0].messages[0].data, { url: "/overview", plugin: "frigate" });
+    const [message] = calls[0].messages;
+    assert.deepEqual(message.data, { url: "/overview", plugin: "frigate" });
+    assert.equal("alert" in message, false);
   }
 });
 
-test("quiet hours hold back everything but urgent pushes", async () => {
-  const { mobile, sentTo } = setupRouting({ quiet: true });
-  await mobile.pushToEligible("frigate", REQUEST);
-  assert.deepEqual(sentTo(), []);
-  await mobile.pushToEligible("frigate", { ...REQUEST, urgent: true });
-  assert.deepEqual(sentTo(), ["admin", "member"]);
+test("each person's own choices decide what reaches their phone", async () => {
+  const phoneAlerts = new PhoneAlerts();
+  phoneAlerts.update("user-admin", { "frigate/people": false });
+  const { mobile, sentTo } = setupRouting({ phoneAlerts });
+  await mobile.pushToEligible("frigate", push());
+  assert.deepEqual(sentTo(), ["member"]);
+});
+
+test("admins cannot miss what somebody has to act on", async () => {
+  const phoneAlerts = new PhoneAlerts();
+  for (const user of ["user-admin", "user-member"]) {
+    phoneAlerts.update(user, { "frigate/people": false });
+  }
+  const { mobile, calls, sentTo } = setupRouting({ phoneAlerts });
+  await mobile.pushToEligible("frigate", push({ adminsAlways: true }));
+  assert.deepEqual(sentTo(), ["admin"]);
+  assert.equal("adminsAlways" in calls[0].messages[0], false);
+});
+
+test("admins choose separately whether to hear of urgent problems and of others", async () => {
+  const phoneAlerts = new PhoneAlerts();
+  phoneAlerts.update("user-admin", { [OTHER_PROBLEMS]: false });
+  const { mobile, calls } = setupRouting({ phoneAlerts });
+  await mobile.pushAlertToAdmins({ plugin: "proxmox-backup", message: "The backup is late." });
+  await mobile.pushAlertToAdmins({ plugin: "nut-ups", message: "On battery.", urgent: true });
+  assert.deepEqual(
+    calls.flatMap(({ messages }) => messages.map(({ to, body, priority }) => [to, body, priority])),
+    [["admin", "On battery.", "high"]],
+  );
 });
 
 test("new alerts reach admins once, however often ntfy has to retry", async (t) => {
   t.mock.method(console, "warn", () => {});
   const { mobile, calls } = setupRouting();
-  let alerts: HubAlert[] = [{ plugin: "nut-ups", message: "On battery" }];
+  let alerts: HubAlert[] = [{ plugin: "nut-ups", message: "On battery", urgent: true }];
   let ntfyAttempts = 0;
   const watcher = new AlertWatcher(
     () => alerts,
@@ -234,7 +272,7 @@ test("new alerts reach admins once, however often ntfy has to retry", async (t) 
       },
     },
     "Hub",
-    { pushToMobile: (alert) => mobile.pushAlertToAdmins(alert, "Hub") },
+    { pushToMobile: (alert) => mobile.pushAlertToAdmins(alert) },
   );
   const check = async () => {
     await watcher.check();
@@ -251,12 +289,12 @@ test("new alerts reach admins once, however often ntfy has to retry", async (t) 
       priority,
       data,
     ]),
-    [["admin", "Hub: nut-ups", "On battery", "high", { url: "/system", plugin: "nut-ups" }]],
+    [["admin", "Hub", "On battery", "high", { url: "/system", plugin: "nut-ups" }]],
   );
 
   alerts = [];
   await check();
-  alerts = [{ plugin: "nut-ups", message: "On battery" }];
+  alerts = [{ plugin: "nut-ups", message: "On battery", urgent: true }];
   await check();
   assert.equal(calls.length, 2);
 });
