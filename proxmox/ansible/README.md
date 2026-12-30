@@ -205,6 +205,17 @@ It logs in as `nverk` with the default SSH key, so unlock that first
 if it's blank, and runs the release pinned in
 `roles/frigate/defaults/main.yml`.
 
+The recordings disk is a file on poseidon's 2 TB USB drive, next to the media
+library. Proxmox knows the folder as the storage `usb-recordings`, which was
+added by hand and is only used while the drive is mounted. Without the drive,
+the VM doesn't start:
+
+```sh
+install -d -m 0700 /mnt/media/frigate
+pvesm add dir usb-recordings --path /mnt/media/frigate --content images \
+  --nodes poseidon --is_mountpoint /mnt/media
+```
+
 Camera logins are not in the repo. Create `/opt/frigate/.env` on the VM (mode
 0600, owned by root) with `FRIGATE_DOORBELL_USER` and
 `FRIGATE_DOORBELL_PASSWORD`, URL-encoded because they go into stream URLs, and

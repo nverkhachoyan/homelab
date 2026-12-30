@@ -24,13 +24,13 @@ model:
   path: /openvino-model/ssdlite_mobilenet_v2.xml
   labelmap_path: /openvino-model/coco_91cl_bkgr.txt
 
-# One 4 Mbps camera uses about 44 GB a day. Keep a day of nonstop video and
-# leave the rest of the 86 GB disk for clips: when the disk fills up, Frigate
-# deletes the oldest video first, clips included.
+# One 4 Mbps camera uses about 44 GB a day, so two weeks of nonstop video fit on
+# the 600 GB disk. When the disk fills up, Frigate deletes the oldest video
+# first, clips included. Lower the days when adding a camera.
 record:
   enabled: true
   continuous:
-    days: 1
+    days: 14
   alerts:
     retain:
       days: 14
