@@ -102,6 +102,7 @@ async function startHub(
   });
   await host.loadAll({ frigate: settings });
   assert.equal(host.plugins[0].error, undefined);
+  host.start();
   const permissions = new PermissionManager(["frigate"], []);
   const app = createApp({
     config,

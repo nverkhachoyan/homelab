@@ -1,6 +1,13 @@
-import { errorMessage, type Logger, type MqttClient, z } from "../../server/sdk.js";
+import {
+  createMemoryStore,
+  errorMessage,
+  type Logger,
+  type MqttClient,
+  type Store,
+  z,
+} from "../../server/sdk.js";
 import { signCommand } from "./signing.js";
-import type { CommandResult, LockAction, LockState, LockStatus } from "./types.js";
+import type { CommandResult, LockAction, LockCommand, LockState, LockStatus } from "./types.js";
 
 export const STATE_TOPIC = "gate-lock/state";
 export const RESULT_TOPIC = "gate-lock/result";
@@ -36,11 +43,20 @@ export class LockCommandError extends Error {
   }
 }
 
+export interface CommandHistory {
+  unconfirmed: LockCommand | null;
+  lastUnlock: LockCommand | null;
+  /** Sent, but not answered yet, by id. */
+  sent?: Record<string, LockCommand>;
+}
+
 interface GateLockOptions {
   name: string;
   secret: string;
   mqtt: MqttClient;
   log: Logger;
+  /** Keeps what the hub knows about past commands, which a restart must not forget. */
+  store?: Store<CommandHistory>;
   onChange?(): void;
   answerTimeoutMs?: number;
 }
@@ -54,9 +70,18 @@ export class GateLock {
   };
   private bridgeOnline = false;
   private readonly pending = new Map<string, (result: CommandResult) => void>();
+  private readonly running: LockAction[] = [];
+  private readonly store: Store<CommandHistory>;
+  private history: CommandHistory;
+  /** A command that the hub stopped waiting for because it was restarted. */
+  readonly interrupted: LockCommand | null;
 
   constructor(private readonly options: GateLockOptions) {
-    const { mqtt, log, onChange } = options;
+    const { mqtt, log, onChange, store = createMemoryStore() } = options;
+    this.store = store;
+    this.history = { unconfirmed: null, lastUnlock: null, ...store.read() };
+    this.interrupted = this.findInterrupted();
+    if (this.interrupted) this.remember({ unconfirmed: this.interrupted, sent: {} });
     mqtt.subscribe(BRIDGE_TOPIC, ({ payload }) => {
       this.bridgeOnline = payload.toString("utf8") === "online";
       log.info(`bridge is ${this.bridgeOnline ? "online" : "offline"}`);
@@ -66,6 +91,7 @@ export class GateLock {
       const state = this.parse(stateSchema, payload);
       if (!state) return;
       this.state = state;
+      if (this.settlesUnconfirmed(state)) this.remember({ unconfirmed: null });
       onChange?.();
     });
     mqtt.subscribe(RESULT_TOPIC, ({ payload }) => {
@@ -75,7 +101,17 @@ export class GateLock {
   }
 
   getStatus(): LockStatus {
-    return { ...this.state, name: this.options.name, bridgeOnline: this.bridgeOnline };
+    const { unconfirmed, lastUnlock } = this.history;
+    return {
+      ...this.state,
+      // The last reading is from before the unconfirmed command.
+      locked: unconfirmed ? null : this.state.locked,
+      name: this.options.name,
+      bridgeOnline: this.bridgeOnline,
+      running: this.running.find((action) => action !== "refresh") ?? this.running[0] ?? null,
+      unconfirmed,
+      lastUnlock,
+    };
   }
 
   getAlerts(): string[] {
@@ -89,7 +125,7 @@ export class GateLock {
   }
 
   /** Resolves when the lock has confirmed the command, and otherwise rejects. */
-  async run(action: LockAction): Promise<void> {
+  async run(action: LockAction, by: string | null = null): Promise<void> {
     if (!this.bridgeOnline) {
       throw new LockCommandError("The lock's Bluetooth bridge is offline", false);
     }
@@ -97,6 +133,8 @@ export class GateLock {
     const id = crypto.randomUUID();
     const timeoutMs = this.options.answerTimeoutMs ?? COMMAND_LIFETIME_MS + ANSWER_GRACE_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    this.running.push(action);
+    this.options.onChange?.();
     try {
       const result = await new Promise<CommandResult>((resolve) => {
         this.pending.set(id, resolve);
@@ -104,6 +142,11 @@ export class GateLock {
           () => resolve({ id, ok: false, uncertain: true, error: "The bridge did not answer" }),
           timeoutMs,
         );
+        // Remembered before it is sent, so that a restart does not make the hub forget it.
+        if (action !== "refresh") {
+          const at = new Date().toISOString();
+          this.remember({ sent: { ...this.history.sent, [id]: { action, by, at } } });
+        }
         mqtt.publish(
           COMMAND_TOPIC,
           signCommand(secret, { id, action, expiresAt: Date.now() + COMMAND_LIFETIME_MS }),
@@ -113,13 +156,53 @@ export class GateLock {
         throw new LockCommandError(result.error ?? "The lock failed", result.uncertain ?? false);
       }
       log.info(`${action} confirmed`);
+      if (action !== "refresh") {
+        const command = { action, by, at: new Date().toISOString() };
+        this.remember({
+          unconfirmed: null,
+          ...(action === "unlock" && { lastUnlock: command }),
+        });
+      }
     } catch (err) {
       log.warn(`${action} failed: ${errorMessage(err)}`);
+      if (action !== "refresh" && err instanceof LockCommandError && err.uncertain) {
+        this.remember({ unconfirmed: { action, by, at: new Date().toISOString() } });
+      }
       throw err;
     } finally {
       clearTimeout(timer);
       this.pending.delete(id);
+      this.forgetSent(id);
+      this.running.splice(this.running.indexOf(action), 1);
+      this.options.onChange?.();
     }
+  }
+
+  private remember(changes: Partial<CommandHistory>): void {
+    this.history = { ...this.history, ...changes };
+    this.store.write(this.history);
+  }
+
+  private forgetSent(id: string): void {
+    if (!this.history.sent?.[id]) return;
+    const { [id]: _, ...sent } = this.history.sent;
+    this.remember({ sent });
+  }
+
+  private findInterrupted(): LockCommand | null {
+    const commands = Object.values(this.history.sent ?? {});
+    const command = commands.find(({ action }) => action === "unlock") ?? commands.at(-1);
+    if (!command) return null;
+    // Until then the lock may still act on it, so an earlier reading settles nothing.
+    const end = Date.parse(command.at) + COMMAND_LIFETIME_MS + ANSWER_GRACE_MS;
+    return { ...command, at: new Date(end).toISOString() };
+  }
+
+  /** Only a reading taken after the command says what became of it. */
+  private settlesUnconfirmed({ locked, checkedAt }: LockState): boolean {
+    const { unconfirmed } = this.history;
+    if (!unconfirmed || locked === null || checkedAt === null) return false;
+    return Date.parse(checkedAt) > Date.parse(unconfirmed.at);
   }
 
   private parse<Schema extends z.ZodType>(

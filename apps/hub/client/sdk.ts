@@ -18,6 +18,7 @@ export {
 export { Select, type SelectProps } from "./components/Select";
 export { CardSkeleton, Skeleton } from "./components/Skeleton";
 export { Stat, type StatProps, StatRow } from "./components/Stat";
+export { StatusLine, type StatusLineProps, type StatusTone } from "./components/StatusLine";
 export { Subsection } from "./components/Subsection";
 export { Switch } from "./components/Switch";
 export { FONT_FAMILY, Text, TextOrNode, type TextProps } from "./components/Text";
