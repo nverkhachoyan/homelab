@@ -5,23 +5,20 @@ const DEFAULTS: ScentAutomationConfig = {
   enabled: true,
   burstSeconds: 180,
   cooldownMinutes: 45,
-  respectQuietHours: true,
   lastTriggeredAt: null,
   lastTriggerReason: null,
 };
 
 export interface ScentTriggerContext {
   automation: ScentAutomationConfig;
-  inQuietHours: boolean;
   bridgeOnline: boolean;
   burstPending: boolean;
   nowMs: number;
 }
 
 export function findSkipReason(context: ScentTriggerContext): string | null {
-  const { automation, inQuietHours, bridgeOnline, burstPending, nowMs } = context;
+  const { automation, bridgeOnline, burstPending, nowMs } = context;
   if (!automation.enabled) return "auto-scent is disabled";
-  if (automation.respectQuietHours && inQuietHours) return "quiet hours";
   if (burstPending) return "a burst is already pending";
   if (automation.lastTriggeredAt) {
     const cooldownEndsMs =
@@ -35,7 +32,7 @@ export function findSkipReason(context: ScentTriggerContext): string | null {
 }
 
 export type ScentAutomationPatch = Partial<
-  Pick<ScentAutomationConfig, "enabled" | "burstSeconds" | "cooldownMinutes" | "respectQuietHours">
+  Pick<ScentAutomationConfig, "enabled" | "burstSeconds" | "cooldownMinutes">
 >;
 
 export class ScentAutomation {

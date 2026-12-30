@@ -32,6 +32,11 @@ export function HeaderMenu() {
             Account & Devices
           </MenuAction>
         )}
+        {user && (
+          <MenuAction icon="bell.badge" onPress={() => router.navigate("/account/alerts")}>
+            Phone Alerts
+          </MenuAction>
+        )}
         {status?.capabilities?.admin && (
           <MenuAction
             icon="person.2.badge.gearshape"

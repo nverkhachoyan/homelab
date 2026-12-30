@@ -20,12 +20,8 @@ function StatusDot({ tone }: { tone: Tone }) {
 }
 
 export function ConnectionsCard() {
-  const { plugins, mqttConnected, quietHours, uptimeSeconds, userEmail } = useHub();
-  const details = [
-    `Hub up ${formatUptime(uptimeSeconds)}`,
-    quietHours.range && `Quiet hours ${quietHours.range}`,
-    userEmail,
-  ];
+  const { plugins, mqttConnected, uptimeSeconds, userEmail } = useHub();
+  const details = [`Hub up ${formatUptime(uptimeSeconds)}`, userEmail];
   return (
     <Card icon={Waypoints} title="Connections">
       <List>

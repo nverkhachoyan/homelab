@@ -3,7 +3,6 @@ tokens:
   notify:
     token: ${NOTIFY_API_TOKEN}
     scopes: [notify, mcp]
-quietHours: "22-8"
 
 links:
   - { label: Jellyfin, url: https://tv.nverk.me }

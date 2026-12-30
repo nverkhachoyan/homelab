@@ -82,11 +82,16 @@ Android can receive notifications only with two files from the Firebase project,
 The app asks for permission after sign-in and registers its Expo push token with the hub. This needs
 `database:` and `oidc:`, and a real device with a build from above, not Expo Go.
 
-| Notification | Who gets it | Quiet hours |
-|---|---|---|
-| New dashboard alerts | Admins | Sent anyway |
-| Doorbell rings | Users who may view `frigate` | Sent anyway |
-| People seen by a camera | Users who may view `frigate` | Held back |
+| Notification | Who can get it |
+|---|---|
+| Doorbell rings, and people seen by a camera | Users who may view `frigate` |
+| Gate unlocked | Users who may view `gate-lock` |
+| Power cut, or a low UPS battery | Admins |
+| Every other dashboard alert | Admins |
+
+Everyone gets all of these until they turn some off under Phone alerts in the account menu, which is
+`GET` and `PATCH /api/alert-settings`. The one exception: admins always hear that the gate may be unlocked.
+For silence at night, use the phone's own Focus or Do Not Disturb.
 
 They are sent through Expo's push service, alongside `push:`. Expo sees their text, camera names and
 event ids, but no images. Set `EXPO_ACCESS_TOKEN` if the Expo project requires one. Signing out,
@@ -268,18 +273,18 @@ on the overview that lead to that page. Pass a function defined outside the comp
 | `mqtt` | `subscribe` and `publish` |
 | `events` | Send events to, and receive them from, other plugins. The list is in `server/events.ts` |
 | `notify(...)` | Speak through whichever plugin provides a speaker |
-| `pushToEligible(...)` | Push to the phones of users who may view the plugin. Quiet hours hold it back unless it is `urgent` |
-| `inQuietHours()` | Whether quiet hours are active |
+| `pushToEligible(...)` | Push to the phones of users who may view the plugin and want this `alert`, one of its `phoneAlerts` |
 | `log` | Log lines prefixed with the plugin's id |
 
 ### What `setup` can return
 
-All of these are optional: `routes` (served under `/api/plugins/<id>/`), `alerts`, `pill` (a status on
+All of these are optional: `routes` (served under `/api/plugins/<id>/`), `alerts` (what is wrong, as text
+or as `{ message, urgent }`), `phoneAlerts` (what people can turn off), `pill` (a status on
 the System page, and in the header when it is a problem), `speaker`, `tools` (for AI agents, served at
 `/mcp`), `stop` and `readOnlyPosts`. Requests other than `GET` need control of the plugin, except `POST`
 to a path that matches one of `readOnlyPosts`, such as `/^\/search$/`.
 
-`getAdmin(c)` from the SDK returns the signed-in admin behind a request, for routes that need more than
+`getUser(c)` from the SDK returns the signed-in person behind a request, for routes that need more than
 control of the plugin. API tokens are not a person, so it returns nothing for them.
 
 ## Check your changes

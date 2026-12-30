@@ -11,7 +11,6 @@ import { metrics, type ThemePreference, useTheme } from "../theme";
 import { AccountMenu } from "./AccountMenu";
 import { Badge } from "./Badge";
 import { Button } from "./Button";
-import { Icon } from "./Icon";
 import { ProblemBadges } from "./ProblemBadges";
 import { Text } from "./Text";
 
@@ -55,14 +54,6 @@ export function Header({ title, paddingLeft, paddingRight }: HeaderProps) {
             </Text>
             {!status && !error && <Badge tone="muted">Connecting…</Badge>}
             {isWide && <ProblemBadges />}
-            {status?.quietHours.active && (
-              <View role="img" aria-label="Quiet hours">
-                <Badge tone="muted">
-                  <Icon icon={Moon} size={12} color={colors.muted} />
-                  {isWide && "Quiet hours"}
-                </Badge>
-              </View>
-            )}
           </View>
           <View style={styles.actions}>
             <Button variant="ghost" {...THEME_BUTTONS[preference]} onPress={cycleTheme} />

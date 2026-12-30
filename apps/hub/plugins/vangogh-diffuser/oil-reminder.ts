@@ -6,7 +6,6 @@ const REFILLED_OIL_PERCENT = 25;
 interface OilReminderOptions {
   store: Store<{ lowOilAnnounced: boolean }>;
   getStatus(): Pick<DiffuserStatus, "oilPercent" | "isLowOnOil">;
-  inQuietHours(): boolean;
   speak(message: string): Promise<unknown>;
 }
 
@@ -22,7 +21,7 @@ export class OilReminder {
     if (this.announced && oilPercent !== null && oilPercent >= REFILLED_OIL_PERCENT) {
       this.setAnnounced(false);
     }
-    if (!isLowOnOil || this.announced || this.options.inQuietHours()) return;
+    if (!isLowOnOil || this.announced) return;
     await this.options.speak(`The diffuser is low on oil (${oilPercent}% left).`);
     this.setAnnounced(true);
   }

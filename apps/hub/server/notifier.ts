@@ -3,7 +3,6 @@ import { errorMessage } from "./errors.js";
 import { createLogger } from "./logger.js";
 import type { Speaker } from "./plugin.js";
 import type { PushSink } from "./push.js";
-import { isInQuietHours } from "./quiet-hours.js";
 import type { Store } from "./store.js";
 import type { NotificationLogEntry, NotifyRequest, NotifyResponse } from "./types.js";
 
@@ -56,10 +55,7 @@ export class Notifier {
   private readonly onRecord?: (entry: NotificationLogEntry) => void;
   private writeChain: Promise<void> = Promise.resolve();
 
-  constructor(
-    private readonly quietHours: string,
-    options: NotifierOptions = {},
-  ) {
+  constructor(options: NotifierOptions = {}) {
     this.store = options.store;
     this.db = options.db;
     this.push = options.push;
@@ -124,13 +120,6 @@ export class Notifier {
 
     const device = request.device?.trim() || this.speaker?.defaultDevice || "push";
     const entry = { mode, message, urgent, source, device };
-
-    if (!urgent && isInQuietHours(this.quietHours)) {
-      const reason = `quiet hours (${this.quietHours}); set urgent to override`;
-      log.info(`skipped (quiet hours) ${mode}: ${message}`);
-      this.record({ ...entry, status: "skipped", reason });
-      return { status: "skipped", reason };
-    }
 
     let speakerError: unknown;
     let speakerDelivered = false;

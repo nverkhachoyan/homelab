@@ -23,8 +23,15 @@ export default definePlugin({
       onChange: () => events.emit("invalidate", { topic: "gate-lock" }),
     });
 
-    const alertPhones = (title: string, body: string) =>
-      void pushToEligible({ title, body, urgent: true, data: { url: PAGE } });
+    const alertPhones = (title: string, body: string, adminsAlways = false) =>
+      void pushToEligible({
+        alert: "unlocked",
+        title,
+        body,
+        urgent: true,
+        adminsAlways,
+        data: { url: PAGE },
+      });
 
     const warnMayBeUnlocked = (by: string | null, reason: string) => {
       const detail = `${by ?? "Someone"} tried to unlock it, and ${reason}`;
@@ -34,7 +41,7 @@ export default definePlugin({
         detail,
         tone: "warn",
       });
-      alertPhones(`${name} may be unlocked`, `${detail}. Go and look.`);
+      alertPhones(`${name} may be unlocked`, `${detail}. Go and look.`, true);
     };
     if (lock.interrupted?.action === "unlock") {
       warnMayBeUnlocked(lock.interrupted.by, "the hub restarted before the lock answered");
@@ -84,6 +91,13 @@ export default definePlugin({
           return c.json(lock.getStatus());
         });
       },
+      phoneAlerts: [
+        {
+          id: "unlocked",
+          title: `${name} unlocked`,
+          detail: "Someone unlocked it from the app",
+        },
+      ],
       alerts: () => lock.getAlerts(),
     };
   },

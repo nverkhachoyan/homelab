@@ -32,7 +32,6 @@ after(() => {
 interface SetupOptions {
   plugins?: Record<string, PluginParts | Error>;
   speaker?: boolean;
-  quietHours?: string;
   mqttConnected?: boolean | null;
   isShuttingDown?: () => boolean;
   systemAlerts?: () => Array<{ plugin: string; message: string }>;
@@ -47,7 +46,6 @@ interface SetupOptions {
 async function setup({
   plugins = {},
   speaker = true,
-  quietHours = "",
   mqttConnected = null,
   isShuttingDown,
   systemAlerts,
@@ -61,12 +59,11 @@ async function setup({
   const { hub: config } = parseConfig(`
 ${authYaml}
 title: Test Hub
-quietHours: "${quietHours}"
 links:
   - label: Docs
     url: https://example.com/docs
 `);
-  const notifier = new Notifier(config.quietHours);
+  const notifier = new Notifier();
   if (speaker) notifier.speaker = { defaultDevice: "Kitchen", speak: async () => {} };
   const host = new PluginHost(
     {
@@ -74,7 +71,6 @@ links:
       mqtt: null,
       store: () => createMemoryStore(),
       notify: (request: NotifyRequest & { source: string }) => notifier.send(request),
-      inQuietHours: () => false,
     },
     async (id) => ({
       settings: z.object({}),
@@ -222,12 +218,6 @@ test("reports the hub's status", async () => {
   ]);
 });
 
-test("reports whether quiet hours are active", async () => {
-  const { request } = await setup({ quietHours: "0-24" });
-  const status = (await (await request("/api/status")).json()) as HubStatus;
-  assert.deepEqual(status.quietHours, { range: "0-24", active: true });
-});
-
 test("reports the MQTT connection state", async () => {
   for (const mqttConnected of [true, false, null]) {
     const { request } = await setup({ mqttConnected });
@@ -268,19 +258,6 @@ test("sends speak and announce requests and logs them", async () => {
       },
     ],
   );
-});
-
-test("skips non-urgent messages during quiet hours", async () => {
-  const { post } = await setup({ quietHours: "0-24" });
-  for (const url of ["/speak", "/announce"]) {
-    assert.deepEqual(await (await post(url, { message: "hi" })).json(), {
-      status: "skipped",
-      reason: "quiet hours (0-24); set urgent to override",
-    });
-    assert.deepEqual(await (await post(url, { message: "hi", urgent: true })).json(), {
-      status: "sent",
-    });
-  }
 });
 
 test("rejects invalid speak and announce payloads", async () => {

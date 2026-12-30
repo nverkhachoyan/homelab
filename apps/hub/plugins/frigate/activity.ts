@@ -116,10 +116,16 @@ export class FrigateFeed {
     const { doorbell } = this.options;
     const isDoorbell = after.camera === doorbell?.camera && after.label === doorbell.label;
     if (isDoorbell) {
-      this.pushEvent(summary, { title: "Front Door", body: doorbell.message, urgent: true });
+      this.pushEvent(summary, {
+        alert: "doorbell",
+        title: "Front Door",
+        body: doorbell.message,
+        urgent: true,
+      });
       summary.announced = await this.announce(doorbell.message);
     } else if (summary.label === "person") {
       this.pushEvent(summary, {
+        alert: "people",
         title: summary.subLabel ? `Person (${summary.subLabel})` : "Person detected",
         body: `Seen on ${summary.camera}`,
       });

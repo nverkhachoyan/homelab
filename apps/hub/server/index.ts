@@ -16,9 +16,9 @@ import { ExpoPushSink, MobilePush } from "./expo-push.js";
 import { MqttConnection } from "./mqtt.js";
 import { Notifier } from "./notifier.js";
 import { PermissionManager } from "./permissions.js";
+import { PhoneAlerts } from "./phone-alerts.js";
 import { PluginHost } from "./plugin-host.js";
 import { AlertWatcher, createPushSink } from "./push.js";
-import { isInQuietHours } from "./quiet-hours.js";
 import { createFileStore, type Store } from "./store.js";
 import type { ActivityEntry, MemberPermissions, NotificationLogEntry } from "./types.js";
 
@@ -60,7 +60,7 @@ const activity = new ActivityLog({
   db,
   onChange: () => events.emit("invalidate", { topic: "activity" }),
 });
-const notifier = new Notifier(config.quietHours, {
+const notifier = new Notifier({
   store: db
     ? undefined
     : createFileStore<NotificationLogEntry[]>(path.join(config.dataDir, "notifications.json")),
@@ -83,7 +83,6 @@ const host: PluginHost = new PluginHost({
   notify: (request) => notifier.send(request),
   pushToEligible: async (pluginId, request) => mobilePush?.pushToEligible(pluginId, request),
   recordActivity: (source, entry) => activity.record(source, entry),
-  inQuietHours: () => isInQuietHours(config.quietHours),
 });
 await host.loadAll(plugins);
 notifier.speaker = host.plugins.find(({ parts }) => parts.speaker)?.parts.speaker;
@@ -95,14 +94,17 @@ const permissions = new PermissionManager(
   () => events.emit("invalidate", { topic: "status" }),
 );
 
+const phoneAlerts = new PhoneAlerts(openStore("phone-alerts"));
+
 const pushTokens = db && new PostgresPushTokenStore(db);
 const mobilePush =
   pushTokens &&
-  new MobilePush(
-    new ExpoPushSink(pushTokens, { accessToken: process.env.EXPO_ACCESS_TOKEN }),
+  new MobilePush({
+    sink: new ExpoPushSink(pushTokens, { accessToken: process.env.EXPO_ACCESS_TOKEN }),
     permissions,
-    () => isInQuietHours(config.quietHours),
-  );
+    phoneAlerts,
+    hubTitle: config.title,
+  });
 
 const alertWatcher = new AlertWatcher(
   () => collectHubAlerts(host, systemAlerts),
@@ -110,7 +112,7 @@ const alertWatcher = new AlertWatcher(
   config.title,
   {
     store: openStore<string[]>("active-alerts"),
-    pushToMobile: async (alert) => mobilePush?.pushAlertToAdmins(alert, config.title),
+    pushToMobile: async (alert) => mobilePush?.pushAlertToAdmins(alert),
     onTransition: ({ kind, alert }) => {
       activity.record(alert.plugin, {
         category: "system",
@@ -133,6 +135,7 @@ const app = createApp({
   authStore,
   permissions,
   pushTokens,
+  phoneAlerts,
   isMqttConnected: () => mqtt?.connected ?? null,
   isShuttingDown: () => shuttingDown,
   systemAlerts,

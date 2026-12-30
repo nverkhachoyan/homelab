@@ -2,9 +2,10 @@ import Constants, { ExecutionEnvironment } from "expo-constants";
 import * as Device from "expo-device";
 import type * as NotificationsModule from "expo-notifications";
 import { router } from "expo-router";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Platform } from "react-native";
 import { devicesApi } from "../api";
+import { useInForeground } from "../hooks/useInForeground";
 import { pushTarget } from "../lib/push";
 
 const isSupported =
@@ -76,6 +77,20 @@ export function usePushNotifications(): void {
       subscription.remove();
     };
   }, []);
+}
+
+/** Whether the phone itself keeps every alert away. Checked again on the way back from Settings. */
+export function usePushBlocked(): boolean {
+  const inForeground = useInForeground();
+  const [blocked, setBlocked] = useState(false);
+  useEffect(() => {
+    if (!isSupported || !inForeground) return;
+    loadNotifications()
+      .getPermissionsAsync()
+      .then(({ granted }) => setBlocked(!granted))
+      .catch((err: unknown) => console.warn("could not read the notification permission", err));
+  }, [inForeground]);
+  return blocked;
 }
 
 /** Best effort: ending the session also makes the hub forget the device. */

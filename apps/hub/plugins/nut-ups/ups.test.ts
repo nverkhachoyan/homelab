@@ -8,6 +8,8 @@ function response(...lines: string[]): string {
   return `${["BEGIN LIST VAR ups", ...lines, "END LIST VAR ups"].join("\n")}\n`;
 }
 
+const urgent = (message: string) => ({ message, urgent: true });
+
 test("parses a variable list with escaped quotes and backslashes", () => {
   const variables = parseUpsdResponse(
     response(
@@ -82,7 +84,7 @@ test("announces power transitions once, but not the baseline", async () => {
   assert.deepEqual(await poll("OL"), { alerts: [], sent: [] });
 
   assert.deepEqual(await poll("OB DISCHRG", "80"), {
-    alerts: ["Zeus is running on battery (80%)."],
+    alerts: [urgent("Zeus is running on battery (80%).")],
     sent: [
       {
         mode: "announce",
@@ -95,7 +97,10 @@ test("announces power transitions once, but not the baseline", async () => {
   assert.equal(changes.count, 2);
 
   assert.deepEqual(await poll("OB LB", "10"), {
-    alerts: ["Zeus is running on battery (10%).", "Zeus battery is critically low (10%)."],
+    alerts: [
+      urgent("Zeus is running on battery (10%)."),
+      urgent("Zeus battery is critically low (10%)."),
+    ],
     sent: [{ mode: "announce", urgent: true, message: "Zeus battery is critically low (10%)." }],
   });
 
@@ -108,7 +113,7 @@ test("announces power transitions once, but not the baseline", async () => {
 test("does not announce a hub start during an outage", async () => {
   const { poll } = setup();
   assert.deepEqual(await poll("OB"), {
-    alerts: ["Zeus is running on battery (100%)."],
+    alerts: [urgent("Zeus is running on battery (100%).")],
     sent: [],
   });
 });
@@ -117,7 +122,7 @@ test("alerts after two failed polls and remembers the power state", async () => 
   const { ups, monitor, poll, changes } = setup();
   await poll("OB");
   ups.up = false;
-  assert.deepEqual((await poll()).alerts, ["Zeus is running on battery (100%)."]);
+  assert.deepEqual((await poll()).alerts, [urgent("Zeus is running on battery (100%).")]);
   assert.equal(monitor.getStatus().online, false);
   assert.deepEqual((await poll()).alerts, ["UPS Zeus is unreachable."]);
   assert.equal(changes.count, 3);

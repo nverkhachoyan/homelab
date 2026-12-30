@@ -78,15 +78,17 @@ export class UpsMonitor {
     };
   }
 
-  getAlerts(): string[] {
+  getAlerts(): Array<string | { message: string; urgent: boolean }> {
     const { name } = this.options;
     if (this.consecutiveFailures >= FAILURE_THRESHOLD) return [`UPS ${name} is unreachable.`];
     if (!this.reading) return [];
     const { onBattery, lowBattery, replaceBattery, batteryPercent } = this.reading;
     const charge = formatCharge(batteryPercent);
     return [
-      ...(onBattery ? [`${name} is running on battery${charge}.`] : []),
-      ...(lowBattery ? [`${name} battery is critically low${charge}.`] : []),
+      ...(onBattery ? [{ message: `${name} is running on battery${charge}.`, urgent: true }] : []),
+      ...(lowBattery
+        ? [{ message: `${name} battery is critically low${charge}.`, urgent: true }]
+        : []),
       ...(replaceBattery ? [`${name} battery needs replacement.`] : []),
     ];
   }

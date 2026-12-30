@@ -1,5 +1,6 @@
 import { router } from "expo-router";
 import {
+  BellRing,
   ChevronRight,
   Laptop,
   LogOut,
@@ -127,6 +128,17 @@ function AccountPanel({ user, oidcEnabled, onClose }: AccountMenuProps & { onClo
         </View>
         <Badge tone={isAdmin ? "ok" : "muted"}>{isAdmin ? "Admin" : "Family"}</Badge>
       </View>
+
+      <Button
+        icon={BellRing}
+        role="link"
+        onPress={() => {
+          onClose();
+          router.navigate("/account/alerts");
+        }}
+      >
+        Phone alerts
+      </Button>
 
       {isAdmin && (
         <Pressable

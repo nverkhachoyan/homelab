@@ -7,7 +7,6 @@ import {
   Text,
   useAction,
   useCanControl,
-  useHub,
 } from "../../../client/sdk";
 import type { DiffuserOverview, ScentAutomationConfig } from "../types.js";
 import { PLUGIN_ID, updateAutomation } from "./api";
@@ -64,7 +63,6 @@ interface ScentAutomationPanelProps {
 }
 
 export function ScentAutomationPanel({ polled, automation }: ScentAutomationPanelProps) {
-  const { quietHours } = useHub();
   const { busy, run } = useAction();
   const canControl = useCanControl(PLUGIN_ID);
   const disabled = busy || !canControl;
@@ -83,12 +81,6 @@ export function ScentAutomationPanel({ polled, automation }: ScentAutomationPane
         checked={automation.enabled}
         disabled={disabled}
         onChange={(enabled) => update({ enabled })}
-      />
-      <Switch
-        label={`Skip during quiet hours (${quietHours.range || "off"})`}
-        checked={automation.respectQuietHours}
-        disabled={disabled}
-        onChange={(respectQuietHours) => update({ respectQuietHours })}
       />
       <DurationField
         label="Burst length"

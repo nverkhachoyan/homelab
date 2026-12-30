@@ -90,9 +90,25 @@ test("pushes doorbell rings as urgent and people as normal", async () => {
     snapshotUrl: `/snapshots/${eventId}`,
   });
   assert.deepEqual(pushed, [
-    { title: "Front Door", body: "Ding", urgent: true, data: data("doorbell", "doorbell", "1") },
-    { title: "Person detected", body: "Seen on porch", data: data("porch", "person", "2") },
-    { title: "Person (Alice)", body: "Seen on porch", data: data("porch", "person", "3") },
+    {
+      alert: "doorbell",
+      title: "Front Door",
+      body: "Ding",
+      urgent: true,
+      data: data("doorbell", "doorbell", "1"),
+    },
+    {
+      alert: "people",
+      title: "Person detected",
+      body: "Seen on porch",
+      data: data("porch", "person", "2"),
+    },
+    {
+      alert: "people",
+      title: "Person (Alice)",
+      body: "Seen on porch",
+      data: data("porch", "person", "3"),
+    },
   ]);
 });
 

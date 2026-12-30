@@ -12,6 +12,7 @@ import type {
   NotifyMode,
   NotifyRequest,
   NotifyResponse,
+  PhoneAlert,
   StatusPill,
 } from "./types.js";
 
@@ -24,10 +25,9 @@ export interface PluginContext<Settings> {
   db?: SqlExecutor;
   every(intervalMs: number, task: () => unknown): void;
   notify(request: NotifyRequest): Promise<NotifyResponse>;
-  /** Sends to the phones of users who may view this plugin. Never rejects. */
+  /** Sends to the phones of users who may view this plugin and want to know. Never rejects. */
   pushToEligible(request: MobilePushRequest): Promise<void>;
   recordActivity(entry: ActivityInput): void;
-  inQuietHours(): boolean;
 }
 
 export interface Speaker {
@@ -39,7 +39,9 @@ export interface PluginParts {
   routes?(app: Hono): void;
   /** Paths below the plugin's own whose POST changes nothing, so viewing access is enough. */
   readOnlyPosts?: RegExp[];
-  alerts?(): string[];
+  alerts?(): Array<string | { message: string; urgent: boolean }>;
+  /** What this plugin sends with `pushToEligible`. */
+  phoneAlerts?: PhoneAlert[];
   pill?(): StatusPill;
   speaker?: Speaker;
   tools?: McpTool[];
