@@ -11,7 +11,7 @@ export interface ActivityQuery {
 const SOURCE_LABELS: Record<string, string> = {
   "homekit-thermostat": "Thermostat",
   "vangogh-diffuser": "Diffuser",
-  matter: "Matter",
+  matter: "Lights and blinds",
   frigate: "Cameras",
   "nut-ups": "UPS",
   unifi: "Network",
@@ -22,8 +22,9 @@ const SOURCE_LABELS: Record<string, string> = {
   media: "Media",
   alexa: "Echo",
   system: "System",
-  http: "API",
-  mcp: "MCP",
+  "gate-lock": "Gate",
+  http: "Another app",
+  mcp: "Assistant",
 };
 
 export function describeSource({ source, detail }: ActivityEntry): string {

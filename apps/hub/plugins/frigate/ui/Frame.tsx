@@ -8,13 +8,19 @@ interface FrameProps {
   aspectRatio?: number | null;
   /** Takes all the space there is instead. */
   fill?: boolean;
+  /** For a picture that something else already gives its corners. */
+  square?: boolean;
   children: ReactNode;
 }
 
-export function Frame({ aspectRatio, fill = false, children }: FrameProps) {
+export function Frame({ aspectRatio, fill = false, square = false, children }: FrameProps) {
   return (
     <View
-      style={[styles.frame, fill ? styles.fill : { aspectRatio: aspectRatio ?? DEFAULT_ASPECT }]}
+      style={[
+        styles.frame,
+        square && styles.square,
+        fill ? styles.fill : { aspectRatio: aspectRatio ?? DEFAULT_ASPECT },
+      ]}
     >
       {children}
     </View>
@@ -58,6 +64,7 @@ const styles = StyleSheet.create({
     borderRadius: metrics.controlRadius,
     backgroundColor: "#000000",
   },
+  square: { borderRadius: 0 },
   fill: { flex: 1, minHeight: 0 },
   overlay: {
     ...StyleSheet.absoluteFill,

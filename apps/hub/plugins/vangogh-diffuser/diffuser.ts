@@ -18,6 +18,10 @@ const AVAILABILITY_TOPIC = "diffuser/vangogh/bridge";
 const COMMAND_TIMEOUT_MS = 150_000;
 const LOW_OIL_PERCENT = 15;
 
+export function formatSpray(seconds: number): string {
+  return seconds % 60 === 0 ? `${seconds / 60} min` : `${seconds} sec`;
+}
+
 interface PendingCommand {
   resolve(): void;
   reject(err: Error): void;
@@ -108,8 +112,8 @@ export class Diffuser {
       this.options.onChange?.();
       this.options.recordActivity?.({
         category: "home",
-        title: `${this.options.name}: ${burstSeconds}s scent burst`,
-        detail: `Auto-triggered by HVAC ${action}`,
+        title: `Scent sprayed for ${formatSpray(burstSeconds)}`,
+        detail: `Because ${action} started`,
         tone: "ok",
       });
       this.options.log.info(`${burstSeconds}s scent burst confirmed for HVAC ${action}`);

@@ -7,41 +7,29 @@ import {
   CardSkeleton,
   formatTimeAgo,
   type PluginUi,
-  pluginApi,
   SegmentedControl,
   Stat,
   StatRow,
   Subsection,
   Text,
-  Tile,
   usePolling,
   useTheme,
 } from "../../client/sdk";
-import type { SolarArrayStatus, SolarHistoryResponse, SolarStatus } from "./types.js";
+import type { SolarArrayStatus, SolarStatus } from "./types.js";
+import { getHistory, getStatus, HISTORY_REFRESH_MS, type Range, STATUS_REFRESH_MS } from "./ui/api";
 import { DailyTotals } from "./ui/DailyTotals";
 import { EnergyCurve } from "./ui/EnergyCurve";
 import { formatKw, formatKwh } from "./ui/format";
+import { HomeSolar } from "./ui/HomeSolar";
 
-const STATUS_REFRESH_MS = 60_000;
-const HISTORY_REFRESH_MS = 5 * 60_000;
 const BALANCED_KW = 0.05;
 const BALANCED_KWH = 0.05;
-
-const api = pluginApi("sunpower");
-const getStatus = () => api.get<SolarStatus>("status");
-
-type Range = 14 | 30 | 90;
 
 const RANGES: { value: Range; label: string }[] = [
   { value: 14, label: "14d" },
   { value: 30, label: "30d" },
   { value: 90, label: "90d" },
 ];
-const getHistory: Record<Range, () => Promise<SolarHistoryResponse>> = {
-  14: () => api.get("history?days=14"),
-  30: () => api.get("history?days=30"),
-  90: () => api.get("history?days=90"),
-};
 
 function describeGrid(kw: number): string {
   if (kw < -BALANCED_KW) return `Exporting ${formatKw(-kw)}`;
@@ -192,26 +180,11 @@ function SolarCard() {
   );
 }
 
-function SolarTile() {
-  const { data } = usePolling(getStatus, STATUS_REFRESH_MS);
-  const isOffline = data?.online === false;
-  const production = data?.productionKw == null ? "—" : formatKw(data.productionKw);
-  return (
-    <Tile
-      icon={Sun}
-      label="Solar"
-      value={isOffline ? "Offline" : production}
-      detail={data?.todayKwh != null && `${formatKwh(data.todayKwh)} today`}
-      tone={isOffline ? "err" : undefined}
-    />
-  );
-}
-
 export default {
   icon: Sun,
   section: "system",
   cards: [SolarCard],
-  tiles: [SolarTile],
+  home: { energy: HomeSolar },
 } satisfies PluginUi;
 
 const styles = StyleSheet.create({

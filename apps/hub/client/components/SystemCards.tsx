@@ -1,14 +1,12 @@
 import { Link } from "expo-router";
-import { ChevronRight, ExternalLink, LayoutGrid, Shield, Waypoints } from "lucide-react-native";
+import { ChevronRight, Shield, Waypoints } from "lucide-react-native";
 import { Pressable, StyleSheet, View } from "react-native";
-import type { HubLink, Tone } from "../../server/types.js";
+import type { Tone } from "../../server/types.js";
 import { useHover } from "../hooks/useHover";
 import { useHub } from "../hooks/useHub";
-import { useOpenLink } from "../hooks/useOpenLink";
 import { formatUptime } from "../lib/format";
 import { sectionHref } from "../sections";
 import { metrics, useTheme } from "../theme";
-import { Button } from "./Button";
 import { Card } from "./Card";
 import { Icon } from "./Icon";
 import { List, ListRow } from "./List";
@@ -45,24 +43,6 @@ export function ConnectionsCard() {
   );
 }
 
-/** For phones, where the sidebar with these links is hidden. */
-export function ServicesCard({ links }: { links: HubLink[] }) {
-  const openLink = useOpenLink();
-  return (
-    <Card icon={LayoutGrid} title="Services">
-      <View style={styles.services}>
-        {links.map(({ label, url }) => (
-          <View key={url} style={styles.service}>
-            <Button role="link" icon={ExternalLink} onPress={() => openLink(url)}>
-              {label}
-            </Button>
-          </View>
-        ))}
-      </View>
-    </Card>
-  );
-}
-
 export function AdminShortcutCard() {
   const { colors } = useTheme();
   const { hovered, hoverProps } = useHover();
@@ -94,8 +74,6 @@ export function AdminShortcutCard() {
 
 const styles = StyleSheet.create({
   dot: { width: 8, height: 8, borderRadius: 999 },
-  services: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  service: { flexGrow: 1, flexBasis: 130 },
   shortcut: {
     flexDirection: "row",
     alignItems: "center",

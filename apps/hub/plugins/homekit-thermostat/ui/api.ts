@@ -6,6 +6,7 @@ import type {
 } from "../types.js";
 
 export const PLUGIN_ID = "homekit-thermostat";
+export const REFRESH_MS = 60_000;
 const api = pluginApi(PLUGIN_ID);
 
 export const getStatus = () => api.get<ThermostatStatus>("status");

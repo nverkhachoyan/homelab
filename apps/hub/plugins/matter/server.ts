@@ -5,7 +5,7 @@ import { Light } from "./lights.js";
 import { createMatterClient, OFFLINE_GRACE_MS } from "./matter-client.js";
 import { createMatterTools } from "./mcp-tools.js";
 import { Scheduler } from "./schedule.js";
-import type { MatterOverview, ScheduledBlinds } from "./types.js";
+import type { BlindsCommand, MatterOverview, ScheduledBlinds } from "./types.js";
 
 const BLINDS_REFRESH_MS = 5 * 60_000;
 const LIGHTS_REFRESH_MS = 30_000;
@@ -52,6 +52,16 @@ const deviceList = z
   )
   .default([]);
 
+function describeMove(name: string, openPercent: number): string {
+  if (openPercent === 0) return `${name} blinds closed`;
+  return openPercent === 100 ? `${name} blinds opened` : `${name} blinds set to ${openPercent}%`;
+}
+
+function toPercent(command: Exclude<BlindsCommand, { action: "stop" }>): number {
+  if (command.action === "position") return command.openPercent;
+  return command.action === "open" ? 100 : 0;
+}
+
 export default definePlugin({
   settings: z.strictObject({
     url: z.url({ protocol: /^wss?$/ }),
@@ -75,8 +85,8 @@ export default definePlugin({
             blinds.control({ action: "position", openPercent }).then(() => {
               recordActivity({
                 category: "home",
-                title: `${device.name} blinds → ${openPercent}%`,
-                detail: "Scheduled",
+                title: describeMove(device.name, openPercent),
+                detail: "On schedule",
                 tone: "muted",
               });
             }),
@@ -145,12 +155,13 @@ export default definePlugin({
           const device = findDevice(c.req.param("id"));
           const command = await readBody(c, commandSchema);
           await reporting(device.blinds.control(command));
-          const actionText =
-            command.action === "position" ? `→ ${command.openPercent}%` : command.action;
           recordActivity({
             category: "home",
-            title: `${device.blinds.getStatus().name} blinds ${actionText}`,
-            detail: "Manual",
+            title:
+              command.action === "stop"
+                ? `${device.blinds.getStatus().name} blinds stopped`
+                : describeMove(device.blinds.getStatus().name, toPercent(command)),
+            detail: "From the app",
             tone: "muted",
           });
           return c.json(describe(device));
@@ -162,16 +173,16 @@ export default definePlugin({
           const result = await reporting(light.control(command));
           const actionText =
             command.action === "brightness"
-              ? `brightness ${command.brightness}%`
+              ? `set to ${command.brightness}%`
               : command.action === "color"
-                ? `color ${command.hue}°`
+                ? "color changed"
                 : command.action === "white"
-                  ? `${command.kelvin}K`
+                  ? "white tone changed"
                   : `turned ${command.action}`;
           recordActivity({
             category: "home",
             title: `${result.name} ${actionText}`,
-            detail: "Manual",
+            detail: "From the app",
             tone: command.action === "off" ? "muted" : "ok",
           });
           return c.json(result);

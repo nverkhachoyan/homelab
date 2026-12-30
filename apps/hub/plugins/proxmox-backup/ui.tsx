@@ -9,8 +9,6 @@ import {
   type PluginUi,
   pluginApi,
   Text,
-  Tile,
-  type TileProps,
   usePolling,
 } from "../../client/sdk";
 import type { BackupStatus, VmBackup } from "./types.js";
@@ -67,36 +65,8 @@ function BackupsCard() {
   );
 }
 
-function BackupsTile() {
-  const { data } = usePolling(getStatus, REFRESH_MS);
-  const vms = data?.vms ?? [];
-  const damaged = vms.filter((vm) => vm.failedVerification).length;
-  const overdue = vms.filter((vm) => vm.stale).length;
-  const latest = vms
-    .map((vm) => vm.latestAt)
-    .sort()
-    .at(-1);
-
-  const summarize = (): Pick<TileProps, "value" | "tone"> => {
-    if (!data) return { value: "—" };
-    if (!data.online) return { value: "Offline", tone: "err" };
-    if (damaged) return { value: `${damaged} damaged`, tone: "err" };
-    if (overdue) return { value: `${overdue} overdue`, tone: "warn" };
-    return { value: vms.length > 0 ? "Up to date" : "None yet" };
-  };
-  return (
-    <Tile
-      icon={DatabaseBackup}
-      label="Backups"
-      detail={latest && `Latest ${formatTimeAgo(latest)}`}
-      {...summarize()}
-    />
-  );
-}
-
 export default {
   icon: DatabaseBackup,
   section: "system",
   cards: [BackupsCard],
-  tiles: [BackupsTile],
 } satisfies PluginUi;

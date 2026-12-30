@@ -13,8 +13,6 @@ import {
   pluginApi,
   Subsection,
   Text,
-  Tile,
-  type TileProps,
   usePolling,
 } from "../../client/sdk";
 import type { K8sDiskUsage, K8sNodeStatus, K8sPodIssue, K8sStatus } from "./types.js";
@@ -136,45 +134,8 @@ function KubernetesCard() {
   );
 }
 
-function KubernetesTile() {
-  const { data } = usePolling(getStatus, REFRESH_MS);
-  const issues = data?.issues ?? [];
-  const node = data?.nodes[0];
-  const peakDisk =
-    data && data.disks.length > 0 ? Math.max(...data.disks.map((disk) => disk.usedPercent)) : null;
-
-  const summarize = (): Pick<TileProps, "value" | "tone"> => {
-    if (!data?.updatedAt) return { value: "—" };
-    if (!data.online) return { value: "Offline", tone: "err" };
-    if (data.nodes.some((n) => !n.ready || n.pressures.length > 0)) {
-      return { value: "Node alert", tone: "err" };
-    }
-    if (issues.length > 0) {
-      return {
-        value: `${issues.length} pod ${issues.length === 1 ? "issue" : "issues"}`,
-        tone: issues.some((i) => i.alertable) ? "err" : "warn",
-      };
-    }
-    const diskHigh = peakDisk !== null && peakDisk >= data.diskWarnPercent;
-    return {
-      value: `${data.healthyPods}/${data.totalPods} pods`,
-      tone: diskHigh ? "warn" : undefined,
-    };
-  };
-
-  const detail =
-    peakDisk !== null && data && peakDisk >= data.diskWarnPercent
-      ? `Root disk ${peakDisk}%`
-      : node?.cpuPercent != null && node.memoryPercent != null
-        ? `CPU ${node.cpuPercent}% · RAM ${node.memoryPercent}%`
-        : undefined;
-
-  return <Tile icon={Boxes} label="Kubernetes" detail={detail} {...summarize()} />;
-}
-
 export default {
   icon: Boxes,
   section: "system",
   cards: [KubernetesCard],
-  tiles: [KubernetesTile],
 } satisfies PluginUi;

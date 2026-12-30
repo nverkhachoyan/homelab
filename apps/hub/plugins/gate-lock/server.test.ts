@@ -96,7 +96,7 @@ test("a member unlocks, and phones are told who it was", async () => {
   );
   assert.equal(pushed[0].title, "Gate unlocked");
   assert.equal(pushed[0].urgent, true);
-  assert.equal(activity[0].detail, "Max");
+  assert.match(activity[0].title, /unlocked by Max$/);
   assert.match(pushed[0].body, /Max/);
 });
 
@@ -197,7 +197,7 @@ test("remembers who unlocked it last", async () => {
   await post("/lock");
   const { lastUnlock } = await getStatus();
   assert.deepEqual([lastUnlock?.action, lastUnlock?.by], ["unlock", "Max"]);
-  assert.equal(activity[1].detail, "Max");
+  assert.match(activity[1].title, / by Max$/);
 });
 
 test("everyone sees that a command is running", async () => {

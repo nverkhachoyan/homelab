@@ -15,7 +15,6 @@ import {
   StatRow,
   Subsection,
   Text,
-  Tile,
   useAction,
   useCanControl,
   usePolling,
@@ -221,28 +220,10 @@ function MediaCard() {
   );
 }
 
-function MediaTile() {
-  const { data } = usePolling(getStatus, REFRESH_MS);
-  const jellyfin = data?.jellyfin;
-  const playing = jellyfin?.activeSessions.length ?? 0;
-  return (
-    <Tile
-      icon={Tv}
-      label="Media"
-      value={
-        !jellyfin ? "—" : !jellyfin.online ? "Offline" : playing ? `${playing} playing` : "Idle"
-      }
-      detail={jellyfin?.online && `${jellyfin.movieCount} movies · ${jellyfin.seriesCount} shows`}
-      tone={jellyfin && !jellyfin.online ? "err" : playing ? "accent" : undefined}
-    />
-  );
-}
-
 export default {
   icon: Tv,
   section: "media",
   cards: [MediaCard],
-  tiles: [MediaTile],
 } satisfies PluginUi;
 
 const styles = StyleSheet.create({

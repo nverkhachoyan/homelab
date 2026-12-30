@@ -1,7 +1,8 @@
 import { Lock } from "lucide-react-native";
-import { Card, CardSkeleton, formatWhen, type PluginUi, Text, Tile } from "../../client/sdk";
+import { Card, CardSkeleton, formatWhen, type PluginUi, Text } from "../../client/sdk";
 import type { LockStatus } from "./types.js";
 import { GatePanel } from "./ui/GatePanel";
+import { HomeGate } from "./ui/HomeGate";
 import { useGate } from "./ui/useGate";
 
 function describeExtras({ batteryPercent, lastUnlock }: LockStatus): string {
@@ -29,22 +30,10 @@ function LockCard() {
   );
 }
 
-function LockTile() {
-  const { status, view } = useGate();
-  return (
-    <Tile
-      icon={Lock}
-      label={status?.name ?? "Gate"}
-      value={view?.title ?? "—"}
-      detail={view?.detail}
-      tone={view?.tone === "warn" ? "warn" : undefined}
-    />
-  );
-}
-
 export default {
   icon: Lock,
   section: "devices",
   cards: [LockCard],
-  tiles: [LockTile],
+  home: { gate: HomeGate },
+  homeSays: () => true,
 } satisfies PluginUi;

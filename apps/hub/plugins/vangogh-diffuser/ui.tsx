@@ -1,7 +1,8 @@
 import { Wind } from "lucide-react-native";
-import { Badge, Card, CardSkeleton, type PluginUi, Tile, usePolling } from "../../client/sdk";
+import { Badge, Card, CardSkeleton, type PluginUi, usePolling } from "../../client/sdk";
 import { getOverview } from "./ui/api";
 import { DiffuserPanel } from "./ui/DiffuserPanel";
+import { HomeScent } from "./ui/HomeScent";
 import { ScentAutomationPanel } from "./ui/ScentAutomationPanel";
 
 const TOPIC = { topic: "vangogh-diffuser" };
@@ -29,24 +30,10 @@ function DiffuserCard() {
   );
 }
 
-function DiffuserTile() {
-  const { data } = usePolling(getOverview, REFRESH_MS, TOPIC);
-  const diffuser = data?.diffuser;
-  const isReachable = diffuser?.bridgeOnline && diffuser.online;
-  return (
-    <Tile
-      icon={Wind}
-      label="Scent"
-      value={!diffuser ? "—" : !isReachable ? "Offline" : diffuser.power ? "On" : "Off"}
-      detail={diffuser?.oilPercent != null && `Oil ${diffuser.oilPercent}%`}
-      tone={diffuser && (!isReachable || diffuser.isLowOnOil) ? "warn" : undefined}
-    />
-  );
-}
-
 export default {
   icon: Wind,
   section: "devices",
   cards: [DiffuserCard],
-  tiles: [DiffuserTile],
+  home: { scent: HomeScent },
+  homeSays: () => true,
 } satisfies PluginUi;
