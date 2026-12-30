@@ -40,6 +40,10 @@ const PROXY_PATHS = [
   "cameras/doorbell/latest",
   "cameras/doorbell/stills/100/small",
   "cameras/doorbell/recordings?after=1&before=2",
+  "cameras/doorbell/days?timezone=Europe/Berlin",
+  "cameras/doorbell/previews?after=1&before=2",
+  "cameras/doorbell/previews/1-2.mp4",
+  "cameras/doorbell/clip/1/2",
   "cameras/doorbell/live/stream.m3u8",
   "cameras/doorbell/live/hls/segment.ts?id=abc&n=1",
   "cameras/doorbell/vod/start/1/end/2/master.m3u8",
@@ -268,8 +272,8 @@ test("lists what was recorded, for up to about a day", async (t) => {
   const response = await request(`${path}?after=100&before=300.5`);
   assert.deepEqual(await response.json(), {
     ranges: [
-      { start: 100, end: 120 },
-      { start: 200, end: 210 },
+      { start: 100, end: 120, length: 19.9 },
+      { start: 200, end: 210, length: 10 },
     ],
   });
   assert.deepEqual(frigate.paths(), ["GET /api/doorbell/recordings?after=100&before=300.5"]);
@@ -277,6 +281,71 @@ test("lists what was recorded, for up to about a day", async (t) => {
     assert.equal((await request(path + query)).status, 400, query);
   }
   assert.equal(frigate.requests.length, 1);
+});
+
+test("lists the days with video in the time zone of the viewer", async (t) => {
+  const frigate = await startFrigate(t, (_req, res) =>
+    json(res, [
+      { day: "2026-12-24", events: 2, hours: [{ hour: "08", duration: 90.2, events: 2 }] },
+    ]),
+  );
+  const { request } = await startHub({ url: frigate.url });
+  const path = "cameras/doorbell/days";
+  const ask = async () => (await request(`${path}?timezone=America/Los_Angeles`)).json();
+  const days = { days: [{ day: "2026-12-24", hours: [{ hour: 8, seconds: 90, events: 2 }] }] };
+  assert.deepEqual(await Promise.all([ask(), ask()]), [days, days]);
+  assert.deepEqual(frigate.paths(), [
+    "GET /api/doorbell/recordings/summary?timezone=America%2FLos_Angeles",
+  ]);
+  for (const query of ["", "?timezone=Mars/Base", "?timezone=a%26b=c"]) {
+    assert.equal((await request(path + query)).status, 400, query);
+  }
+  assert.equal(frigate.requests.length, 1);
+});
+
+test("offers previews of hours that are over, and frames of the newest one", async (t) => {
+  const now = Math.floor(Date.now() / 1000);
+  const video = `${now - 5400}.5-${now - 1800}.25.mp4`;
+  const frigate = await startFrigate(t, (req, res) => {
+    if (req.url?.endsWith("/frames")) json(res, [`preview_doorbell-${now - 60}.5.webp`]);
+    else if (req.url?.startsWith("/api/preview/doorbell/start/1/")) json(res, {}, 404);
+    else if (req.url?.startsWith("/api/preview/doorbell/")) {
+      const src = `/clips/previews/doorbell/${video}`;
+      json(res, [{ src, start: now - 5400.5, end: now - 1800, type: "video/mp4" }]);
+    } else serveClip(req, res);
+  });
+  const { request } = await startHub({ url: frigate.url });
+  const path = "cameras/doorbell/previews";
+  const recent = await request(`${path}?after=${now - 7000}&before=${now + 1000}`);
+  assert.deepEqual(await recent.json(), {
+    videos: [{ start: now - 5400.5, end: now - 1800, file: video }],
+    frames: [{ time: now - 59.5, file: `${now - 60}.5.webp` }],
+  });
+  assert.match(frigate.paths()[1], new RegExp(`/start/${now - 1800}/end/${now + 1000}/frames$`));
+
+  const old = await request(`${path}?after=1&before=1000`);
+  assert.deepEqual(await old.json(), { videos: [], frames: [] });
+  assert.equal(frigate.requests.length, 3);
+
+  const part = await request(`${path}/${video}`, { headers: { range: "bytes=0-3" } });
+  assert.equal(part.status, 206);
+  assert.equal(part.headers.get("cache-control"), "private, max-age=86400");
+  assert.equal(frigate.requests.at(-1)?.url, `/clips/previews/doorbell/${video}`);
+  for (const file of ["..%2Fsecret.mp4", "config.yml", "1-2.mp4%3Fx"]) {
+    assert.equal((await request(`${path}/${file}`)).status, 400, file);
+  }
+});
+
+test("cuts out any stretch of up to ten minutes", async (t) => {
+  const frigate = await startFrigate(t, serveClip);
+  const { request } = await startHub({ url: frigate.url });
+  const clip = await request("cameras/doorbell/clip/100/160");
+  assert.equal(clip.status, 200);
+  assert.deepEqual(Buffer.from(await clip.arrayBuffer()), CLIP);
+  assert.deepEqual(frigate.paths(), ["GET /api/doorbell/start/100/end/160/clip.mp4"]);
+  for (const span of ["100/100", "100/701", "x/2"]) {
+    assert.equal((await request(`cameras/doorbell/clip/${span}`)).status, 400, span);
+  }
 });
 
 test("filters and normalizes events", async (t) => {

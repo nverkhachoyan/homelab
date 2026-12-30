@@ -6,6 +6,7 @@ import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { readBody, z } from "../../server/sdk.js";
 import type { FrigateFeed } from "./activity.js";
+import { AnswerCache } from "./cache.js";
 import type { FrigateClient } from "./client.js";
 import {
   CAMERA_NAME,
@@ -15,9 +16,22 @@ import {
   normalizeEvents,
 } from "./normalize.js";
 import { rewritePlaylist } from "./playlist.js";
-import { joinSegments } from "./recordings.js";
+import {
+  joinSegments,
+  listFrames,
+  listRecordedDays,
+  listVideos,
+  PREVIEW_FILE,
+  previewTarget,
+} from "./recordings.js";
 import { offersToSend, offersToTalk } from "./sdp.js";
-import type { FrigateCameras, FrigateRecordedEvents, FrigateRecordings } from "./types.js";
+import type {
+  FrigateCameras,
+  FrigatePreviews,
+  FrigateRecordedDays,
+  FrigateRecordedEvents,
+  FrigateRecordings,
+} from "./types.js";
 
 const LIVE_FILE = /^(?:stream\.m3u8|hls\/(?:playlist\.m3u8|init\.mp4|segment\.(?:ts|m4s)))$/;
 const VOD_FILE =
@@ -41,6 +55,12 @@ const offerSchema = z.object({ sdp: z.string() });
 export const WEBRTC_ROUTE = /^\/cameras\/[^/]+\/webrtc$/;
 
 const MAX_RECORDINGS_SPAN_S = 26 * 60 * 60;
+/** About 200 MB in full quality, and all of it passes through the hub. */
+const MAX_CLIP_S = 10 * 60;
+const HOUR_S = 60 * 60;
+const FRESH_MS = 20_000;
+/** What is over only changes when Frigate deletes it to make room. */
+const SETTLED_MS = 2 * 60_000;
 /** The heights stills are made in: one for scrubbing, and the camera's own. */
 const STILL_QUERY = { small: "?height=360", full: "" };
 
@@ -65,6 +85,25 @@ const recordingsQuery = z
   .refine(({ after, before }) => before > after && before - after <= MAX_RECORDINGS_SPAN_S, {
     message: "ask for up to 26 hours",
   });
+
+const daysQuery = z.object({
+  timezone: z
+    .string()
+    .regex(/^[A-Za-z0-9_+/-]{1,64}$/)
+    .refine(isTimeZone, { message: "unknown time zone" }),
+});
+
+function isTimeZone(timeZone: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en", { timeZone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** How long an answer about the time until `before` stays true. */
+const lifetime = (before: number) => (before < Date.now() / 1000 - HOUR_S ? SETTLED_MS : FRESH_MS);
 
 function readQuery<Schema extends z.ZodType>(c: Context, schema: Schema): z.output<Schema> {
   const query = schema.safeParse(c.req.query());
@@ -97,6 +136,8 @@ export function addFrigateRoutes(
   app: Hono,
   { feed, client, doorbell }: FrigateRoutesOptions,
 ): void {
+  const answers = new AnswerCache();
+
   const requireClient = () => {
     if (!client) throw new HTTPException(503, { message: "The Frigate url is not configured" });
     return client;
@@ -194,11 +235,65 @@ export function addFrigateRoutes(
   app.get("/cameras/:name/recordings", async (c) => {
     const name = readParam(c, "name", CAMERA_NAME);
     const { after, before } = readQuery(c, recordingsQuery);
-    const segments = await requireClient().getJson(
-      `/api/${name}/recordings?after=${after}&before=${before}`,
-      c.req.raw.signal,
+    const target = `/api/${name}/recordings?after=${after}&before=${before}`;
+    const frigate = requireClient();
+    const ranges = await answers.get(target, lifetime(before), async () =>
+      joinSegments(await frigate.getJson(target)),
     );
-    return c.json({ ranges: joinSegments(segments) } satisfies FrigateRecordings);
+    return c.json({ ranges } satisfies FrigateRecordings);
+  });
+
+  app.get("/cameras/:name/days", async (c) => {
+    const name = readParam(c, "name", CAMERA_NAME);
+    const { timezone } = readQuery(c, daysQuery);
+    const target = `/api/${name}/recordings/summary?timezone=${encodeURIComponent(timezone)}`;
+    const frigate = requireClient();
+    const days = await answers.get(target, FRESH_MS, async () =>
+      listRecordedDays(await frigate.getJson(target)),
+    );
+    return c.json({ days } satisfies FrigateRecordedDays);
+  });
+
+  app.get("/cameras/:name/previews", async (c) => {
+    const name = readParam(c, "name", CAMERA_NAME);
+    const { after, before } = readQuery(c, recordingsQuery);
+    const target = `/api/preview/${name}/start/${after}/end/${before}`;
+    const frigate = requireClient();
+    /** Frigate answers with a 404 when it has none. */
+    const ask = (path: string) =>
+      frigate.getJson(path).catch((err: unknown) => {
+        if (err instanceof HTTPException && err.status === 404) return [];
+        throw err;
+      });
+    const previews = await answers.get(target, lifetime(before), async () => {
+      const videos = listVideos(name, await ask(target));
+      const from = Math.max(after, videos.at(-1)?.end ?? 0, Date.now() / 1000 - 2 * HOUR_S);
+      const frames =
+        from < before
+          ? listFrames(name, await ask(`/api/preview/${name}/start/${from}/end/${before}/frames`))
+          : [];
+      return { videos, frames } satisfies FrigatePreviews;
+    });
+    return c.json(previews);
+  });
+
+  app.get("/cameras/:name/previews/:file", async (c) => {
+    const name = readParam(c, "name", CAMERA_NAME);
+    const file = readParam(c, "file", PREVIEW_FILE);
+    const answer = await sendMedia(c, previewTarget(name, file));
+    // They never change, so going back and forth should not load them again.
+    answer.headers.set("Cache-Control", "private, max-age=86400");
+    return answer;
+  });
+
+  app.get("/cameras/:name/clip/:start/:end", async (c) => {
+    const name = readParam(c, "name", CAMERA_NAME);
+    const start = Number(readParam(c, "start", TIMESTAMP));
+    const end = Number(readParam(c, "end", TIMESTAMP));
+    if (end <= start || end - start > MAX_CLIP_S) {
+      throw new HTTPException(400, { message: "ask for up to 10 minutes" });
+    }
+    return sendMedia(c, `/api/${name}/start/${start}/end/${end}/clip.mp4`);
   });
 
   app.get("/cameras/:name/live/:path{.+}", (c) => {

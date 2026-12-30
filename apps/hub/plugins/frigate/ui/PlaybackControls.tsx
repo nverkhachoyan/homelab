@@ -10,7 +10,8 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react-native";
-import { StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
+import { Text } from "../../../client/sdk";
 import { RoundButton } from "./RoundButton";
 
 const SKIP_S = 10;
@@ -33,7 +34,7 @@ export function PlaybackControls({
   onNext,
   onPicture = false,
 }: PlaybackControlsProps) {
-  const captioned = { size: 48, onPicture };
+  const captioned = { size: 52, onPicture };
   return (
     <View style={styles.row}>
       <RoundButton
@@ -47,12 +48,13 @@ export function PlaybackControls({
       <RoundButton
         {...captioned}
         icon={RotateCcw}
+        mark="10"
         label="Back 10 seconds"
         caption="10 sec"
         onPress={() => onStep(-SKIP_S)}
       />
       <RoundButton
-        size={64}
+        size={68}
         onPicture={onPicture}
         tone="accent"
         icon={paused ? Play : Pause}
@@ -63,6 +65,7 @@ export function PlaybackControls({
       <RoundButton
         {...captioned}
         icon={RotateCw}
+        mark="10"
         label="Forward 10 seconds"
         caption="10 sec"
         onPress={() => onStep(SKIP_S)}
@@ -83,15 +86,35 @@ interface PictureButtonsProps {
   sound: boolean;
   onSound(on: boolean): void;
   onSnapshot(): void;
+  /** Only where the picture fills the screen, as there is a larger button otherwise. */
+  onLive?(): void;
   /** Left out where the picture already fills the screen. */
   onFullscreen?(): void;
 }
 
 /** What the live controls have below the picture lies on it while a recording plays. */
-export function PictureButtons({ sound, onSound, onSnapshot, onFullscreen }: PictureButtonsProps) {
-  const shared = { onPicture: true, size: 36 };
+export function PictureButtons({
+  sound,
+  onSound,
+  onSnapshot,
+  onLive,
+  onFullscreen,
+}: PictureButtonsProps) {
+  const shared = { onPicture: true, size: 44 };
   return (
     <View style={styles.onPicture}>
+      {onLive && (
+        <Pressable
+          role="button"
+          onPress={onLive}
+          style={({ pressed }) => [styles.live, { opacity: pressed ? 0.6 : 1 }]}
+        >
+          <View style={styles.dot} />
+          <Text size={14} weight="600" style={styles.white}>
+            Back to live
+          </Text>
+        </Pressable>
+      )}
       <RoundButton
         {...shared}
         icon={sound ? Volume2 : VolumeX}
@@ -110,4 +133,15 @@ export function PictureButtons({ sound, onSound, onSnapshot, onFullscreen }: Pic
 const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "flex-end", justifyContent: "space-evenly" },
   onPicture: { flexDirection: "row", gap: 8 },
+  live: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    minHeight: 44,
+    paddingHorizontal: 16,
+    borderRadius: 22,
+    backgroundColor: "rgba(72, 72, 78, 0.72)",
+  },
+  dot: { width: 9, height: 9, borderRadius: 5, backgroundColor: "#ff453a" },
+  white: { color: "#ffffff" },
 });

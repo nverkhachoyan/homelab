@@ -19,6 +19,9 @@
       "expo-video": ["./node_modules/expo-video"],
       "react-native-gesture-handler": ["./node_modules/react-native-gesture-handler"],
       "react-native-reanimated": ["./node_modules/react-native-reanimated"],
+      "@expo/ui/community/datetime-picker": [
+        "./node_modules/@expo/ui/build/community/datetime-picker"
+      ],
       "@expo/ui/swift-ui": ["./node_modules/@expo/ui/build/swift-ui"],
       "@expo/ui/swift-ui/modifiers": ["./node_modules/@expo/ui/build/swift-ui/modifiers"],
       "hls.js": ["./node_modules/hls.js"],

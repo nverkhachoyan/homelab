@@ -1,38 +1,43 @@
 import { Camera } from "lucide-react-native";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Image, StyleSheet, View } from "react-native";
 import {
   Card,
   CardSkeleton,
   ChipGroup,
   Text,
+  useInForeground,
   useIsActive,
   useLayout,
   useLinkParams,
   usePolling,
+  useScrollToTop,
   useToast,
 } from "../../../client/sdk";
 import type { FrigateCameraSummary, FrigateSnapshotSummary } from "../types.js";
 import {
   CAMERAS_REFRESH_MS,
-  eventsOf,
   getActivity,
   getCameras,
   getEvent,
   mediaSource,
   REFRESH_MS,
-  recordingsOf,
   TOPIC,
 } from "./api";
 import { CameraStage } from "./CameraStage";
+import { EventFeed } from "./EventFeed";
 import { EventSheet } from "./EventSheet";
 import { type FeedEvent, fromRecording, listEvents, snapshotPath } from "./events";
 import { Frame, MessageOverlay } from "./Frame";
-import { History } from "./History";
-import { dayBefore, eventsOfDay, HISTORY_DAYS } from "./history";
+import { filterEvents, NO_FILTER } from "./history";
+import { groupMoments, type Moment, momentAt } from "./moments";
+import { LEAD_IN_S, type Wish } from "./seek";
+import type { Span } from "./timeline";
 import { useClock } from "./useClock";
+import { usePlayback } from "./usePlayback";
 
-const CLOCK_MS = 60_000;
+const CLOCK_MS = 10_000;
+const HOUR_S = 60 * 60;
 
 interface Opened {
   event: FeedEvent;
@@ -47,55 +52,76 @@ interface CameraProps {
   onOpen(opened: Opened | null): void;
 }
 
-function LiveCamera({ camera, answer, opened, onOpen }: CameraProps) {
+interface LiveCameraProps extends CameraProps {
+  /** What to show first, instead of live. */
+  initial: Wish | null;
+  /** Something to jump to, new for every time that it is asked for. */
+  asked: { time: number } | null;
+  onTime(time: number | null): void;
+}
+
+function LiveCamera({ camera, answer, opened, onOpen, initial, asked, onTime }: LiveCameraProps) {
   const { isWide, gap } = useLayout();
-  const now = useClock(CLOCK_MS, useIsActive());
-  const [ago, setAgo] = useState(0);
-  const activity = usePolling(getActivity, REFRESH_MS, TOPIC);
-  const ranges = usePolling(recordingsOf(camera.name), REFRESH_MS);
-  const today = usePolling(eventsOf(dayBefore(now, 0)), REFRESH_MS, TOPIC);
-  const yesterday = usePolling(eventsOf(dayBefore(now, 1)), REFRESH_MS);
-  const chosen = usePolling(eventsOf(dayBefore(now, ago)), REFRESH_MS, { enabled: ago > 1 });
-
-  const own = (events: FeedEvent[]) => events.filter((event) => event.camera === camera.name);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `own` only depends on the camera
-  const recent = useMemo(
-    () => own(listEvents(today.data ?? [], activity.data, Date.now())),
-    [today.data, activity.data, camera.name],
+  const scrollToTop = useScrollToTop();
+  const active = useIsActive();
+  const inForeground = useInForeground();
+  const now = useClock(CLOCK_MS, active && inForeground);
+  const [filter, setFilter] = useState(NO_FILTER);
+  const [visible, setVisible] = useState<Span>(() => {
+    const middle = initial && "time" in initial ? initial.time : now / 1000;
+    return { start: middle - HOUR_S, end: middle + HOUR_S };
+  });
+  const playback = usePlayback(camera.name, { now, visible, initial });
+  const { footage, time, scrubbing, go } = playback;
+  const moments = useMemo(
+    () => groupMoments(filterEvents(footage.events, filter)),
+    [footage.events, filter],
   );
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `own` only depends on the camera
-  const lastDay = useMemo(
-    () => [...recent, ...own((yesterday.data ?? []).map((event) => fromRecording(event)))],
-    [recent, yesterday.data, camera.name],
-  );
+  const { olderKey } = footage;
+  const playing = time === null || scrubbing ? null : momentAt(moments, time, LEAD_IN_S);
 
-  const source = [today, yesterday][ago] ?? chosen;
-  const day = dayBefore(now, ago);
-  const events = ago === 0 ? recent : own((source.data ?? []).map((event) => fromRecording(event)));
-  const days = Array.from({ length: HISTORY_DAYS }, (_, index) => dayBefore(now, index));
+  useEffect(() => onTime(time), [onTime, time]);
+  const goRef = useRef(go);
+  goRef.current = go;
+  useEffect(() => {
+    if (asked) goRef.current({ kind: "at", time: asked.time - LEAD_IN_S });
+  }, [asked]);
 
-  const history = (
-    <History
-      events={source.data && eventsOfDay(events, day)}
-      error={source.error}
-      days={days}
-      ago={ago}
-      onDay={setAgo}
-      onOpen={(event, shown) => onOpen({ event, shown })}
-    />
-  );
+  const open = (moment: Moment, shown: Moment[]) => {
+    // What is still going on may not be saved yet, and then live shows it.
+    if (moment.hasVideo || moment.end === null) {
+      go({ kind: "at", time: moment.start - LEAD_IN_S });
+      scrollToTop();
+      return;
+    }
+    onOpen({ event: moment.main, shown: shown.map(({ main }) => main) });
+  };
+
   return (
     <View style={isWide ? [styles.columns, { gap }] : { gap }}>
       <View style={isWide && styles.main}>
         <CameraStage
           camera={camera}
-          events={lastDay}
-          ranges={ranges.data}
+          playback={playback}
+          moments={moments}
+          now={now}
           covered={opened !== null}
           answer={answer}
+          onVisible={setVisible}
         />
       </View>
-      <View style={isWide && styles.side}>{history}</View>
+      <View style={isWide && styles.side}>
+        <EventFeed
+          events={footage.dayEvents}
+          error={footage.dayEvents ? null : footage.error}
+          day={footage.day}
+          filter={filter}
+          playing={playing?.id ?? null}
+          onFilter={setFilter}
+          onOpen={open}
+          onOlder={olderKey ? () => go({ kind: "day", key: olderKey }) : undefined}
+        />
+      </View>
     </View>
   );
 }
@@ -124,6 +150,7 @@ function LatestSnapshot({
 /** All there is when the hub only knows Frigate through MQTT. */
 function SnapshotCamera({ camera, onOpen }: CameraProps) {
   const { gap } = useLayout();
+  const [filter, setFilter] = useState(NO_FILTER);
   const activity = usePolling(getActivity, REFRESH_MS, TOPIC);
   const events = listEvents(null, activity.data, Date.now()).filter(
     (event) => event.camera === camera.name,
@@ -135,13 +162,16 @@ function SnapshotCamera({ camera, onOpen }: CameraProps) {
           <LatestSnapshot camera={camera.name} snapshots={activity.data?.snapshots ?? []} />
         </Frame>
       </Card>
-      <History
+      <EventFeed
         events={activity.data && events}
         error={activity.error}
-        days={[]}
-        ago={0}
-        onDay={() => {}}
-        onOpen={(event, shown) => onOpen({ event, shown })}
+        day={null}
+        filter={filter}
+        playing={null}
+        onFilter={setFilter}
+        onOpen={({ main }, shown) =>
+          onOpen({ event: main, shown: shown.map((moment) => moment.main) })
+        }
       />
     </View>
   );
@@ -156,6 +186,12 @@ export function CamerasScreen() {
   const [chosen, setChosen] = useState<string | null>(null);
   const [opened, setOpened] = useState<Opened | null>(null);
   const [answer, setAnswer] = useState(0);
+  const [asked, setAsked] = useState<{ time: number } | null>(null);
+  /** Another camera shows the same moment, which is how one follows someone around the house. */
+  const lastTime = useRef<number | null>(null);
+  const rememberTime = useCallback((time: number | null) => {
+    lastTime.current = time;
+  }, []);
   const { camera: linkedCamera, label, eventId } = params;
   const isReady = active && data !== null;
 
@@ -170,8 +206,13 @@ export function CamerasScreen() {
     }
     if (!eventId) return;
     getEvent(eventId).then(
-      (event) => setOpened({ event: fromRecording(event), shown: [] }),
-      () => toast("err", "Frigate does not have that event any more"),
+      (found) => {
+        const event = fromRecording(found);
+        // Whoever taps on an alert wants to see what it was about.
+        if (event.clip || !event.endTime) setAsked({ time: Date.parse(event.startTime) / 1000 });
+        else setOpened({ event, shown: [] });
+      },
+      () => toast("err", "That event is not saved any more"),
     );
   }, [isReady, linkedCamera, label, eventId, clear, toast]);
 
@@ -193,9 +234,9 @@ export function CamerasScreen() {
     );
   }
 
-  const CameraView = data.configured ? LiveCamera : SnapshotCamera;
   const nameOf = (name: string) =>
     data.cameras.find((candidate) => candidate.name === name)?.friendlyName ?? name;
+  const shared = { camera, answer, opened, onOpen: setOpened };
   return (
     <View style={{ gap }}>
       {data.cameras.length > 1 && (
@@ -206,16 +247,23 @@ export function CamerasScreen() {
             label: friendlyName,
           }))}
           value={camera.name}
-          onChange={setChosen}
+          onChange={(name) => {
+            setChosen(name);
+            setAsked(null);
+          }}
         />
       )}
-      <CameraView
-        key={camera.name}
-        camera={camera}
-        answer={answer}
-        opened={opened}
-        onOpen={setOpened}
-      />
+      {data.configured ? (
+        <LiveCamera
+          key={camera.name}
+          {...shared}
+          initial={lastTime.current === null ? null : { kind: "at", time: lastTime.current }}
+          asked={asked}
+          onTime={rememberTime}
+        />
+      ) : (
+        <SnapshotCamera key={camera.name} {...shared} />
+      )}
       {opened && (
         <EventSheet
           event={opened.event}
@@ -232,6 +280,7 @@ export function CamerasScreen() {
 
 const styles = StyleSheet.create({
   columns: { flexDirection: "row", alignItems: "flex-start" },
-  main: { flex: 3, minWidth: 0 },
-  side: { flex: 2, minWidth: 0 },
+  // With "flex", the height from before a turn would be taken for the width after it.
+  main: { flexGrow: 3, width: 0 },
+  side: { flexGrow: 2, width: 0 },
 });

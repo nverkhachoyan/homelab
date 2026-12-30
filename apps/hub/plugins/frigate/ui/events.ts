@@ -107,10 +107,24 @@ export function timelinePath(
   return `cameras/${camera}/vod/start/${start}/end/${Math.max(start + 1, Math.min(end, now))}/master.m3u8`;
 }
 
+/** What Frigate hears, or calls by a name that says little to anyone else. */
+const NAMES: Record<string, string> = {
+  doorbell: "Doorbell ring",
+  on_demand: "Saved by hand",
+  bark: "Barking",
+  speech: "Voices",
+  yell: "Shouting",
+  scream: "Screaming",
+  fire_alarm: "Smoke alarm",
+};
+
+/** Frigate keeps a person's name as it was typed in for a folder. */
+export const personName = (subLabel: string): string => subLabel.replaceAll("_", " ");
+
 /** Known people go by their name, and other names say more about what was seen. */
 export function describeEvent({ label, subLabel }: Pick<FeedEvent, "label" | "subLabel">): string {
-  if (label === "person" && subLabel) return subLabel;
-  if (label === "doorbell") return "Doorbell ring";
+  if (label === "person" && subLabel) return personName(subLabel);
+  if (Object.hasOwn(NAMES, label)) return NAMES[label];
   const name = label.charAt(0).toUpperCase() + label.slice(1).replaceAll("_", " ");
   return subLabel ? `${name} (${subLabel})` : name;
 }

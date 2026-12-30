@@ -53,6 +53,7 @@ export function CameraPlayer({
   controls = false,
   paused = false,
   muted = false,
+  speed = 1,
   ...callbacks
 }: CameraPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -110,6 +111,14 @@ export function CameraPlayer({
     else video?.play().catch(() => {});
   }, [paused]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another source starts at normal speed
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.defaultPlaybackRate = speed;
+    video.playbackRate = speed;
+  }, [speed, uri]);
+
   return (
     <video
       ref={videoRef}
@@ -119,6 +128,8 @@ export function CameraPlayer({
       muted={muted}
       onLoadedData={() => latest.current.onReady?.()}
       onTimeUpdate={({ currentTarget }) => latest.current.onTime?.(currentTarget.currentTime)}
+      onWaiting={() => latest.current.onWaiting?.(true)}
+      onPlaying={() => latest.current.onWaiting?.(false)}
       onEnded={() => latest.current.onEnd?.()}
       style={VIDEO_STYLE}
     />

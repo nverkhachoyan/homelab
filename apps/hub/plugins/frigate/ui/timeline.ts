@@ -2,11 +2,15 @@ import type { RecordedRange } from "../types.js";
 import type { FeedEvent } from "./events";
 import { kindOf } from "./history.ts";
 
-export const DAY_S = 24 * 60 * 60;
-/** Frigate fails to list a whole day at once, and an hour loads quickly. */
-const MAX_PLAYBACK_S = 60 * 60;
+const HOUR_S = 60 * 60;
+/** How much video to load at once. Longer playlists take Frigate a while. */
+const MAX_PLAYBACK_S = HOUR_S;
+/** Days with only a few clips fit into one playlist, which has no pauses between them. */
+const MAX_PLAYBACK_SPAN_S = 12 * HOUR_S;
 /** Frigate saves about ten seconds at a time, so the newest moments cannot be played yet. */
 export const NOT_SAVED_YET_S = 20;
+/** Frigate's segments have tiny gaps between them. */
+const MAX_JOINED_GAP_S = 3;
 
 export interface Span {
   start: number;
@@ -20,11 +24,48 @@ export interface Playback extends Span {
 
 const clamp = (value: number, { start, end }: Span) => Math.min(Math.max(value, start), end);
 
-/** The last day that can be played, up to the newest saved moment. */
-export function timelineSpan(nowS: number): Span {
-  const end = Math.floor(nowS) - NOT_SAVED_YET_S;
-  return { start: end - DAY_S, end };
+/** How long a range plays. */
+const lengthOf = ({ start, end, length }: RecordedRange) => length ?? end - start;
+
+/** The part of a range that is within a span, or null if there is none. */
+export function cutRange(range: RecordedRange, span: Span): RecordedRange | null {
+  const start = Math.max(range.start, span.start);
+  const end = Math.min(range.end, span.end);
+  if (end <= start) return null;
+  const share = (end - start) / (range.end - range.start);
+  return { start, end, length: lengthOf(range) * share };
 }
+
+/** Joins the recordings of neighboring days, which both have the segment around midnight. */
+export function joinRanges(days: RecordedRange[][]): RecordedRange[] {
+  const joined: Required<RecordedRange>[] = [];
+  for (const range of days.flat().sort((a, b) => a.start - b.start)) {
+    const last = joined.at(-1);
+    if (!last || range.start - last.end > MAX_JOINED_GAP_S) {
+      joined.push({ ...range, length: lengthOf(range) });
+      continue;
+    }
+    const added = cutRange(range, { start: last.end, end: range.end });
+    if (!added) continue;
+    last.end = added.end;
+    last.length += lengthOf(added);
+  }
+  return joined;
+}
+
+/** Lists of recordings are a little old, and a camera that recorded just now still does. */
+const STILL_RECORDING_S = 3 * 60;
+
+export function assumeOngoing(ranges: RecordedRange[], nowS: number): RecordedRange[] {
+  const last = ranges.at(-1);
+  const newest = Math.floor(nowS) - NOT_SAVED_YET_S;
+  if (!last || last.end >= newest || last.end < nowS - STILL_RECORDING_S) return ranges;
+  const length = lengthOf(last) + newest - last.end;
+  return [...ranges.slice(0, -1), { start: last.start, end: newest, length }];
+}
+
+export const isRecorded = (time: number, ranges: RecordedRange[]): boolean =>
+  ranges.some(({ start, end }) => time >= start && time < end);
 
 /** The nearest moment that was recorded, or null if there is none. */
 export function nearestRecorded(time: number, ranges: RecordedRange[]): number | null {
@@ -46,10 +87,16 @@ export function playbackFrom(time: number, ranges: RecordedRange[]): Playback | 
   const nearest = nearestRecorded(time, ranges);
   if (nearest === null) return null;
   const start = Math.floor(nearest);
-  const limit = start + MAX_PLAYBACK_S;
-  const within = ranges
-    .filter((range) => range.end > start && range.start < limit)
-    .map((range) => ({ start: Math.max(range.start, start), end: Math.min(range.end, limit) }));
+  const within: RecordedRange[] = [];
+  let left = MAX_PLAYBACK_S;
+  for (const range of ranges) {
+    const wanted = cutRange(range, { start, end: start + MAX_PLAYBACK_SPAN_S });
+    if (!wanted) continue;
+    const part = cutRange(wanted, { start: wanted.start, end: wanted.start + left });
+    if (part) within.push(part);
+    left -= wanted.end - wanted.start;
+    if (left <= 0) break;
+  }
   const end = Math.ceil(within[within.length - 1].end);
   return { start, end, ranges: within };
 }
@@ -58,8 +105,8 @@ export function playbackFrom(time: number, ranges: RecordedRange[]): Playback | 
 export function timeAt(position: number, { start, end, ranges }: Playback): number {
   let left = Math.max(0, position);
   for (const range of ranges) {
-    const length = range.end - range.start;
-    if (left < length) return range.start + left;
+    const length = lengthOf(range);
+    if (left < length) return range.start + (left * (range.end - range.start)) / length;
     left -= length;
   }
   return ranges.length > 0 ? ranges[ranges.length - 1].end : clamp(start + left, { start, end });
@@ -71,10 +118,21 @@ export function positionOf(time: number, { start, end, ranges }: Playback): numb
   let position = 0;
   for (const range of ranges) {
     if (time < range.start) return position;
-    if (time < range.end) return position + time - range.start;
-    position += range.end - range.start;
+    if (time < range.end) {
+      return position + ((time - range.start) * lengthOf(range)) / (range.end - range.start);
+    }
+    position += lengthOf(range);
   }
   return null;
+}
+
+/** How much time without video lies between two moments. */
+export function gapBetween(from: number, to: number, ranges: RecordedRange[]): number {
+  const recorded = ranges.reduce((total, range) => {
+    const part = cutRange(range, { start: from, end: to });
+    return total + (part ? part.end - part.start : 0);
+  }, 0);
+  return Math.max(0, to - from - recorded);
 }
 
 export function playbackPath(camera: string, { start, end }: Span): string {
@@ -113,29 +171,58 @@ export function groupMarkers(events: FeedEvent[], span: Span, joinWithinS: numbe
   return markers;
 }
 
-/** The event before or after a moment, for jumping between them. */
-export function neighborMarker(
-  markers: Marker[],
-  time: number,
-  direction: "previous" | "next",
-): Marker | null {
-  // Playback starts a little before an event, and going back from there should leave it.
-  const margin = 5;
-  if (direction === "next") return markers.find(({ start }) => start > time + margin) ?? null;
-  return markers.findLast(({ start }) => start < time - margin) ?? null;
+/** The parts of a marker that can be watched. */
+export const watchableParts = ({ start, end }: Span, ranges: RecordedRange[]): Span[] =>
+  // An event without an end yet lasts no time at all.
+  ranges.flatMap((range) => cutRange(range, { start, end: Math.max(end, start + 1) }) ?? []);
+
+const TICK_STEPS_S = [
+  10,
+  60,
+  5 * 60,
+  15 * 60,
+  30 * 60,
+  HOUR_S,
+  3 * HOUR_S,
+  6 * HOUR_S,
+  12 * HOUR_S,
+];
+const DAY_S = 24 * HOUR_S;
+
+/** The smallest step that leaves enough room for a label at every tick. */
+export function tickStep(pxPerS: number, roomPx: number): number {
+  return TICK_STEPS_S.find((step) => step * pxPerS >= roomPx) ?? DAY_S;
 }
 
-export function hourTicks({ start, end }: Span, everyHours = 1): number[] {
-  const first = new Date(start * 1000);
-  first.setMinutes(0, 0, 0);
+/** Moments that are round on the clock, also on days when it changes. */
+export function clockTicks({ start, end }: Span, stepS: number): number[] {
   const ticks: number[] = [];
-  // Going through Date keeps the ticks on the hour when the clocks change.
-  for (const date = first; date.getTime() / 1000 <= end; date.setHours(date.getHours() + 1)) {
-    const time = date.getTime() / 1000;
-    if (time >= start && date.getHours() % everyHours === 0) ticks.push(time);
+  const day = new Date(start * 1000);
+  day.setHours(0, 0, 0, 0);
+  while (day.getTime() / 1000 <= end) {
+    const midnight = day.getTime() / 1000;
+    const date = day.getDate();
+    day.setDate(date + 1);
+    const nextMidnight = day.getTime() / 1000;
+    for (let time = midnight; time < nextMidnight; ) {
+      if (time >= start && time <= end) ticks.push(time);
+      if (stepS <= HOUR_S) {
+        time += stepS;
+      } else {
+        // Whole hours are added on the clock, so that noon stays noon.
+        const next = new Date(time * 1000);
+        next.setHours(next.getHours() + stepS / HOUR_S);
+        time = next.getTime() / 1000;
+      }
+    }
   }
   return ticks;
 }
+
+export const isMidnight = (time: number): boolean => {
+  const date = new Date(time * 1000);
+  return date.getHours() + date.getMinutes() + date.getSeconds() === 0;
+};
 
 export interface TimelineThumbnail {
   /** Where the picture goes. */
@@ -159,11 +246,48 @@ export function pickThumbnails(
   everyS: number,
 ): TimelineThumbnail[] {
   const thumbnails: TimelineThumbnail[] = [];
-  for (const { start, events: joined } of groupMarkers(events, span, 0)) {
-    const event = joined.reduce((best, next) => (rankEvent(next) <= rankEvent(best) ? next : best));
+  const seconds = (iso: string) => Date.parse(iso) / 1000;
+  const sorted = [...events].sort((a, b) => seconds(a.startTime) - seconds(b.startTime));
+  for (const event of sorted) {
+    if (event.endTime && seconds(event.endTime) < span.start) continue;
+    if (seconds(event.startTime) > span.end) break;
+    const time = clamp(seconds(event.startTime), span);
     const last = thumbnails.at(-1);
-    if (!last || start - last.time >= everyS) thumbnails.push({ time: start, event });
-    else if (rankEvent(event) < rankEvent(last.event)) last.event = event;
+    if (!last || time - last.time >= everyS) thumbnails.push({ time, event });
+    else if (rankEvent(event) <= rankEvent(last.event)) last.event = event;
   }
   return thumbnails;
+}
+
+export const previewPath = (camera: string, file: string): string =>
+  `cameras/${camera}/previews/${file}`;
+
+/** Stays in step with what the hub allows. */
+export const MAX_CLIP_S = 10 * 60;
+
+/** What to save at a moment: a stretch of this length, or all there is when that is less. */
+export function suggestClip(time: number, ranges: RecordedRange[], lengthS: number): Span {
+  const around =
+    ranges.find(({ start, end }) => start <= time && time < end) ??
+    // A short clip may just have ended.
+    ranges.findLast(({ end }) => end <= time);
+  if (!around) return { start: time, end: time + lengthS };
+  const start = Math.max(around.start, Math.min(time, around.end - lengthS));
+  return { start, end: Math.min(around.end, start + lengthS) };
+}
+
+export const clipPath = (camera: string, { start, end }: Span): string =>
+  `cameras/${camera}/clip/${Math.floor(start)}/${Math.ceil(end)}`;
+
+/** Such as "2 hours", for saying what was skipped. */
+export function describeSpan(seconds: number): string {
+  const [count, unit] =
+    seconds < 60
+      ? [Math.max(1, Math.round(seconds)), "second"]
+      : seconds < HOUR_S
+        ? [Math.round(seconds / 60), "minute"]
+        : seconds < 2 * DAY_S
+          ? [Math.round(seconds / HOUR_S), "hour"]
+          : [Math.round(seconds / DAY_S), "day"];
+  return `${count} ${unit}${count === 1 ? "" : "s"}`;
 }

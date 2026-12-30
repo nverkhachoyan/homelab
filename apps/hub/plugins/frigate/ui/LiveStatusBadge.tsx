@@ -22,7 +22,13 @@ export function PictureBadge({ dot, children }: { dot?: string; children: string
   return (
     <View style={styles.badge}>
       {dot && <View style={[styles.dot, { backgroundColor: dot }]} />}
-      <Text size={12} weight="600" numberOfLines={1} style={styles.text}>
+      <Text
+        size={12}
+        weight="600"
+        numberOfLines={1}
+        maxFontSizeMultiplier={1.4}
+        style={styles.text}
+      >
         {children}
       </Text>
     </View>

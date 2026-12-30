@@ -20,7 +20,7 @@ export { CardSkeleton, Skeleton } from "./components/Skeleton";
 export { Stat, type StatProps, StatRow } from "./components/Stat";
 export { Subsection } from "./components/Subsection";
 export { Switch } from "./components/Switch";
-export { Text, TextOrNode, type TextProps } from "./components/Text";
+export { FONT_FAMILY, Text, TextOrNode, type TextProps } from "./components/Text";
 export { TextField, type TextFieldProps } from "./components/TextField";
 export { Tile, type TileProps } from "./components/Tile";
 export { type ShowToast, type ToastKind, ToastProvider, useToast } from "./components/Toast";
@@ -39,6 +39,7 @@ export {
   usePolling,
   useRefreshAll,
 } from "./hooks/usePolling";
+export { useScrollToTop } from "./hooks/useScrollToTop";
 export * from "./lib/format";
 export { haptics } from "./lib/haptics";
 export { type CallAudioMode, setCallAudio } from "./modules/call-audio";

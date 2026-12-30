@@ -1,10 +1,11 @@
 import { Stack } from "expo-router/stack";
-import type { ReactNode } from "react";
-import { RefreshControl, ScrollView, StyleSheet } from "react-native";
+import { type ReactNode, useCallback, useRef } from "react";
+import { RefreshControl, ScrollView, type ScrollViewInstance, StyleSheet } from "react-native";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useHubConnection } from "../hooks/useHubStatus";
 import { useLayout } from "../hooks/useLayout";
 import { usePullToRefresh } from "../hooks/usePullToRefresh";
+import { ScrollToTopContext } from "../hooks/useScrollToTop";
 import { useSections } from "../hooks/useSections";
 import { SECTIONS, type SectionId } from "../sections";
 import { metrics } from "../theme";
@@ -36,12 +37,20 @@ function SectionContent({ id, children }: SectionScreenProps) {
   const { status } = useSections();
   const { error } = useHubConnection();
   const pull = usePullToRefresh();
+  const scroller = useRef<ScrollViewInstance>(null);
+  const { top } = useSafeAreaInsets();
+  // Below the header, which the content starts behind.
+  const scrollToTop = useCallback(
+    () => scroller.current?.scrollTo({ y: -top, animated: true }),
+    [top],
+  );
   const isOverview = id === "overview";
   const { icon, label } = SECTIONS.find((candidate) => candidate.id === id) ?? SECTIONS[0];
 
   return (
     <>
       <ScrollView
+        ref={scroller}
         contentInsetAdjustmentBehavior="automatic"
         automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
@@ -64,7 +73,7 @@ function SectionContent({ id, children }: SectionScreenProps) {
             {!error && <CardSkeleton rows={3} />}
           </Card>
         ) : (
-          children
+          <ScrollToTopContext value={scrollToTop}>{children}</ScrollToTopContext>
         )}
       </ScrollView>
       <Stack.Screen options={{ title: label }} />
