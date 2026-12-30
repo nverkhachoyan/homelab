@@ -110,6 +110,9 @@ cameras:
       # Also mask the left parking spot and front porch steps where a partially
       # occluded parked car and night glare otherwise jitter and re-trigger.
       filters:
+        # At night a parked white car with a light behind it scores up to 0.79. People score more.
+        person:
+          threshold: 0.8
         car:
           min_area: 2500
           mask:
