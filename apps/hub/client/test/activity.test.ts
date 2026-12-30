@@ -36,6 +36,7 @@ test("local filtering matches category, title and detail", () => {
 
 test("sources use friendly names", () => {
   assert.equal(describeSource(entry("a", { source: "sunpower" })), "Solar");
+  assert.equal(describeSource(entry("a", { source: "gate-lock" })), "Gate");
   assert.equal(describeSource(entry("a", { source: "new", detail: "x" })), "new · x");
 });
 

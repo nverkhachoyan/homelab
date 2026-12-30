@@ -10,7 +10,6 @@ import {
   Stat,
   StatRow,
   Text,
-  Tile,
   usePolling,
 } from "../../client/sdk";
 import type { UpsStatus } from "./types.js";
@@ -69,28 +68,8 @@ function UpsCard() {
   );
 }
 
-function UpsTile() {
-  const { data } = useUps();
-  const state = data && describeState(data);
-  const hasCharge = data?.online && data.batteryPercent !== null;
-
-  return (
-    <Tile
-      icon={BatteryCharging}
-      label={data?.name ?? "UPS"}
-      value={state?.label ?? "—"}
-      detail={
-        hasCharge &&
-        `${data.batteryPercent}% battery · ${formatRuntime(data.runtimeSeconds)} runtime`
-      }
-      tone={state && state.tone !== "ok" ? state.tone : undefined}
-    />
-  );
-}
-
 export default {
   icon: BatteryCharging,
   section: "system",
   cards: [UpsCard],
-  tiles: [UpsTile],
 } satisfies PluginUi;

@@ -33,6 +33,17 @@ function isJpeg(data: Buffer): boolean {
   return data.length > 2 && data[0] === 0xff && data[1] === 0xd8;
 }
 
+/** Such as "Someone at the front door" or "Car at the driveway". */
+export function describeSighting({
+  label,
+  subLabel,
+  camera,
+}: Pick<FrigateEventSummary, "label" | "subLabel" | "camera">): string {
+  const what = subLabel || (label === "person" ? "someone" : label);
+  const text = `${what} at the ${camera}`.replaceAll("_", " ");
+  return `${text[0].toUpperCase()}${text.slice(1)}`;
+}
+
 export interface Doorbell {
   camera: string;
   label: string;
@@ -130,10 +141,9 @@ export class FrigateFeed {
         body: `Seen on ${summary.camera}`,
       });
     }
-    const subject = summary.subLabel ? `${summary.label} (${summary.subLabel})` : summary.label;
     this.options.recordActivity?.({
       category: "security",
-      title: `${subject[0].toUpperCase()}${subject.slice(1)} on ${summary.camera}`,
+      title: isDoorbell ? "Someone rang the doorbell" : describeSighting(summary),
       detail: summary.announced ? "Doorbell announced" : undefined,
       tone: isDoorbell ? "warn" : "muted",
     });

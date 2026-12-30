@@ -1,5 +1,5 @@
 import { definePlugin, readBody, z } from "../../server/sdk.js";
-import { Diffuser } from "./diffuser.js";
+import { Diffuser, formatSpray } from "./diffuser.js";
 import { createDiffuserTools } from "./mcp-tools.js";
 import { OilReminder } from "./oil-reminder.js";
 import { ScentAutomation } from "./scent-automation.js";
@@ -57,14 +57,13 @@ export default definePlugin({
           const command = await readBody(c, commandSchema);
           const id = diffuser.sendCommand(command);
           if (command.action !== "refresh") {
-            const label =
-              command.action === "burst"
-                ? `${command.durationSeconds ?? 60}s burst`
-                : `turned ${command.action}`;
             recordActivity({
               category: "home",
-              title: `${settings.name}: ${label}`,
-              detail: "Manual",
+              title:
+                command.action === "burst"
+                  ? `Scent sprayed for ${formatSpray(command.durationSeconds ?? 60)}`
+                  : `Scent turned ${command.action}`,
+              detail: "From the app",
               tone: command.action === "off" ? "muted" : "ok",
             });
           }

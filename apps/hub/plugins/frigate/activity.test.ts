@@ -6,7 +6,7 @@ import {
   type NotifyRequest,
   topicMatches,
 } from "../../server/sdk.js";
-import { FrigateFeed, type FrigateOptions } from "./activity.js";
+import { describeSighting, FrigateFeed, type FrigateOptions } from "./activity.js";
 
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0x00]);
 
@@ -54,6 +54,16 @@ test("announces doorbell rings and records detections", async () => {
       ["person", false],
     ],
   );
+});
+
+test("says what was seen in plain words", () => {
+  const camera = "front_door";
+  assert.equal(describeSighting({ camera, label: "person" }), "Someone at the front door");
+  assert.equal(
+    describeSighting({ camera, label: "person", subLabel: "Alice" }),
+    "Alice at the front door",
+  );
+  assert.equal(describeSighting({ camera, label: "car" }), "Car at the front door");
 });
 
 test("keeps the latest JPEG for each camera and label", () => {

@@ -12,8 +12,6 @@ import {
   pluginApi,
   Subsection,
   Text,
-  Tile,
-  type TileProps,
   usePolling,
 } from "../../client/sdk";
 import type { PveNode, PveStatus, PveStorage } from "./types.js";
@@ -99,36 +97,8 @@ function ProxmoxCard() {
   );
 }
 
-function ProxmoxTile() {
-  const { data } = usePolling(getStatus, REFRESH_MS);
-  const nodes = data?.nodes ?? [];
-  const offline = nodes.filter((node) => !node.online).length;
-  const diskPercents = [
-    ...nodes.flatMap((node) => (node.diskPercent === null ? [] : [node.diskPercent])),
-    ...(data?.storages ?? []).map((storage) => storage.usedPercent),
-  ];
-  const peakDisk = diskPercents.length > 0 ? Math.max(...diskPercents) : null;
-
-  const summarize = (): Pick<TileProps, "value" | "tone"> => {
-    if (!data) return { value: "—" };
-    if (!data.online) return { value: "Offline", tone: "err" };
-    if (offline) return { value: `${offline} offline`, tone: "err" };
-    const full = peakDisk !== null && peakDisk >= data.diskWarnPercent;
-    return { value: `${nodes.length}/${nodes.length} nodes`, tone: full ? "warn" : undefined };
-  };
-  return (
-    <Tile
-      icon={Server}
-      label="Proxmox"
-      detail={peakDisk !== null && `Peak disk ${peakDisk}%`}
-      {...summarize()}
-    />
-  );
-}
-
 export default {
   icon: Server,
   section: "system",
   cards: [ProxmoxCard],
-  tiles: [ProxmoxTile],
 } satisfies PluginUi;

@@ -2,6 +2,7 @@ import { router } from "expo-router";
 import {
   BellRing,
   ChevronRight,
+  ExternalLink,
   Laptop,
   LogOut,
   Shield,
@@ -9,13 +10,15 @@ import {
   Trash2,
   User,
 } from "lucide-react-native";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { AuthSessionSummary, AuthUser } from "../../server/types.js";
 import { useAuth } from "../auth/AuthProvider";
 import { useHover } from "../hooks/useHover";
+import { HubContext } from "../hooks/useHub";
 import { useLayout } from "../hooks/useLayout";
+import { useOpenLink } from "../hooks/useOpenLink";
 import { useSessions } from "../hooks/useSessions";
 import { withAlpha } from "../lib/color";
 import { errorMessage, formatTimeAgo, initialsFor } from "../lib/format";
@@ -101,6 +104,9 @@ function AccountPanel({ user, oidcEnabled, onClose }: AccountMenuProps & { onClo
   const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const isAdmin = user.role === "admin";
+  const { hasSidebar } = useLayout();
+  const openLink = useOpenLink();
+  const links = useContext(HubContext)?.links ?? [];
 
   const handleSignOut = async () => {
     setSigningOut(true);
@@ -159,6 +165,22 @@ function AccountPanel({ user, oidcEnabled, onClose }: AccountMenuProps & { onClo
           </Text>
           <Icon icon={ChevronRight} size={16} color={colors.accent} />
         </Pressable>
+      )}
+
+      {!hasSidebar && links.length > 0 && (
+        <View style={styles.links}>
+          {links.map(({ label, url }) => (
+            <Button
+              key={url}
+              size="sm"
+              role="link"
+              icon={ExternalLink}
+              onPress={() => openLink(url)}
+            >
+              {label}
+            </Button>
+          ))}
+        </View>
       )}
 
       {error && <ErrorNotice>{error}</ErrorNotice>}
@@ -305,6 +327,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     borderRadius: metrics.controlRadius,
   },
+  links: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   scroll: { flexGrow: 0, flexShrink: 1, borderTopWidth: 1 },
   scrollContent: { paddingTop: 12 },
   devices: { gap: 8 },

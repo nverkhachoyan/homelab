@@ -13,7 +13,6 @@ import {
   Stat,
   StatRow,
   Text,
-  Tile,
   usePolling,
   useTheme,
 } from "../../client/sdk";
@@ -118,25 +117,10 @@ function NetworkCard() {
   );
 }
 
-function NetworkTile() {
-  const { data } = usePolling(getStatus, REFRESH_MS);
-  const isUp = data?.online && data.internetUp;
-  return (
-    <Tile
-      icon={Router}
-      label="Network"
-      value={!data ? "—" : isUp ? "Online" : data.online ? "Internet down" : "Unreachable"}
-      detail={data?.online && `${data.totalClients ?? "—"} devices · ${data.latencyMs ?? "—"} ms`}
-      tone={data && !isUp ? "err" : undefined}
-    />
-  );
-}
-
 export default {
   icon: Router,
   section: "system",
   cards: [NetworkCard],
-  tiles: [NetworkTile],
 } satisfies PluginUi;
 
 const styles = StyleSheet.create({

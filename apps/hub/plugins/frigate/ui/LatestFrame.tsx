@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useIsActive } from "../../../client/sdk";
-import { StillImage } from "./StillImage";
+import { StillImage, type StillImageProps } from "./StillImage";
 
 const RETRY_MS = 5_000;
 
@@ -9,11 +9,18 @@ interface LatestFrameProps {
   label: string;
   /** How long to wait before the next picture, or null to stay with this one. */
   intervalMs: number | null;
+  resizeMode?: StillImageProps["resizeMode"];
   onSettled?(loaded: boolean): void;
 }
 
 /** The newest still image that Frigate has. */
-export function LatestFrame({ camera, label, intervalMs, onSettled }: LatestFrameProps) {
+export function LatestFrame({
+  camera,
+  label,
+  intervalMs,
+  resizeMode,
+  onSettled,
+}: LatestFrameProps) {
   const active = useIsActive();
   const [time, setTime] = useState(Date.now);
   const [settled, setSettled] = useState<{ loaded: boolean } | null>(null);
@@ -36,6 +43,7 @@ export function LatestFrame({ camera, label, intervalMs, onSettled }: LatestFram
     <StillImage
       path={`cameras/${camera}/latest?t=${time}`}
       label={label}
+      resizeMode={resizeMode}
       onLoad={() => settle(true)}
       onError={() => settle(false)}
     />

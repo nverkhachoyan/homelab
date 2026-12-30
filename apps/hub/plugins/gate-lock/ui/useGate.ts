@@ -10,6 +10,7 @@ import {
   useHub,
   useInForeground,
   useIsActive,
+  useIsConnected,
   useNow,
   usePolling,
 } from "../../../client/sdk";
@@ -39,6 +40,7 @@ export function useGate(): Gate {
   const now = useNow(active, TICK_MS);
   const { failure, run } = useCommands(polled, userName);
   const { data: status, error } = polled;
+  const isConnected = useIsConnected();
 
   const wanted = pollInterval(status, now);
   useEffect(() => setIntervalMs(wanted), [wanted]);
@@ -48,7 +50,7 @@ export function useGate(): Gate {
     status &&
     describeGate(status, {
       now: Math.max(now, Date.now() - TICK_MS),
-      connected: !error,
+      connected: isConnected && !error,
       canControl,
       userName,
       timeAgo: formatTimeAgo,

@@ -1,5 +1,11 @@
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { router, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback } from "react";
+import { type SectionId, sectionHref } from "../sections";
+
+/** Goes to a page, which finds the parameters with `useLinkParams`. */
+export function openSection(id: SectionId, params: Record<string, string> = {}): void {
+  router.navigate({ pathname: sectionHref(id), params });
+}
 
 export interface LinkParams {
   params: Record<string, string>;

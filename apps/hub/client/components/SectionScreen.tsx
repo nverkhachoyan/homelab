@@ -8,9 +8,9 @@ import { ScrollToTopContext } from "../hooks/useScrollToTop";
 import { useSections } from "../hooks/useSections";
 import { SECTIONS, type SectionId } from "../sections";
 import { metrics } from "../theme";
-import { AlertBanners } from "./AlertBanners";
 import { Card } from "./Card";
 import { Header } from "./Header";
+import { ConnectionLine, ProblemLine } from "./ProblemLine";
 import { CardSkeleton } from "./Skeleton";
 
 export function SectionScreen({ id, children }: { id: SectionId; children: ReactNode }) {
@@ -41,11 +41,14 @@ export function SectionScreen({ id, children }: { id: SectionId; children: React
           { gap, paddingLeft, paddingRight, paddingTop: gap, paddingBottom: isWide ? 48 : 22 },
         ]}
       >
-        {status && <AlertBanners alerts={status.alerts} />}
+        <ConnectionLine />
+        {id === "overview" && <ProblemLine />}
         {!status ? (
-          <Card icon={section.icon} title={section.label} error={error}>
-            {!error && <CardSkeleton rows={3} />}
-          </Card>
+          !error && (
+            <Card icon={section.icon} title={section.label}>
+              <CardSkeleton rows={3} />
+            </Card>
+          )
         ) : (
           <ScrollToTopContext value={scrollToTop}>{children}</ScrollToTopContext>
         )}

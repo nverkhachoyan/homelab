@@ -231,7 +231,7 @@ export default definePlugin({
 
 ```tsx
 import { CloudSun } from "lucide-react-native";
-import { Card, pluginApi, Text, Tile, usePolling, type PluginUi } from "../../client/sdk";
+import { Card, HomeCard, pluginApi, Text, usePolling, type PluginUi } from "../../client/sdk";
 import type { Weather } from "./types.js";
 
 const getStatus = () => pluginApi("weather").get<Weather>("status");
@@ -245,22 +245,33 @@ function WeatherCard() {
   );
 }
 
-function WeatherTile() {
-  const { data } = usePolling(getStatus, 60_000);
-  return <Tile icon={CloudSun} label="Weather" value={`${data?.temperature ?? "—"}°`} />;
+function HomeWeather() {
+  const polled = usePolling(getStatus, 60_000);
+  const { data } = polled;
+  return (
+    <HomeCard
+      polled={polled}
+      icon={CloudSun}
+      title="Weather"
+      section="devices"
+      value={data && `${data.temperature ?? "—"}°`}
+    />
+  );
 }
 
 export default {
   icon: CloudSun,
   section: "devices",
   cards: [WeatherCard],
-  tiles: [WeatherTile],
+  home: { climate: HomeWeather },
 } satisfies PluginUi;
 ```
 
 `section` picks the page that holds the cards: `overview`, `devices`, `cameras`, `media` or `system`.
-The list is in `client/sections.ts`, and a page without cards is hidden. `tiles` are optional summaries
-on the overview that lead to that page. Pass a function defined outside the component to
+The list is in `client/sections.ts`, and a page without cards is hidden. `home` optionally offers
+something for a place on the Overview, whose fixed order is in `client/lib/home.ts`. Add a place there
+if none fits. If what it shows there already says what some of the plugin's alerts say, `homeSays`
+keeps those from being shown twice. Pass a function defined outside the component to
 `usePolling`, because the last answer is remembered for each function.
 
 ### What `setup` receives

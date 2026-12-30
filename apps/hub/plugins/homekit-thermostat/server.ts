@@ -18,41 +18,36 @@ export const controlSchema = z
   });
 
 function formatDuration(seconds: number): string {
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.round(seconds / 60);
-  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
-function describeThermostatEvent(event: ThermostatEvent): {
+const ACTIONS = { heating: "Heating", cooling: "Cooling", idle: "The thermostat" };
+const MODES = {
+  off: "turned off",
+  heat: "set to heat",
+  cool: "set to cool",
+  auto: "set to auto",
+};
+
+export function describeThermostatEvent(event: ThermostatEvent): {
   title: string;
   detail?: string;
   tone: "ok" | "muted";
 } {
   if (event.kind === "action") {
-    if (event.to === "idle") {
-      const detail =
-        event.ranSeconds !== null
-          ? `Ran ${formatDuration(event.ranSeconds)}${event.currentTempF !== null ? ` · ${event.currentTempF}°F` : ""}`
-          : event.currentTempF !== null
-            ? `${event.currentTempF}°F`
-            : undefined;
-      return { title: `HVAC stopped ${event.from}`, detail, tone: "muted" };
-    }
-    return {
-      title: `HVAC started ${event.to}`,
-      detail: event.currentTempF !== null ? `Currently ${event.currentTempF}°F` : undefined,
-      tone: "ok",
-    };
+    const detail = event.currentTempF === null ? undefined : `${event.currentTempF}° inside`;
+    if (event.to !== "idle") return { title: `${ACTIONS[event.to]} started`, detail, tone: "ok" };
+    const title =
+      event.ranSeconds === null
+        ? `${ACTIONS[event.from]} stopped`
+        : `${ACTIONS[event.from]} ran for ${formatDuration(event.ranSeconds)}`;
+    return { title, detail, tone: "muted" };
   }
-  const by = event.source === "hub" ? "Hub" : "Thermostat";
-  if (event.kind === "target") {
-    return {
-      title: `Thermostat target ${event.from}°F → ${event.to}°F`,
-      detail: by,
-      tone: "muted",
-    };
-  }
-  return { title: `Thermostat mode ${event.from} → ${event.to}`, detail: by, tone: "muted" };
+  const detail = event.source === "hub" ? "From the app" : "At the thermostat";
+  const title =
+    event.kind === "target" ? `Thermostat set to ${event.to}°` : `Thermostat ${MODES[event.to]}`;
+  return { title, detail, tone: "muted" };
 }
 
 export default definePlugin({

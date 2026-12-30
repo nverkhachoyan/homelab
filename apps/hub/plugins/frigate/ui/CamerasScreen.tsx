@@ -56,7 +56,7 @@ interface LiveCameraProps extends CameraProps {
   /** What to show first, instead of live. */
   initial: Wish | null;
   /** Something to jump to, new for every time that it is asked for. */
-  asked: { time: number } | null;
+  asked: { time: number | "live" } | null;
   onTime(time: number | null): void;
 }
 
@@ -72,7 +72,7 @@ function LiveCamera({ camera, answer, opened, onOpen, initial, asked, onTime }: 
     return { start: middle - HOUR_S, end: middle + HOUR_S };
   });
   const playback = usePlayback(camera.name, { now, visible, initial });
-  const { footage, time, scrubbing, go } = playback;
+  const { footage, time, scrubbing, go, goLive } = playback;
   const moments = useMemo(
     () => groupMoments(filterEvents(footage.events, filter)),
     [footage.events, filter],
@@ -81,10 +81,12 @@ function LiveCamera({ camera, answer, opened, onOpen, initial, asked, onTime }: 
   const playing = time === null || scrubbing ? null : momentAt(moments, time, LEAD_IN_S);
 
   useEffect(() => onTime(time), [onTime, time]);
-  const goRef = useRef(go);
-  goRef.current = go;
+  const show = (moment: number | "live") =>
+    moment === "live" ? goLive() : go({ kind: "at", time: moment - LEAD_IN_S });
+  const showRef = useRef(show);
+  showRef.current = show;
   useEffect(() => {
-    if (asked) goRef.current({ kind: "at", time: asked.time - LEAD_IN_S });
+    if (asked) showRef.current(asked.time);
   }, [asked]);
 
   const open = (moment: Moment, shown: Moment[]) => {
@@ -186,13 +188,13 @@ export function CamerasScreen() {
   const [chosen, setChosen] = useState<string | null>(null);
   const [opened, setOpened] = useState<Opened | null>(null);
   const [answer, setAnswer] = useState(0);
-  const [asked, setAsked] = useState<{ time: number } | null>(null);
+  const [asked, setAsked] = useState<{ time: number | "live" } | null>(null);
   /** Another camera shows the same moment, which is how one follows someone around the house. */
   const lastTime = useRef<number | null>(null);
   const rememberTime = useCallback((time: number | null) => {
     lastTime.current = time;
   }, []);
-  const { camera: linkedCamera, label, eventId } = params;
+  const { camera: linkedCamera, label, eventId, live } = params;
   const isReady = active && data !== null;
 
   useEffect(() => {
@@ -204,6 +206,7 @@ export function CamerasScreen() {
       setAnswer((count) => count + 1);
       return;
     }
+    if (live) setAsked({ time: "live" });
     if (!eventId) return;
     getEvent(eventId).then(
       (found) => {
@@ -214,7 +217,7 @@ export function CamerasScreen() {
       },
       () => toast("err", "That event is not saved any more"),
     );
-  }, [isReady, linkedCamera, label, eventId, clear, toast]);
+  }, [isReady, linkedCamera, label, eventId, live, clear, toast]);
 
   if (!data) {
     return (

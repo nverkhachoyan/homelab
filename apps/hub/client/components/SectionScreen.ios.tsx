@@ -9,10 +9,9 @@ import { ScrollToTopContext } from "../hooks/useScrollToTop";
 import { useSections } from "../hooks/useSections";
 import { SECTIONS, type SectionId } from "../sections";
 import { metrics } from "../theme";
-import { AlertBanners } from "./AlertBanners";
 import { Card } from "./Card";
 import { HeaderMenu } from "./HeaderMenu.ios";
-import { ProblemBadges } from "./ProblemBadges";
+import { ConnectionLine, ProblemLine } from "./ProblemLine";
 import { CardSkeleton } from "./Skeleton";
 
 const PADDING = 16;
@@ -44,7 +43,6 @@ function SectionContent({ id, children }: SectionScreenProps) {
     () => scroller.current?.scrollTo({ y: -top, animated: true }),
     [top],
   );
-  const isOverview = id === "overview";
   const { icon, label } = SECTIONS.find((candidate) => candidate.id === id) ?? SECTIONS[0];
 
   return (
@@ -66,12 +64,14 @@ function SectionContent({ id, children }: SectionScreenProps) {
           },
         ]}
       >
-        {(isOverview || error) && <ProblemBadges />}
-        {isOverview && status && <AlertBanners alerts={status.alerts} />}
+        <ConnectionLine />
+        {id === "overview" && <ProblemLine />}
         {!status ? (
-          <Card icon={icon} title={label} error={error}>
-            {!error && <CardSkeleton rows={3} />}
-          </Card>
+          !error && (
+            <Card icon={icon} title={label}>
+              <CardSkeleton rows={3} />
+            </Card>
+          )
         ) : (
           <ScrollToTopContext value={scrollToTop}>{children}</ScrollToTopContext>
         )}

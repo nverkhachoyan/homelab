@@ -5,13 +5,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuth } from "../auth/AuthProvider";
 import { HubContext } from "../hooks/useHub";
 import { useHubConnection } from "../hooks/useHubStatus";
-import { useLayout } from "../hooks/useLayout";
 import { useRefreshAll } from "../hooks/usePolling";
 import { metrics, type ThemePreference, useTheme } from "../theme";
 import { AccountMenu } from "./AccountMenu";
 import { Badge } from "./Badge";
 import { Button } from "./Button";
-import { ProblemBadges } from "./ProblemBadges";
 import { Text } from "./Text";
 
 const THEME_BUTTONS = {
@@ -28,7 +26,6 @@ interface HeaderProps {
 
 export function Header({ title, paddingLeft, paddingRight }: HeaderProps) {
   const { colors, preference, cycleTheme } = useTheme();
-  const { isWide } = useLayout();
   const insets = useSafeAreaInsets();
   const refreshAll = useRefreshAll();
   const status = useContext(HubContext);
@@ -53,7 +50,6 @@ export function Header({ title, paddingLeft, paddingRight }: HeaderProps) {
               {title}
             </Text>
             {!status && !error && <Badge tone="muted">Connecting…</Badge>}
-            {isWide && <ProblemBadges />}
           </View>
           <View style={styles.actions}>
             <Button variant="ghost" {...THEME_BUTTONS[preference]} onPress={cycleTheme} />
@@ -67,7 +63,6 @@ export function Header({ title, paddingLeft, paddingRight }: HeaderProps) {
             {user && <AccountMenu user={user} oidcEnabled={signedIn?.oidcEnabled ?? false} />}
           </View>
         </View>
-        {!isWide && <ProblemBadges style={styles.badgeRow} />}
       </View>
     </View>
   );
@@ -84,6 +79,5 @@ const styles = StyleSheet.create({
   },
   lead: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10 },
   title: { flexShrink: 1, letterSpacing: -0.36 },
-  badgeRow: { paddingBottom: 10 },
   actions: { flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 4 },
 });

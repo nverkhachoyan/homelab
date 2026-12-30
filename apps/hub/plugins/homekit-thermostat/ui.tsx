@@ -5,17 +5,16 @@ import {
   CardSkeleton,
   Icon,
   type PluginUi,
-  Tile,
   usePolling,
   useTheme,
 } from "../../client/sdk";
 import type { ThermostatStatus } from "./types.js";
-import { getStatus } from "./ui/api";
+import { getStatus, REFRESH_MS } from "./ui/api";
 import { HistoryList } from "./ui/HistoryList";
+import { HomeThermostat } from "./ui/HomeThermostat";
 import { ThermostatPanel } from "./ui/ThermostatPanel";
 
 const TOPIC = { topic: "homekit-thermostat" };
-const REFRESH_MS = 60_000;
 
 function HvacBadge({ thermostat }: { thermostat: ThermostatStatus }) {
   const { colors } = useTheme();
@@ -67,29 +66,10 @@ function ThermostatCard() {
   );
 }
 
-function describeThermostat({ online, mode, targetTempF, action }: ThermostatStatus): string {
-  if (!online) return "Offline";
-  if (mode === "off") return "Turned off";
-  const target = targetTempF === null ? "" : ` to ${targetTempF}°`;
-  return `${mode}${target} · ${action}`;
-}
-
-function ThermostatTile() {
-  const { data } = usePolling(getStatus, REFRESH_MS, TOPIC);
-  return (
-    <Tile
-      icon={Thermometer}
-      label="Climate"
-      value={data?.currentTempF == null ? "—" : `${data.currentTempF}°F`}
-      detail={data && describeThermostat(data)}
-      tone={findTone(data)}
-    />
-  );
-}
-
 export default {
   icon: Thermometer,
   section: "devices",
   cards: [ThermostatCard],
-  tiles: [ThermostatTile],
+  home: { climate: HomeThermostat },
+  homeSays: () => true,
 } satisfies PluginUi;

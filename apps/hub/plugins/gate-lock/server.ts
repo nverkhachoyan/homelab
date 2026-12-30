@@ -61,8 +61,7 @@ export default definePlugin({
           await lock.run("lock", by);
           recordActivity({
             category: "security",
-            title: `${name} locked`,
-            detail: by ?? undefined,
+            title: by ? `${name} locked by ${by}` : `${name} locked`,
             tone: "ok",
           });
           return c.json(lock.getStatus());
@@ -83,8 +82,7 @@ export default definePlugin({
           }
           recordActivity({
             category: "security",
-            title: `${name} unlocked`,
-            detail: user.name,
+            title: `${name} unlocked by ${user.name}`,
             tone: "warn",
           });
           alertPhones(`${name} unlocked`, `By ${user.name}, from the hub`);
