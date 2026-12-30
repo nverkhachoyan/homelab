@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import type { PushRecipient, PushTokenStore } from "./db/push-token-store.js";
 import { EXPO_PUSH_TOKEN, ExpoPushSink, MobilePush } from "./expo-push.js";
 import { PermissionManager } from "./permissions.js";
@@ -91,6 +91,82 @@ test("forgets only the devices Expo no longer knows", async (t) => {
   );
   await sink.send(REQUEST, () => true);
   assert.deepEqual(removed, ["b"]);
+});
+
+async function setupReceipts(t: TestContext, receipts: () => unknown) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const warn = t.mock.method(console, "warn", () => {});
+  t.mock.method(console, "log", () => {});
+  const { sink, calls, removed } = setup(
+    [recipient("a"), recipient("b"), recipient("c")],
+    (_, call) =>
+      call === 1
+        ? {
+            data: [
+              { status: "ok", id: "1" },
+              { status: "error", details: { error: "InvalidCredentials" } },
+              { status: "ok", id: "3" },
+            ],
+          }
+        : receipts(),
+  );
+  await sink.send(REQUEST, () => true);
+  const warnings = () => warn.mock.calls.map(({ arguments: [line] }) => String(line));
+  const wait = async (minutes: number) => {
+    t.mock.timers.tick(minutes * 60_000);
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  return { calls, removed, warnings, wait };
+}
+
+test("asks once for the receipts of accepted messages, 15 minutes later", async (t) => {
+  const { calls, warnings, wait } = await setupReceipts(t, () => ({
+    data: { "1": { status: "ok" }, "3": { status: "ok" } },
+  }));
+  assert.deepEqual(warnings(), ["[expo-push] Expo rejected a message (ios): InvalidCredentials"]);
+  await wait(14);
+  assert.equal(calls.length, 1);
+  await wait(1);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].url, "https://exp.host/--/api/v2/push/getReceipts");
+  assert.deepEqual(JSON.parse(String(calls[1].init.body)), { ids: ["1", "3"] });
+  await wait(60);
+  assert.equal(calls.length, 2);
+  assert.equal(warnings().length, 1);
+});
+
+test("receipts reveal failed deliveries and devices that are gone", async (t) => {
+  const { removed, warnings, wait } = await setupReceipts(t, () => ({
+    data: {
+      "1": { status: "error", message: "gone", details: { error: "DeviceNotRegistered" } },
+      "3": { status: "error", message: "too big", details: { error: "MessageTooBig" } },
+    },
+  }));
+  await wait(15);
+  assert.deepEqual(removed, ["a"]);
+  assert.deepEqual(warnings().slice(1), [
+    "[expo-push] a message was not delivered (ios): MessageTooBig",
+  ]);
+});
+
+test("missing receipts are logged", async (t) => {
+  const missing = await setupReceipts(t, () => ({ data: { "1": { status: "ok" } } }));
+  await missing.wait(15);
+  assert.deepEqual(missing.warnings().slice(1), [
+    "[expo-push] Expo has no receipt for 1 message(s)",
+  ]);
+});
+
+test("a failing receipt check does not throw", async (t) => {
+  const { warnings, removed, wait } = await setupReceipts(
+    t,
+    () => new Response("oops", { status: 500 }),
+  );
+  await wait(15);
+  assert.deepEqual(removed, []);
+  assert.deepEqual(warnings().slice(1), [
+    "[expo-push] checking the receipts failed: Expo returned HTTP 500",
+  ]);
 });
 
 test("a failing batch neither throws nor stops the next one", async (t) => {

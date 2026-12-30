@@ -87,6 +87,10 @@ They are sent through Expo's push service, alongside `push:`. Expo sees their te
 event ids, but no images. Set `EXPO_ACCESS_TOKEN` if the Expo project requires one. Signing out,
 revoking a session or disabling a user stops them for that device.
 
+The hub asks Expo for delivery receipts 15 minutes after sending, and logs what Apple or Google
+refused under `[expo-push]`. A restart in between skips that check. `InvalidCredentials` means that
+the Expo project has no valid push key for that platform: check it with `eas credentials`.
+
 - `POST /api/devices/push-token` takes `{ token, platform: "ios" | "android", deviceName? }`.
 - `DELETE /api/devices/push-token` takes `{ token }` or `?token=`, and removes only your own devices.
 
