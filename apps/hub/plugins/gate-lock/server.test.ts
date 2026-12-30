@@ -1,19 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Hono } from "hono";
-import type { z } from "../../server/sdk.js";
-import {
-  type ActivityInput,
-  createMemoryStore,
-  type MobilePushRequest,
-  type MqttMessage,
-  type PluginContext,
+import type {
+  ActivityInput,
+  MobilePushRequest,
+  MqttMessage,
+  PluginContext,
+  z,
 } from "../../server/sdk.js";
 import plugin, { settingsSchema } from "./server.js";
 import type { SignedCommand } from "./signing.js";
 import type { CommandResult, LockStatus } from "./types.js";
 
-const PASSCODE = "123456";
 const ADMIN = { id: "1", name: "Ada", role: "admin" };
 const MEMBER = { id: "2", name: "Max", role: "member" };
 
@@ -28,10 +26,9 @@ async function setup({ user = ADMIN as object | null, answer = { ok: true } as A
     handlers.get(topic)?.({ topic, payload: Buffer.from(payload), retained: false });
 
   const parts = await plugin.setup({
-    settings: settingsSchema.parse({ secret: "s".repeat(32), passcode: PASSCODE }),
+    settings: settingsSchema.parse({ secret: "s".repeat(32) }),
     log: { info() {}, warn() {}, error() {} },
     events: { emit() {} },
-    store: () => createMemoryStore(),
     recordActivity: (entry: ActivityInput) => void activity.push(entry),
     pushToEligible: async (request: MobilePushRequest) => void pushed.push(request),
     mqtt: {
@@ -58,58 +55,39 @@ async function setup({ user = ADMIN as object | null, answer = { ok: true } as A
   app.route("/", routes);
   receive("gate-lock/bridge", "online");
 
-  const post = (path: string, body?: unknown) =>
-    app.request(path, {
-      method: "POST",
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
+  const post = (path: string) => app.request(path, { method: "POST" });
   return { app, parts, post, receive, sent, pushed, activity };
 }
 
-test("an admin unlocks with the passcode, and phones are told", async () => {
-  const { post, sent, pushed, activity } = await setup();
-  assert.equal((await post("/unlock", { passcode: PASSCODE })).status, 200);
+test("a member unlocks, and phones are told who it was", async () => {
+  const { post, sent, pushed, activity } = await setup({ user: MEMBER });
+  assert.equal((await post("/unlock")).status, 200);
   assert.deepEqual(
     sent.map(({ action }) => action),
     ["unlock"],
   );
   assert.equal(pushed[0].title, "Gate unlocked");
   assert.equal(pushed[0].urgent, true);
-  assert.equal(activity[0].detail, "Ada");
+  assert.equal(activity[0].detail, "Max");
+  assert.match(pushed[0].body, /Max/);
 });
 
-test("nothing is sent without an admin and the right passcode", async () => {
-  for (const [user, body] of [
-    [MEMBER, { passcode: PASSCODE }],
-    // API tokens have no user.
-    [null, { passcode: PASSCODE }],
-    [ADMIN, { passcode: "654321" }],
-    [ADMIN, {}],
-  ] as const) {
-    const { post, sent, pushed } = await setup({ user });
-    assert.notEqual((await post("/unlock", body)).status, 200);
-    assert.equal(sent.length, 0);
-    assert.equal(pushed.length, 0);
-  }
-});
-
-test("phones are told once when guessing pauses unlocking", async () => {
-  const { post, sent, pushed } = await setup();
-  for (let guess = 0; guess < 7; guess += 1) await post("/unlock", { passcode: "000000" });
-  await post("/unlock", { passcode: PASSCODE });
+test("API tokens, which have no user, cannot unlock", async () => {
+  const { post, sent, pushed } = await setup({ user: null });
+  assert.equal((await post("/unlock")).status, 403);
   assert.equal(sent.length, 0);
-  assert.equal(pushed.length, 1);
+  assert.equal(pushed.length, 0);
 });
 
 test("phones are told when the lock may have opened, but not when nothing was sent", async () => {
   for (const uncertain of [true, false]) {
     const { post, pushed } = await setup({ answer: { ok: false, error: "no", uncertain } });
-    assert.equal((await post("/unlock", { passcode: PASSCODE })).status, 502);
+    assert.equal((await post("/unlock")).status, 502);
     assert.equal(pushed.length, uncertain ? 1 : 0);
   }
 });
 
-test("locking needs no passcode", async () => {
+test("a member can lock", async () => {
   const { post, sent } = await setup({ user: MEMBER });
   assert.equal((await post("/lock")).status, 200);
   assert.equal(sent[0].action, "lock");
@@ -139,12 +117,6 @@ test("AI agents get no access to the lock", async () => {
   assert.equal((await setup()).parts.tools, undefined);
 });
 
-test("settings need a long secret and a numeric passcode", () => {
-  for (const settings of [
-    { secret: "short", passcode: PASSCODE },
-    { secret: "s".repeat(32), passcode: "12345" },
-    { secret: "s".repeat(32), passcode: "abcdef" },
-  ]) {
-    assert.equal(settingsSchema.safeParse(settings).success, false);
-  }
+test("settings need a long secret", () => {
+  assert.equal(settingsSchema.safeParse({ secret: "short" }).success, false);
 });

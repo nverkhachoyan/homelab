@@ -4,7 +4,8 @@
       - gate_lock_bridge_mqtt_password | length > 0
       - gate_lock_bridge_secret | length >= 32
       - gate_lock_bridge_key | string | length > 0
-    fail_msg: Set MQTT_HUB_PASSWORD, GATE_LOCK_SECRET and GATE_LOCK_KEY (see .env.example).
+      - gate_lock_bridge_relay | length == 0 or gate_lock_bridge_relay_key | length > 0
+    fail_msg: Set MQTT_HUB_PASSWORD, GATE_LOCK_SECRET, GATE_LOCK_KEY and GATE_RELAY_KEY (see .env.example).
     quiet: true
   no_log: true
 

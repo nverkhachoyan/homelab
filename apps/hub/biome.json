@@ -6,6 +6,8 @@
       "!**/dist",
       "!**/node_modules",
       "!**/.expo",
+      "!**/.esphome",
+      "!**/.venv",
       "!client/ios",
       "!client/android",
       "!**/*.md"

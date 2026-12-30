@@ -18,8 +18,7 @@ export function errorResponse(err: Error, c: Context): Response {
   return c.json({ error: errorMessage(err) }, status);
 }
 
-/** The signed-in admin behind a request. API tokens are not a person, so they do not count. */
-export function getAdmin(c: Context): AuthUser | undefined {
-  const user = c.get("user") as AuthUser | undefined;
-  return user?.role === "admin" ? user : undefined;
+/** The signed-in person behind a request. API tokens have none. */
+export function getUser(c: Context): AuthUser | undefined {
+  return c.get("user") as AuthUser | undefined;
 }

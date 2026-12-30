@@ -1,0 +1,52 @@
+# An ESP32 near the gate that lends its Bluetooth to the bridge. It never sees the lock's key.
+esphome:
+  name: gate-relay
+  friendly_name: Gate relay
+  build_flags:
+    # Listen all the time while connecting, not half of it (96 of every 96 units). The lock calls
+    # out only every 4 seconds, so each call missed costs that long.
+    - -DBTM_BLE_SCAN_FAST_WIN=96
+
+esp32:
+  variant: esp32
+  flash_size: 4MB
+  framework:
+    type: esp-idf
+
+wifi:
+  ssid: !env_var WIFI_SSID
+  password: !env_var WIFI_PASSWORD
+  # Outside the router's DHCP range (150 to 249).
+  manual_ip:
+    static_ip: 192.168.1.17
+    gateway: 192.168.1.1
+    subnet: 255.255.255.0
+
+logger:
+
+# Restarts itself after 15 minutes without the bridge, in case it got stuck.
+api:
+  encryption:
+    key: !env_var GATE_RELAY_KEY
+
+ota:
+  - platform: esphome
+    encryption:
+
+esp32_ble_tracker:
+
+bluetooth_proxy:
+  active: true
+
+# The blue light blinks while there is a problem, such as no WiFi.
+status_led:
+  pin:
+    number: GPIO2
+    ignore_strapping_warning: true
+
+sensor:
+  - platform: wifi_signal
+    name: WiFi signal
+    update_interval: 60s
+  - platform: uptime
+    name: Uptime

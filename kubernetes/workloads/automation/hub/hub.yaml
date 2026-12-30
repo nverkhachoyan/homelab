@@ -74,7 +74,6 @@ plugins:
   gate-lock:
     name: Gate
     secret: ${GATE_LOCK_SECRET}
-    passcode: ${GATE_LOCK_PASSCODE}
 
   vangogh-diffuser:
     name: Vangogh 2.0
