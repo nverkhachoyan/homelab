@@ -1,38 +1,43 @@
 import { Lock } from "lucide-react-native";
-import { Badge, Card, CardSkeleton, type PluginUi, Tile, usePolling } from "../../client/sdk";
-import { getStatus } from "./ui/api";
-import { describeLock } from "./ui/describe";
-import { LockPanel } from "./ui/LockPanel";
+import { Card, CardSkeleton, formatWhen, type PluginUi, Text, Tile } from "../../client/sdk";
+import type { LockStatus } from "./types.js";
+import { GatePanel } from "./ui/GatePanel";
+import { useGate } from "./ui/useGate";
 
-const TOPIC = { topic: "gate-lock" };
-const REFRESH_MS = 60_000;
+function describeExtras({ batteryPercent, lastUnlock }: LockStatus): string {
+  return [
+    lastUnlock && `Last unlocked by ${lastUnlock.by ?? "the hub"}, ${formatWhen(lastUnlock.at)}`,
+    batteryPercent !== null && `Battery ${batteryPercent}%`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 
 function LockCard() {
-  const polled = usePolling(getStatus, REFRESH_MS, TOPIC);
-  const { data, error } = polled;
-  const description = data && describeLock(data);
+  const gate = useGate();
+  const { status, error } = gate;
+  const extras = status && describeExtras(status);
   return (
-    <Card
-      icon={Lock}
-      title={data?.name ?? "Gate"}
-      error={error}
-      action={description && <Badge tone={description.tone}>{description.text}</Badge>}
-    >
-      {data ? <LockPanel polled={polled} status={data} /> : !error && <CardSkeleton rows={1} />}
+    <Card icon={Lock} title={status?.name ?? "Gate"} error={status ? null : error}>
+      {status ? <GatePanel gate={gate} /> : !error && <CardSkeleton rows={1} />}
+      {extras && (
+        <Text color="muted" size={12.5}>
+          {extras}
+        </Text>
+      )}
     </Card>
   );
 }
 
 function LockTile() {
-  const { data } = usePolling(getStatus, REFRESH_MS, TOPIC);
-  const description = data && describeLock(data);
+  const { status, view } = useGate();
   return (
     <Tile
       icon={Lock}
-      label={data?.name ?? "Gate"}
-      value={description?.text ?? "—"}
-      detail={data?.batteryPercent != null && `Battery ${data.batteryPercent}%`}
-      tone={description?.tone === "warn" ? "warn" : undefined}
+      label={status?.name ?? "Gate"}
+      value={view?.title ?? "—"}
+      detail={view?.detail}
+      tone={view?.tone === "warn" ? "warn" : undefined}
     />
   );
 }

@@ -12,6 +12,19 @@ export interface LockState {
 export interface LockStatus extends LockState {
   name: string;
   bridgeOnline: boolean;
+  /** What the lock is being asked to do right now, by anyone. */
+  running?: LockAction | null;
+  /** The last command got no answer, and the lock has not been read since. */
+  unconfirmed?: LockCommand | null;
+  /** The last unlock that the hub asked for and the lock confirmed. */
+  lastUnlock?: LockCommand | null;
+}
+
+export interface LockCommand {
+  action: "lock" | "unlock";
+  /** Null for an API token, which has no name. */
+  by: string | null;
+  at: string;
 }
 
 export interface CommandResult {

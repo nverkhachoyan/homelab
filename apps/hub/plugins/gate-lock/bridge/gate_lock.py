@@ -173,6 +173,8 @@ class Lock:
             await asyncio.wait_for(send(), ANSWER_TIMEOUT_S)
         except Exception as err:
             await self.disconnect()
+            # The last reading is from before the command, so it no longer says anything.
+            self._update(locked=None)
             log.warning("%s failed: %s: %s", command.action, type(err).__name__, err)
             raise LockError("The lock did not confirm. Check it", uncertain=True) from err
         self._update(reachable=True, locked=command.action == "lock")
@@ -252,6 +254,7 @@ class Bridge:
         self._publish = publish
         self._commands: asyncio.Queue[Command] = asyncio.Queue()
         self._check: asyncio.Task[None] | None = None
+        self._next_check = time.monotonic()
 
     def submit(self, command: Command) -> None:
         self._commands.put_nowait(command)
@@ -261,14 +264,18 @@ class Bridge:
 
     async def run(self) -> None:
         idle_since = time.monotonic()
-        next_refresh = time.monotonic()
         while True:
-            wait = WATCH_EVERY_S if self._lock.connected else next_refresh - time.monotonic()
+            # Waiting for no time at all would miss a command that is already there.
+            if not self._commands.empty():
+                await self._answer(self._commands.get_nowait())
+                idle_since = time.monotonic()
+                continue
+            wait = WATCH_EVERY_S if self._lock.connected else self._next_check - time.monotonic()
             try:
                 command = await asyncio.wait_for(self._commands.get(), max(wait, 0))
             except TimeoutError:
                 if not self._lock.connected:
-                    next_refresh = time.monotonic() + REFRESH_EVERY_S
+                    self._next_check = time.monotonic() + REFRESH_EVERY_S
                     await self._check_lock()
                 elif time.monotonic() - idle_since > STAY_CONNECTED_S:
                     await self._lock.disconnect()
@@ -306,6 +313,9 @@ class Bridge:
                 "error": str(err),
                 "uncertain": err.uncertain,
             }
+            if err.uncertain:
+                # Reading the lock does not move it, and tells what really happened.
+                self._next_check = time.monotonic()
         self._publish_state()
         self._publish(RESULT_TOPIC, result)
         log.info("%s %s", command.action, "done" if result["ok"] else "failed")

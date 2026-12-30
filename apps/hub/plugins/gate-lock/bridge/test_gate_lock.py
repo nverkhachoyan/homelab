@@ -156,6 +156,18 @@ class LockTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(caught.exception.uncertain)
         self.assertEqual(client.calls.count("unlock"), 1)
 
+    async def test_forgets_the_position_when_a_command_is_not_confirmed(self):
+        for action in ("unlock", "lock"):
+            with self.subTest(action):
+                lock = self.make(FakeClient([], fails=(action,)), FakeClient([], locked=False))
+                await lock.run(command("refresh"))
+                self.assertIs(lock.state.locked, True)
+                with self.assertRaises(LockError):
+                    await lock.run(command(action))
+                self.assertIsNone(lock.state.locked)
+                await lock.run(command("refresh"))
+                self.assertIs(lock.state.locked, False)
+
     async def test_sends_nothing_when_out_of_reach(self):
         lock = self.make()
 
@@ -264,6 +276,26 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             published[-1],
             (gate_lock.RESULT_TOPIC, {"id": "id", "ok": False, "error": "no", "uncertain": True}),
         )
+
+    async def test_reads_the_lock_soon_after_an_unconfirmed_command(self):
+        checked, ran = asyncio.Event(), []
+
+        async def run(item):
+            ran.append(item.action)
+            if item.action == "unlock":
+                raise LockError("no", uncertain=True)
+            if item.action == "refresh":
+                checked.set()
+
+        lock = mock.Mock(run=run, connected=False, state=gate_lock.State())
+        lock.disconnect = mock.AsyncMock()
+        bridge = Bridge(lock, mock.Mock())
+        async with asyncio.timeout(2), running(bridge):
+            bridge.submit(command("unlock"))
+            # Someone waits for this one, so it must not wait for the check.
+            bridge.submit(command("lock"))
+            await checked.wait()
+        self.assertEqual(ran, ["unlock", "lock", "refresh"])
 
 
 if __name__ == "__main__":

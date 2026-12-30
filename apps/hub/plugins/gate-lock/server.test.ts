@@ -6,18 +6,32 @@ import type {
   MobilePushRequest,
   MqttMessage,
   PluginContext,
+  Store,
   z,
 } from "../../server/sdk.js";
+import { createMemoryStore } from "../../server/sdk.js";
+import type { CommandHistory } from "./gate-lock.js";
 import plugin, { settingsSchema } from "./server.js";
 import type { SignedCommand } from "./signing.js";
-import type { CommandResult, LockStatus } from "./types.js";
+import type { CommandResult, LockState, LockStatus } from "./types.js";
 
 const ADMIN = { id: "1", name: "Ada", role: "admin" };
 const MEMBER = { id: "2", name: "Max", role: "member" };
 
 type Answer = Omit<CommandResult, "id">;
 
-async function setup({ user = ADMIN as object | null, answer = { ok: true } as Answer } = {}) {
+interface SetupOptions {
+  user?: object | null;
+  /** Null leaves commands unanswered. */
+  answer?: Answer | null;
+  store?: Store<CommandHistory>;
+}
+
+async function setup({
+  user = ADMIN,
+  answer = { ok: true },
+  store = createMemoryStore(),
+}: SetupOptions = {}) {
   const handlers = new Map<string, (message: MqttMessage) => void>();
   const sent: SignedCommand[] = [];
   const pushed: MobilePushRequest[] = [];
@@ -29,6 +43,7 @@ async function setup({ user = ADMIN as object | null, answer = { ok: true } as A
     settings: settingsSchema.parse({ secret: "s".repeat(32) }),
     log: { info() {}, warn() {}, error() {} },
     events: { emit() {} },
+    store: () => store,
     recordActivity: (entry: ActivityInput) => void activity.push(entry),
     pushToEligible: async (request: MobilePushRequest) => void pushed.push(request),
     mqtt: {
@@ -37,6 +52,7 @@ async function setup({ user = ADMIN as object | null, answer = { ok: true } as A
       publish: (_topic: string, payload: unknown) => {
         const command = payload as SignedCommand;
         sent.push(command);
+        if (!answer) return;
         queueMicrotask(() =>
           receive("gate-lock/result", JSON.stringify({ id: command.id, ...answer })),
         );
@@ -56,7 +72,19 @@ async function setup({ user = ADMIN as object | null, answer = { ok: true } as A
   receive("gate-lock/bridge", "online");
 
   const post = (path: string) => app.request(path, { method: "POST" });
-  return { app, parts, post, receive, sent, pushed, activity };
+  const getStatus = async () => (await (await app.request("/status")).json()) as LockStatus;
+  const read = (state: Partial<LockState>) =>
+    receive(
+      "gate-lock/state",
+      JSON.stringify({
+        reachable: true,
+        locked: true,
+        batteryPercent: 90,
+        checkedAt: new Date().toISOString(),
+        ...state,
+      }),
+    );
+  return { app, parts, post, receive, read, getStatus, sent, pushed, activity };
 }
 
 test("a member unlocks, and phones are told who it was", async () => {
@@ -109,7 +137,14 @@ test("shows the last valid state and warns about the battery", async () => {
   receive("gate-lock/state", "nonsense");
   receive("gate-lock/state", JSON.stringify({ ...state, locked: "yes" }));
   const status = (await (await app.request("/status")).json()) as LockStatus;
-  assert.deepEqual(status, { ...state, name: "Gate", bridgeOnline: true });
+  assert.deepEqual(status, {
+    ...state,
+    name: "Gate",
+    bridgeOnline: true,
+    running: null,
+    unconfirmed: null,
+    lastUnlock: null,
+  });
   assert.match(parts.alerts?.()[0] ?? "", /20%/);
 });
 
@@ -119,4 +154,79 @@ test("AI agents get no access to the lock", async () => {
 
 test("settings need a long secret", () => {
   assert.equal(settingsSchema.safeParse({ secret: "short" }).success, false);
+});
+
+test("a reading from before an unconfirmed command is no longer believed", async () => {
+  const store = createMemoryStore<CommandHistory>();
+  const failing = { ok: false, error: "no", uncertain: true };
+  const { post, read, getStatus } = await setup({ user: MEMBER, answer: failing, store });
+  const before = new Date(Date.now() - 1_000).toISOString();
+  read({ checkedAt: before });
+  assert.equal((await getStatus()).locked, true);
+
+  await post("/unlock");
+  // The bridge reports its last reading again along with every answer.
+  read({ checkedAt: before });
+  const status = await getStatus();
+  assert.equal(status.locked, null);
+  assert.equal(status.unconfirmed?.action, "unlock");
+  assert.equal(status.unconfirmed?.by, "Max");
+
+  const restarted = await setup({ store });
+  restarted.read({ checkedAt: before });
+  assert.equal((await restarted.getStatus()).locked, null);
+  restarted.read({ locked: null, checkedAt: new Date(Date.now() + 1_000).toISOString() });
+  assert.ok((await restarted.getStatus()).unconfirmed);
+  restarted.read({ locked: false, checkedAt: new Date(Date.now() + 1_000).toISOString() });
+  const settled = await restarted.getStatus();
+  assert.deepEqual([settled.locked, settled.unconfirmed], [false, null]);
+});
+
+test("a failure that sent nothing leaves the last reading alone", async () => {
+  const { post, read, getStatus } = await setup({ answer: { ok: false, error: "far away" } });
+  read({});
+  await post("/unlock");
+  const { locked, unconfirmed, running } = await getStatus();
+  assert.deepEqual([locked, unconfirmed, running], [true, null, null]);
+});
+
+test("remembers who unlocked it last", async () => {
+  const { post, getStatus, activity } = await setup({ user: MEMBER });
+  assert.equal((await getStatus()).lastUnlock, null);
+  await post("/unlock");
+  await post("/lock");
+  const { lastUnlock } = await getStatus();
+  assert.deepEqual([lastUnlock?.action, lastUnlock?.by], ["unlock", "Max"]);
+  assert.equal(activity[1].detail, "Max");
+});
+
+test("everyone sees that a command is running", async () => {
+  const { post, receive, sent, getStatus } = await setup({ answer: null });
+  const unlocking = post("/unlock");
+  while (sent.length === 0) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal((await getStatus()).running, "unlock");
+  receive("gate-lock/result", JSON.stringify({ id: sent[0].id, ok: true }));
+  await unlocking;
+  assert.equal((await getStatus()).running, null);
+});
+
+test("a restart in the middle of an unlock does not make the hub forget it", async () => {
+  const store = createMemoryStore<CommandHistory>();
+  const { post, sent, receive } = await setup({ user: MEMBER, answer: null, store });
+  const unlocking = post("/unlock");
+  while (sent.length === 0) await new Promise((resolve) => setImmediate(resolve));
+
+  const restarted = await setup({ store: createMemoryStore(structuredClone(store.read())) });
+  assert.equal(restarted.sent.length, 0);
+  assert.match(restarted.pushed[0].title, /may be unlocked/);
+  // The lock may still act on the command for a while after this reading.
+  restarted.read({ locked: true, checkedAt: new Date(Date.now() + 5_000).toISOString() });
+  const { locked, unconfirmed } = await restarted.getStatus();
+  assert.deepEqual([locked, unconfirmed?.action, unconfirmed?.by], [null, "unlock", "Max"]);
+  restarted.read({ locked: true, checkedAt: new Date(Date.now() + 60_000).toISOString() });
+  assert.equal((await restarted.getStatus()).locked, true);
+
+  receive("gate-lock/result", JSON.stringify({ id: sent[0].id, ok: true }));
+  await unlocking;
+  assert.deepEqual((await setup({ store })).pushed, []);
 });

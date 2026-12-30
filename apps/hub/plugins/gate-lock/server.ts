@@ -1,5 +1,5 @@
 import { definePlugin, getUser, HttpError, z } from "../../server/sdk.js";
-import { GateLock, LockCommandError } from "./gate-lock.js";
+import { type CommandHistory, GateLock, LockCommandError } from "./gate-lock.js";
 
 const PAGE = "/devices";
 
@@ -13,17 +13,32 @@ export const settingsSchema = z.strictObject({
 export default definePlugin({
   settings: settingsSchema,
 
-  setup({ settings, mqtt, log, events, recordActivity, pushToEligible }) {
+  setup({ settings, mqtt, log, events, store, recordActivity, pushToEligible }) {
     const { name } = settings;
     const lock = new GateLock({
       ...settings,
       mqtt,
       log,
+      store: store<CommandHistory>("commands"),
       onChange: () => events.emit("invalidate", { topic: "gate-lock" }),
     });
 
     const alertPhones = (title: string, body: string) =>
       void pushToEligible({ title, body, urgent: true, data: { url: PAGE } });
+
+    const warnMayBeUnlocked = (by: string | null, reason: string) => {
+      const detail = `${by ?? "Someone"} tried to unlock it, and ${reason}`;
+      recordActivity({
+        category: "security",
+        title: `${name} may be unlocked`,
+        detail,
+        tone: "warn",
+      });
+      alertPhones(`${name} may be unlocked`, `${detail}. Go and look.`);
+    };
+    if (lock.interrupted?.action === "unlock") {
+      warnMayBeUnlocked(lock.interrupted.by, "the hub restarted before the lock answered");
+    }
 
     return {
       routes(app) {
@@ -35,8 +50,14 @@ export default definePlugin({
         });
 
         app.post("/lock", async (c) => {
-          await lock.run("lock");
-          recordActivity({ category: "security", title: `${name} locked`, tone: "ok" });
+          const by = getUser(c)?.name ?? null;
+          await lock.run("lock", by);
+          recordActivity({
+            category: "security",
+            title: `${name} locked`,
+            detail: by ?? undefined,
+            tone: "ok",
+          });
           return c.json(lock.getStatus());
         });
 
@@ -46,17 +67,10 @@ export default definePlugin({
           if (!user) throw new HttpError(403, { message: "Sign in to unlock" });
 
           try {
-            await lock.run("unlock");
+            await lock.run("unlock", user.name);
           } catch (err) {
             if (err instanceof LockCommandError && err.uncertain) {
-              const detail = `${user.name} · not confirmed by the lock`;
-              recordActivity({
-                category: "security",
-                title: `${name} may be unlocked`,
-                detail,
-                tone: "warn",
-              });
-              alertPhones(`${name} may be unlocked`, detail);
+              warnMayBeUnlocked(user.name, "the lock did not confirm");
             }
             throw err;
           }

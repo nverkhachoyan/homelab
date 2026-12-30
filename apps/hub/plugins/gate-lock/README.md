@@ -21,6 +21,13 @@ hub  →  MQTT  →  bridge (Raspberry Pi)  →  WiFi  →  relay (ESP32 near th
   lock, also during quiet hours.
 - AI agents and voice assistants have no access.
 
+## What the app shows
+
+- "Locked" or "unlocked" only for a reading less than 2 minutes old. An older one says how the gate was.
+- After a command without an answer, "may be unlocked" until the lock has been read again, also if the
+  hub restarts in between.
+- Unlocking takes a drag across the whole slider. Screen readers and keyboards get a question instead.
+
 ## Settings
 
 ```yaml
@@ -51,10 +58,12 @@ not replace it. Resetting and pairing the lock again does.
 `bridge/` is set up by `proxmox/ansible/gate_lock.yml`. It reaches the lock through the relay, or with
 its own Bluetooth if it has no relay address and is close enough.
 
-- Connecting takes a few seconds, so the card asks for it when it opens. The connection then stays
-  open for 30 seconds. Phones cannot connect to the lock during that time.
+- Connecting takes a few seconds, so opening a page with the gate on it asks for it, if the last reading
+  is over 2 minutes old. The connection then stays open for 30 seconds. Phones cannot connect to the
+  lock during that time.
 - It reads the lock every 30 minutes, and every 2 seconds while connected.
-- An unlock without an answer is never repeated. The card says to check the lock.
+- An unlock without an answer is never repeated. The last reading is dropped, the card says that the gate
+  may be unlocked, and the bridge reads the lock again as soon as it can.
 - Commands work once and expire after 45 seconds, so the clocks of the hub and the bridge must agree.
 
 Run its tests in `bridge/` with `uv run --frozen python -m unittest`.

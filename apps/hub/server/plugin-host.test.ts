@@ -124,3 +124,30 @@ test("validates messages sent over HTTP", async () => {
   assert.equal(await speak(null), 400);
   assert.equal(notifier.getLog().length, 1);
 });
+
+test("a push from a plugin that is still loading goes out once the hub has started", async () => {
+  const pushed: string[] = [];
+  const pusher = definePlugin({
+    settings: z.object({}),
+    async setup({ pushToEligible }) {
+      await pushToEligible({ title: "Early", body: "", data: { url: "/overview" } });
+      return {};
+    },
+  });
+  const host = new PluginHost(
+    {
+      events: new EventBus(),
+      mqtt: null,
+      store: () => createMemoryStore(),
+      notify: async () => ({ status: "sent" }),
+      inQuietHours: () => false,
+      pushToEligible: async (plugin, { title }) => void pushed.push(`${plugin}: ${title}`),
+    },
+    async () => pusher as Plugin,
+  );
+  await host.loadAll({ pusher: {} });
+  assert.deepEqual(pushed, []);
+  host.start();
+  assert.deepEqual(pushed, ["pusher: Early"]);
+  host.stop();
+});

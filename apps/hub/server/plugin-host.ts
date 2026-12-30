@@ -67,6 +67,9 @@ function createTask(intervalMs: number, task: () => unknown, log: Logger): Task 
 export class PluginHost {
   readonly plugins: LoadedPlugin[] = [];
   private timers: Array<ReturnType<typeof setInterval>> = [];
+  private started = false;
+  /** Pushes from plugins that are still loading, when the hub cannot send any yet. */
+  private readonly earlyPushes: Array<() => Promise<void>> = [];
 
   constructor(
     private readonly services: HostServices,
@@ -80,6 +83,8 @@ export class PluginHost {
   }
 
   start(): void {
+    this.started = true;
+    for (const push of this.earlyPushes.splice(0)) void push();
     for (const { tasks } of this.plugins) {
       for (const task of tasks) {
         void task.run();
@@ -136,11 +141,15 @@ export class PluginHost {
       every: (intervalMs, task) => void tasks.push(createTask(intervalMs, task, log)),
       notify: (request) => notify({ ...request, source: id }),
       pushToEligible: async (request) => {
-        try {
-          await pushToEligible?.(id, request);
-        } catch (err) {
-          log.warn(`mobile push failed: ${errorMessage(err)}`);
-        }
+        const push = async () => {
+          try {
+            await pushToEligible?.(id, request);
+          } catch (err) {
+            log.warn(`mobile push failed: ${errorMessage(err)}`);
+          }
+        };
+        if (this.started) await push();
+        else this.earlyPushes.push(push);
       },
       recordActivity: (entry) => recordActivity?.(id, entry),
       inQuietHours,
