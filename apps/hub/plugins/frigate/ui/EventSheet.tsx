@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight } from "lucide-react-native";
 import { useState } from "react";
 import { Image, Platform, StyleSheet, View } from "react-native";
-import { Button, formatWhen, metrics, Text } from "../../../client/sdk";
+import { Button, formatWhen, metrics, Sheet, Text } from "../../../client/sdk";
 import { mediaSource } from "./api";
 import { CameraPlayer } from "./CameraPlayer";
 import { EventDetails } from "./EventDetails";
@@ -11,7 +11,6 @@ import { LoadingOverlay, MessageOverlay } from "./Frame";
 import type { MediaFile } from "./files";
 import { fileName, neighborsOf } from "./history";
 import { MediaActions } from "./MediaActions";
-import { MediaModal } from "./MediaModal";
 
 type Shown = "recording" | "clip" | "picture";
 
@@ -124,7 +123,7 @@ export function EventSheet({
   const { newer, older } = neighborsOf(events, event.id);
   const { file, what } = fileOf(event);
   return (
-    <MediaModal
+    <Sheet
       title={describeEvent(event)}
       detail={`${cameraName} · ${formatWhen(event.startTime)}`}
       onClose={onClose}
@@ -146,7 +145,7 @@ export function EventSheet({
       )}
       <MediaActions key={`actions-${event.id}`} file={file} what={what} />
       <EventDetails event={event} cameraName={cameraName} />
-    </MediaModal>
+    </Sheet>
   );
 }
 

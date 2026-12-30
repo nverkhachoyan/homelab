@@ -9,6 +9,7 @@ export { HomeCard, type HomeCardProps, HomePicture, HomeSurface } from "./compon
 export { Icon, type IconProps } from "./components/Icon";
 export { InlineMeters, List, ListRow, type ListRowProps } from "./components/List";
 export { InlineMeter, Meter, type MeterTone } from "./components/Meter";
+export { Reading, type ReadingProps } from "./components/Reading";
 export { Reveal } from "./components/Reveal";
 export {
   SegmentedControl,
@@ -16,6 +17,8 @@ export {
   type SegmentedOption,
 } from "./components/SegmentedControl";
 export { Select, type SelectProps } from "./components/Select";
+export { Sheet, type SheetProps } from "./components/Sheet";
+export { SheetRow, type SheetRowProps } from "./components/SheetRow";
 export { CardSkeleton, Skeleton } from "./components/Skeleton";
 export { Stat, type StatProps, StatRow } from "./components/Stat";
 export { StatusLine, type StatusLineProps, type StatusTone } from "./components/StatusLine";

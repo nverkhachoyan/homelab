@@ -2,7 +2,7 @@ import { definePlugin, z } from "../../server/sdk.js";
 import { FrigateFeed } from "./activity.js";
 import { FrigateClient } from "./client.js";
 import { EVENTS_URL, PLUGIN_URL } from "./normalize.js";
-import { addFrigateRoutes, WEBRTC_ROUTE } from "./routes.js";
+import { addFrigateRoutes, TALK_ROUTE, WEBRTC_ROUTE } from "./routes.js";
 
 export default definePlugin({
   settings: z
@@ -67,6 +67,7 @@ export default definePlugin({
 
     return {
       readOnlyPosts: [WEBRTC_ROUTE],
+      viewerPosts: [TALK_ROUTE],
       phoneAlerts: [
         ...(settings.doorbell
           ? [{ id: "doorbell", title: "Doorbell", detail: "Someone rings" }]

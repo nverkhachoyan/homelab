@@ -4,7 +4,8 @@ const PUSH_PAGES: readonly SectionHref[] = [
   "/overview",
   "/devices",
   "/cameras",
-  "/media",
+  "/solar",
+  "/overview/media",
   "/system",
   "/admin",
 ];

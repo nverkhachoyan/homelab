@@ -21,7 +21,7 @@ const PLUGIN_LABELS: Record<string, string> = {
 const HOME_CONTROL_PLUGINS = new Set(["homekit-thermostat", "matter", "vangogh-diffuser", "alexa"]);
 const HOME_READ_PLUGINS = new Set(["frigate", "sunpower", "media"]);
 const INFRA_LINK_LABELS = new Set(["radarr", "sonarr", "prowlarr"]);
-const SECTION_ORDER: SectionId[] = ["devices", "cameras", "media", "overview", "system"];
+const SECTION_ORDER: SectionId[] = ["devices", "cameras", "solar", "media", "overview", "system"];
 
 export const PRESETS = {
   home: { label: "Home only", message: "Applied Home-only preset" },

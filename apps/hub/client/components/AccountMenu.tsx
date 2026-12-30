@@ -2,6 +2,7 @@ import { router } from "expo-router";
 import {
   BellRing,
   ChevronRight,
+  Clapperboard,
   ExternalLink,
   Laptop,
   LogOut,
@@ -10,15 +11,15 @@ import {
   Trash2,
   User,
 } from "lucide-react-native";
-import { useContext, useState } from "react";
+import { useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { AuthSessionSummary, AuthUser } from "../../server/types.js";
 import { useAuth } from "../auth/AuthProvider";
 import { useHover } from "../hooks/useHover";
-import { HubContext } from "../hooks/useHub";
 import { useLayout } from "../hooks/useLayout";
 import { useOpenLink } from "../hooks/useOpenLink";
+import { useSections } from "../hooks/useSections";
 import { useSessions } from "../hooks/useSessions";
 import { withAlpha } from "../lib/color";
 import { errorMessage, formatTimeAgo, initialsFor } from "../lib/format";
@@ -106,7 +107,9 @@ function AccountPanel({ user, oidcEnabled, onClose }: AccountMenuProps & { onClo
   const isAdmin = user.role === "admin";
   const { hasSidebar } = useLayout();
   const openLink = useOpenLink();
-  const links = useContext(HubContext)?.links ?? [];
+  const { status, sections } = useSections();
+  const links = status?.links ?? [];
+  const hasMedia = status !== null && sections.some(({ id }) => id === "media");
 
   const handleSignOut = async () => {
     setSigningOut(true);
@@ -167,8 +170,21 @@ function AccountPanel({ user, oidcEnabled, onClose }: AccountMenuProps & { onClo
         </Pressable>
       )}
 
-      {!hasSidebar && links.length > 0 && (
+      {!hasSidebar && (hasMedia || links.length > 0) && (
         <View style={styles.links}>
+          {hasMedia && (
+            <Button
+              size="sm"
+              role="link"
+              icon={Clapperboard}
+              onPress={() => {
+                onClose();
+                router.navigate(sectionHref("media"));
+              }}
+            >
+              Media
+            </Button>
+          )}
           {links.map(({ label, url }) => (
             <Button
               key={url}

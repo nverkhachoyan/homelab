@@ -4,7 +4,7 @@ import type { HubStatus } from "../../server/types.js";
 import { sectionHealth, visibleSections } from "../lib/shell.ts";
 import type { Section, SectionId } from "../sections";
 
-const IDS: SectionId[] = ["overview", "devices", "cameras", "media", "system", "admin"];
+const IDS: SectionId[] = ["overview", "devices", "cameras", "solar", "media", "system", "admin"];
 const sections = IDS.map((id) => ({ id, label: id })) as Section[];
 const findSection = (plugin: string): SectionId => (plugin === "matter" ? "devices" : "system");
 
@@ -23,7 +23,14 @@ const visibleIds = (current: HubStatus | null) =>
   visibleSections(sections, current, findSection).map(({ id }) => id);
 
 test("every section but admin shows until the hub has answered", () => {
-  assert.deepEqual(visibleIds(null), ["overview", "devices", "cameras", "media", "system"]);
+  assert.deepEqual(visibleIds(null), [
+    "overview",
+    "devices",
+    "cameras",
+    "solar",
+    "media",
+    "system",
+  ]);
 });
 
 test("sections without plugins or permission are hidden", () => {

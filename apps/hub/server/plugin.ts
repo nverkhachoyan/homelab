@@ -39,6 +39,8 @@ export interface PluginParts {
   routes?(app: Hono): void;
   /** Paths below the plugin's own whose POST changes nothing, so viewing access is enough. */
   readOnlyPosts?: RegExp[];
+  /** Like `readOnlyPosts`, but only for signed-in people. API tokens still need control. */
+  viewerPosts?: RegExp[];
   alerts?(): Array<string | { message: string; urgent: boolean }>;
   /** What this plugin sends with `pushToEligible`. */
   phoneAlerts?: PhoneAlert[];

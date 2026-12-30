@@ -6,9 +6,10 @@ import { useHover } from "../hooks/useHover";
 import { useIsConnected } from "../hooks/useHubStatus";
 import type { Polled } from "../hooks/usePolling";
 import { type SectionId, sectionHref } from "../sections";
-import { metrics, type ThemeColors, useTheme } from "../theme";
+import { metrics, useTheme } from "../theme";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
+import { Reading, type ReadingProps } from "./Reading";
 import { Skeleton } from "./Skeleton";
 import { Text } from "./Text";
 
@@ -76,15 +77,11 @@ export function HomePicture({ children }: { children: ReactNode }) {
   return <View style={styles.picture}>{children}</View>;
 }
 
-export interface HomeCardProps extends HomeCardHeadProps {
+export interface HomeCardProps extends HomeCardHeadProps, Omit<ReadingProps, "value"> {
   /** Where the value comes from, to say so if there is no new one. */
   polled: Pick<Polled<unknown>, "error" | "refresh">;
-  /** How it is, in a word or two. Null while that is not known yet. */
+  /** Null while that is not known yet. */
   value: string | null;
-  detail?: string | false | null;
-  detailColor?: keyof ThemeColors;
-  /** A small control next to the value, for cards without a row of them. */
-  trailing?: ReactNode;
   children?: ReactNode;
 }
 
@@ -93,7 +90,7 @@ export function HomeCard({
   polled,
   value,
   detail,
-  detailColor = "muted",
+  detailColor,
   trailing,
   children,
   ...head
@@ -124,17 +121,12 @@ export function HomeCard({
             <Skeleton width="50%" />
           </View>
         ) : (
-          <View style={styles.row}>
-            <View style={styles.reading}>
-              <Text size={20} weight="700" numberOfLines={1} style={styles.value}>
-                {value}
-              </Text>
-              <Text color={isFailing ? "err" : detailColor} size={12.5}>
-                {isFailing ? "Could not update" : detail || " "}
-              </Text>
-            </View>
-            {trailing}
-          </View>
+          <Reading
+            value={value}
+            detail={isFailing ? "Could not update" : detail}
+            detailColor={isFailing ? "err" : detailColor}
+            trailing={trailing}
+          />
         )}
         {children && <View style={styles.controls}>{children}</View>}
       </HomeSurface>
@@ -162,9 +154,6 @@ const styles = StyleSheet.create({
   },
   head: { flexDirection: "row", alignItems: "center", gap: 7, minHeight: 24 },
   title: { flex: 1 },
-  row: { flexDirection: "row", alignItems: "center", gap: 8 },
-  reading: { flex: 1, minWidth: 0, gap: 1 },
-  value: { fontVariant: ["tabular-nums"], letterSpacing: -0.3 },
   loading: { gap: 8, minHeight: 46, justifyContent: "center" },
   controls: { minHeight: metrics.touchTarget, marginTop: "auto", justifyContent: "flex-end" },
 });

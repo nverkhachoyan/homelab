@@ -28,6 +28,8 @@ async function confirm(id: string, refresh: () => Promise<DiffuserOverview | nul
   throw new Error("The diffuser did not confirm the command");
 }
 
+export type DiffuserControl = ReturnType<typeof useDiffuser>;
+
 export function useDiffuser() {
   const polled = usePolling(getOverview, REFRESH_MS, { topic: PLUGIN_ID });
   const { busy, failure, run } = useChange();

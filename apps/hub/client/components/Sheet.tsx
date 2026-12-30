@@ -2,18 +2,20 @@ import { X } from "lucide-react-native";
 import type { ReactNode } from "react";
 import { Modal, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Button, Text, useTheme } from "../../../client/sdk";
+import { useTheme } from "../theme";
+import { Button } from "./Button";
+import { Text } from "./Text";
 
-export interface MediaModalProps {
+export interface SheetProps {
   title: string;
-  detail: string;
+  detail?: string;
   onClose(): void;
   children: ReactNode;
 }
 
 const MAX_WIDTH = 860;
 
-export function MediaModal({ title, detail, onClose, children }: MediaModalProps) {
+export function Sheet({ title, detail, onClose, children }: SheetProps) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   return (
@@ -44,9 +46,11 @@ export function MediaModal({ title, detail, onClose, children }: MediaModalProps
             <Text role="heading" aria-level={2} size={16} weight="600" numberOfLines={1}>
               {title}
             </Text>
-            <Text color="muted" size={12.5} numberOfLines={1}>
-              {detail}
-            </Text>
+            {detail && (
+              <Text color="muted" size={12.5} numberOfLines={1}>
+                {detail}
+              </Text>
+            )}
           </View>
           <Button variant="ghost" icon={X} label="Close" onPress={onClose} />
         </View>

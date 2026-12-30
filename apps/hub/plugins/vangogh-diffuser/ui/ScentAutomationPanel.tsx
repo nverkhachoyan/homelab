@@ -1,29 +1,10 @@
-import {
-  formatTimeAgo,
-  type Polled,
-  Select,
-  Subsection,
-  Switch,
-  Text,
-  useAction,
-  useCanControl,
-} from "../../../client/sdk";
+import { type Polled, Select, Switch, Text, useCanControl, useChange } from "../../../client/sdk";
 import type { DiffuserOverview, ScentAutomationConfig } from "../types.js";
 import { PLUGIN_ID, updateAutomation } from "./api";
+import { formatDuration } from "./describe";
 
-const BURST_SECONDS = [30, 60, 120, 180, 300, 600, 900];
-const COOLDOWN_MINUTES = [15, 30, 45, 60, 90, 120, 240];
-
-function formatDuration(seconds: number): string {
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  const parts = [
-    hours && `${hours}h`,
-    minutes && `${minutes}m`,
-    seconds % 60 && `${seconds % 60}s`,
-  ];
-  return parts.filter(Boolean).join(" ");
-}
+const SPRAY_SECONDS = [30, 60, 120, 180, 300, 600, 900];
+const WAIT_MINUTES = [15, 30, 45, 60, 90, 120, 240];
 
 interface DurationFieldProps {
   label: string;
@@ -63,47 +44,45 @@ interface ScentAutomationPanelProps {
 }
 
 export function ScentAutomationPanel({ polled, automation }: ScentAutomationPanelProps) {
-  const { busy, run } = useAction();
+  const { busy, failure, run } = useChange();
   const canControl = useCanControl(PLUGIN_ID);
   const disabled = busy || !canControl;
 
   const update = (patch: Partial<ScentAutomationConfig>) =>
-    void run(async () => {
+    run(async () => {
       const saved = await updateAutomation(patch);
       polled.setData((prev) => prev && { ...prev, automation: saved });
-      return "Scent settings saved";
-    }, "Failed saving scent settings");
+    }, "That didn't save. Try again.");
 
   return (
-    <Subsection label="Automation">
+    <>
       <Switch
-        label="Burst when heating or cooling starts"
+        label="Spray when heating or cooling starts"
         checked={automation.enabled}
         disabled={disabled}
         onChange={(enabled) => update({ enabled })}
       />
       <DurationField
-        label="Burst length"
-        choices={BURST_SECONDS}
+        label="Spray for"
+        choices={SPRAY_SECONDS}
         value={automation.burstSeconds}
         unitSeconds={1}
         disabled={disabled}
         onChange={(burstSeconds) => update({ burstSeconds })}
       />
       <DurationField
-        label="Cooldown"
-        choices={COOLDOWN_MINUTES}
+        label="Then wait at least"
+        choices={WAIT_MINUTES}
         value={automation.cooldownMinutes}
         unitSeconds={60}
         disabled={disabled}
         onChange={(cooldownMinutes) => update({ cooldownMinutes })}
       />
-      {automation.lastTriggeredAt && (
-        <Text color="muted" size={12.5}>
-          {["Last auto-burst", automation.lastTriggerReason].filter(Boolean).join(": ")} ·{" "}
-          {formatTimeAgo(automation.lastTriggeredAt)}
+      {failure && (
+        <Text color="err" size={12.5}>
+          {failure}
         </Text>
       )}
-    </Subsection>
+    </>
   );
 }

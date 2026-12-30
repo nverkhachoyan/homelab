@@ -760,7 +760,7 @@ const SENDS = `v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=sendrecv\r\n`;
 const TALK = "cameras/doorbell/talk";
 const DOORBELL = { camera: "doorbell", label: "doorbell" };
 
-test("talking needs control of the plugin, and its own address", async (t) => {
+test("people who may watch may talk, but only at its own address", async (t) => {
   const { frigate, offers } = await startSignaling(t);
   const { app, authStore, permissions, request } = await startHub({
     url: frigate.url,
@@ -785,7 +785,6 @@ test("talking needs control of the plugin, and its own address", async (t) => {
     });
 
   allow("read");
-  assert.equal((await asMember(TALK, SENDS)).status, 403);
   assert.equal((await asMember(WEBRTC, SENDS)).status, 403);
   assert.equal(
     (await asMember(WEBRTC, JSON.stringify({ sdp: SENDS }), "application/json")).status,
@@ -799,7 +798,7 @@ test("talking needs control of the plugin, and its own address", async (t) => {
   assert.equal((await asMember(TALK, SENDS)).status, 403);
   assert.deepEqual(offers, [RECEIVES]);
 
-  allow("control");
+  allow("read");
   assert.equal((await asMember(TALK, SENDS)).status, 200);
   assert.equal((await request(TALK, { method: "POST", body: SENDS })).status, 200);
   assert.equal((await app.request(`${BASE}/${TALK}`, { method: "POST", body: SENDS })).status, 401);

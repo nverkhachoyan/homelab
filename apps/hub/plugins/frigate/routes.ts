@@ -53,6 +53,7 @@ const offerSchema = z.object({ sdp: z.string() });
 
 /** Offering to watch a camera changes nothing. Talking through it has a route of its own. */
 export const WEBRTC_ROUTE = /^\/cameras\/[^/]+\/webrtc$/;
+export const TALK_ROUTE = /^\/cameras\/[^/]+\/talk$/;
 
 const MAX_RECORDINGS_SPAN_S = 26 * 60 * 60;
 /** About 200 MB in full quality, and all of it passes through the hub. */
@@ -340,7 +341,7 @@ export function addFrigateRoutes(
     answerOffer(c, (offer) => !offersToSend(offer), "This address is only for watching"),
   );
 
-  // Not in `readOnlyPosts`, so the hub asks for control of the plugin.
+  // Whoever may see who is at the door may also talk to them.
   app.post("/cameras/:name/talk", bodyLimit({ maxSize: MAX_SDP_BYTES }), (c) => {
     if (readParam(c, "name", CAMERA_NAME) !== doorbell) {
       throw new HTTPException(404, { message: "This camera has no speaker" });

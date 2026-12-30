@@ -183,20 +183,23 @@ export function createApp({
     app.use("/mcp", requireAuth);
   }
 
-  const isReadOnlyPost = (method: string, requestPath: string) =>
+  const isPostTo = (
+    list: "readOnlyPosts" | "viewerPosts",
+    { method, path: requestPath }: { method: string; path: string },
+  ) =>
     method === "POST" &&
     host.plugins.some(({ id, parts }) => {
       const prefix = `/api/plugins/${id}`;
       return (
         requestPath.startsWith(`${prefix}/`) &&
-        parts.readOnlyPosts?.some((pattern) => pattern.test(requestPath.slice(prefix.length)))
+        parts[list]?.some((pattern) => pattern.test(requestPath.slice(prefix.length)))
       );
     });
 
   app.use("/api/*", async (c, next) => {
-    const { method, path: requestPath } = c.req;
+    const { method } = c.req;
     const required: AuthScope =
-      method === "GET" || method === "HEAD" || isReadOnlyPost(method, requestPath)
+      method === "GET" || method === "HEAD" || isPostTo("readOnlyPosts", c.req)
         ? "read"
         : "control";
     if (!hasScope(c.get("scopes"), required)) {
@@ -382,7 +385,9 @@ export function createApp({
   for (const { id, parts } of host.plugins) {
     app.use(`/api/plugins/${id}/*`, async (c, next) => {
       const required =
-        SAFE_METHODS.has(c.req.method) || isReadOnlyPost(c.req.method, c.req.path)
+        SAFE_METHODS.has(c.req.method) ||
+        isPostTo("readOnlyPosts", c.req) ||
+        (c.get("user") && isPostTo("viewerPosts", c.req))
           ? "read"
           : "control";
       if (!perms.canAccessPlugin(getPrincipal(c), id, required)) {

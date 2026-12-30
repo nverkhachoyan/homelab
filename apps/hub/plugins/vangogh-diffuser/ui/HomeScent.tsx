@@ -1,24 +1,7 @@
 import { Wind } from "lucide-react-native";
-import {
-  Button,
-  formatCountdown,
-  formatSeconds,
-  formatWhen,
-  HomeCard,
-  type HomeCardProps,
-} from "../../../client/sdk";
-import type { DiffuserStatus } from "../types.js";
+import { Button, formatCountdown, formatSeconds, formatWhen, HomeCard } from "../../../client/sdk";
+import { describeOil } from "./describe";
 import { useDiffuser } from "./useDiffuser";
-
-function describeOil({
-  oilPercent,
-  isLowOnOil,
-}: DiffuserStatus): Pick<HomeCardProps, "detail" | "detailColor"> {
-  if (oilPercent === null) return {};
-  return isLowOnOil
-    ? { detail: `Oil is low (${oilPercent}%)`, detailColor: "warn" }
-    : { detail: `Oil ${oilPercent}%` };
-}
 
 export function HomeScent() {
   const { polled, data, isReachable, sprayLeftMs, busy, failure, send, ...scent } = useDiffuser();

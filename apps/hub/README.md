@@ -169,7 +169,7 @@ need access to the hub.
 | Route under `/api/plugins/frigate/` | Access |
 |---|---|
 | `POST cameras/<name>/webrtc` | View. Refuses offers that could send sound or video |
-| `POST cameras/<name>/talk` | Control. Accepts only offers for two-way sound |
+| `POST cameras/<name>/talk` | View for people, control for API tokens. Accepts only offers for two-way sound |
 | `GET cameras/<name>/days?timezone=<zone>` | View. The days with video, and how much of it every hour has |
 | `GET cameras/<name>/recordings?after=<time>&before=<time>` | View. What was recorded in up to 26 hours |
 | `GET cameras/<name>/previews?after=<time>&before=<time>` | View. The small videos and pictures to scrub through |
@@ -267,7 +267,8 @@ export default {
 } satisfies PluginUi;
 ```
 
-`section` picks the page that holds the cards: `overview`, `devices`, `cameras`, `media` or `system`.
+`section` picks the page that holds the cards: `overview`, `devices`, `cameras`, `solar`, `media`
+or `system`.
 The list is in `client/sections.ts`, and a page without cards is hidden. `home` optionally offers
 something for a place on the Overview, whose fixed order is in `client/lib/home.ts`. Add a place there
 if none fits. If what it shows there already says what some of the plugin's alerts say, `homeSays`
@@ -292,8 +293,9 @@ keeps those from being shown twice. Pass a function defined outside the componen
 All of these are optional: `routes` (served under `/api/plugins/<id>/`), `alerts` (what is wrong, as text
 or as `{ message, urgent }`), `phoneAlerts` (what people can turn off), `pill` (a status on
 the System page, and in the header when it is a problem), `speaker`, `tools` (for AI agents, served at
-`/mcp`), `stop` and `readOnlyPosts`. Requests other than `GET` need control of the plugin, except `POST`
+`/mcp`), `stop`, `readOnlyPosts` and `viewerPosts`. Requests other than `GET` need control of the plugin, except `POST`
 to a path that matches one of `readOnlyPosts`, such as `/^\/search$/`.
+`viewerPosts` does the same for signed-in people only, and API tokens still need control.
 
 `getUser(c)` from the SDK returns the signed-in person behind a request, for routes that need more than
 control of the plugin. API tokens are not a person, so it returns nothing for them.

@@ -9,7 +9,7 @@ export function HomeSolar() {
   const polled = usePolling(getStatus, STATUS_REFRESH_MS);
   const { data: history } = usePolling(getHistory[14], HISTORY_REFRESH_MS);
   const { data } = polled;
-  const card = { polled, icon: Sun, title: "Solar", section: "system" } as const;
+  const card = { polled, icon: Sun, title: "Solar", section: "solar" } as const;
   if (!data) {
     return (
       <HomeCard {...card} value={null}>
