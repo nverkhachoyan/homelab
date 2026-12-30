@@ -107,7 +107,7 @@ cameras:
       # Ignore cars on the street. They're so small that Frigate keeps losing and
       # finding them again, and each time sends a new alert. In pixels of the
       # detect stream: street cars are under 1600, driveway cars over 5000.
-      # Also mask the left parking spot and front porch steps where a partially
+      # Also mask both parking spots and the front porch steps, where a partially
       # occluded parked car and night glare otherwise jitter and re-trigger.
       filters:
         # At night a parked white car with a light behind it scores up to 0.79. People score more.
@@ -119,6 +119,9 @@ cameras:
             left_parked_and_porch:
               friendly_name: Left Parked Car & Porch
               coordinates: 0.2,0.6,0.325,0.6,0.325,0.81,0.6,0.81,0.6,1,0.2,1
+            right_parked:
+              friendly_name: Right Parked Car
+              coordinates: 0.55,0.59,0.7,0.59,0.7,0.71,0.55,0.71
     # Alert on cars only when they pass through the middle/gate approach, not
     # while sitting in the left or right parking spots. People still alert
     # anywhere in view.
