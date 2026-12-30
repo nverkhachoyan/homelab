@@ -1,27 +1,22 @@
 import { Wind } from "lucide-react-native";
-import { Badge, Card, CardSkeleton, type PluginUi, usePolling } from "../../client/sdk";
-import { getOverview } from "./ui/api";
+import { Card, CardSkeleton, type PluginUi, SheetRow } from "../../client/sdk";
 import { DiffuserPanel } from "./ui/DiffuserPanel";
+import { describeAutomation } from "./ui/describe";
 import { HomeScent } from "./ui/HomeScent";
 import { ScentAutomationPanel } from "./ui/ScentAutomationPanel";
-
-const TOPIC = { topic: "vangogh-diffuser" };
-const REFRESH_MS = 60_000;
+import { useDiffuser } from "./ui/useDiffuser";
 
 function DiffuserCard() {
-  const polled = usePolling(getOverview, REFRESH_MS, TOPIC);
-  const { data, error } = polled;
+  const control = useDiffuser();
+  const { data, error } = control.polled;
   return (
-    <Card
-      icon={Wind}
-      title="Scent"
-      error={error}
-      action={data && !data.diffuser.bridgeOnline && <Badge tone="err">Bridge offline</Badge>}
-    >
+    <Card icon={Wind} title="Scent" error={error}>
       {data ? (
         <>
-          <DiffuserPanel polled={polled} data={data} />
-          <ScentAutomationPanel polled={polled} automation={data.automation} />
+          <DiffuserPanel control={control} data={data} />
+          <SheetRow title="Automatic scent" value={describeAutomation(data.automation)}>
+            <ScentAutomationPanel polled={control.polled} automation={data.automation} />
+          </SheetRow>
         </>
       ) : (
         !error && <CardSkeleton rows={2} />

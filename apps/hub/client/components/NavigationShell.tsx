@@ -5,7 +5,7 @@ import { Platform } from "react-native";
 import { useLayout } from "../hooks/useLayout";
 import { useSectionShortcuts } from "../hooks/useSectionShortcuts";
 import { useSections } from "../hooks/useSections";
-import { SECTIONS, sectionHref } from "../sections";
+import { hasOwnTab, SECTIONS, sectionHref } from "../sections";
 import { useTheme } from "../theme";
 import { BottomTabBar } from "./BottomTabBar";
 import { Sidebar } from "./Sidebar";
@@ -46,7 +46,7 @@ export function NavigationShell() {
         sceneStyle: { backgroundColor: colors.bg },
       }}
     >
-      {SECTIONS.map(({ id, label }) => (
+      {SECTIONS.filter(({ id }) => hasOwnTab(id)).map(({ id, label }) => (
         <Tabs.Screen key={id} name={id} options={{ title: label }} />
       ))}
     </Tabs>

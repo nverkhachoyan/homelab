@@ -1,4 +1,4 @@
-import { Gauge, Radio, Scissors, ZoomIn, ZoomOut } from "lucide-react-native";
+import { Clock, Gauge, Radio, Scissors, ZoomIn, ZoomOut } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 import {
@@ -6,9 +6,9 @@ import {
   metrics,
   setCallAudio,
   Text,
-  useCanControl,
   useInForeground,
   useIsActive,
+  useLayout,
   useTheme,
 } from "../../../client/sdk";
 import type { FrigateCameraSummary } from "../types.js";
@@ -72,7 +72,7 @@ export function CameraStage({
   const active = useIsActive();
   const inForeground = useInForeground();
   const isPhone = useIsPhone();
-  const mayTalk = useCanControl("frigate") && camera.talk;
+  const mayTalk = camera.talk;
 
   const [source, setSource] = useState(camera.streams[0]?.name ?? camera.name);
   const [sound, setSound] = useState(false);
@@ -84,6 +84,10 @@ export function CameraStage({
   const timeline = useRef<TimelineHandle>(null);
   const { footage, go } = playback;
   const isLive = playback.time === null;
+  // On a phone, live leaves the room below it to what happened.
+  const { isWide } = useLayout();
+  const [lookingBack, setLookingBack] = useState(false);
+  const showsTimeline = isWide || !isLive || lookingBack;
 
   // Android hides the app behind its question about the microphone.
   const [asking, setAsking] = useState(false);
@@ -101,7 +105,10 @@ export function CameraStage({
   }, [audio]);
   useEffect(() => () => void setCallAudio("off").catch(() => {}), []);
 
-  const { goLive } = playback;
+  const goLive = () => {
+    setLookingBack(false);
+    playback.goLive();
+  };
   const goLiveRef = useRef(goLive);
   goLiveRef.current = goLive;
   useEffect(() => {
@@ -220,7 +227,11 @@ export function CameraStage({
       events={footage.events}
       onPicture={onPicture}
       onVisible={onVisible}
-      onScrub={playback.scrub}
+      onScrub={(at) => {
+        // Scrubbing up to now must not take the strip away from under the finger.
+        setLookingBack(true);
+        playback.scrub(at);
+      }}
       onSeek={(at) => go({ kind: "at", time: at })}
       onOpenAt={(event) => openAt(Date.parse(event.startTime) / 1000)}
       onStep={step}
@@ -263,51 +274,61 @@ export function CameraStage({
               {heading}
             </Text>
             <Text size={13} color="muted">
-              {isLive ? "Swipe the strip below to look back" : dateLabel(day)}
+              {isLive ? camera.friendlyName : dateLabel(day)}
             </Text>
           </View>
           {!isLive && (
-            <Button variant="primary" icon={Radio} onPress={playback.goLive}>
+            <Button variant="primary" icon={Radio} onPress={goLive}>
               Back to live
             </Button>
           )}
-        </View>
-        <DayBar
-          day={day}
-          onOlder={goToDay(olderKey)}
-          onNewer={goToDay(newerKey)}
-          onChoose={() => setChoosing(true)}
-        />
-      </View>
-      {fullScreen === null ? timelineView(false) : <View style={{ height: TIMELINE_HEIGHT }} />}
-      <View style={styles.tools}>
-        <View style={styles.group}>
-          <Button icon={Scissors} disabled={playback.missing} onPress={startClip}>
-            Save video
-          </Button>
-          {!isLive && (
-            <Button
-              icon={Gauge}
-              label={`Speed: ${playback.speed} times. Switch to ${nextSpeed} times`}
-              onPress={() => playback.setSpeed(nextSpeed)}
-            >
-              {`${playback.speed}×`}
+          {!showsTimeline && (
+            <Button icon={Clock} onPress={() => setLookingBack(true)}>
+              Look back
             </Button>
           )}
         </View>
-        <View style={styles.group}>
-          <RoundButton
-            icon={ZoomOut}
-            label="Show more time"
-            onPress={() => timeline.current?.zoomOut()}
+        {showsTimeline && (
+          <DayBar
+            day={day}
+            onOlder={goToDay(olderKey)}
+            onNewer={goToDay(newerKey)}
+            onChoose={() => setChoosing(true)}
           />
-          <RoundButton
-            icon={ZoomIn}
-            label="Show less time, in more detail"
-            onPress={() => timeline.current?.zoomIn()}
-          />
-        </View>
+        )}
       </View>
+      {showsTimeline &&
+        (fullScreen === null ? timelineView(false) : <View style={{ height: TIMELINE_HEIGHT }} />)}
+      {showsTimeline && (
+        <View style={styles.tools}>
+          <View style={styles.group}>
+            <Button icon={Scissors} disabled={playback.missing} onPress={startClip}>
+              Save video
+            </Button>
+            {!isLive && (
+              <Button
+                icon={Gauge}
+                label={`Speed: ${playback.speed} times. Switch to ${nextSpeed} times`}
+                onPress={() => playback.setSpeed(nextSpeed)}
+              >
+                {`${playback.speed}×`}
+              </Button>
+            )}
+          </View>
+          <View style={styles.group}>
+            <RoundButton
+              icon={ZoomOut}
+              label="Show more time"
+              onPress={() => timeline.current?.zoomOut()}
+            />
+            <RoundButton
+              icon={ZoomIn}
+              label="Show less time, in more detail"
+              onPress={() => timeline.current?.zoomIn()}
+            />
+          </View>
+        </View>
+      )}
 
       {choosing && (
         <WhenSheet
@@ -328,7 +349,7 @@ export function CameraStage({
             isLive ? (
               <LiveStatusBadge status={status} />
             ) : (
-              <PictureButtons {...pictureButtons} onLive={playback.goLive} />
+              <PictureButtons {...pictureButtons} onLive={goLive} />
             )
           }
           landscape={fullScreen === "button"}

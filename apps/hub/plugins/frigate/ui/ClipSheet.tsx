@@ -1,13 +1,12 @@
 import { Minus, Plus } from "lucide-react-native";
 import { useState } from "react";
 import { StyleSheet, useWindowDimensions, View } from "react-native";
-import { ChipGroup, metrics, Text } from "../../../client/sdk";
+import { ChipGroup, metrics, Sheet, Text } from "../../../client/sdk";
 import type { FrigateCameraSummary } from "../types.js";
 import { FittedFrame } from "./FittedFrame";
 import type { MediaFile } from "./files";
 import { clockLabel, dayAt, fileName, longDayLabel } from "./history";
 import { MediaActions } from "./MediaActions";
-import { MediaModal } from "./MediaModal";
 import { RoundButton } from "./RoundButton";
 import { ScrubPreview } from "./ScrubPreview";
 import {
@@ -82,7 +81,7 @@ export function ClipSheet({ camera, footage, initial, onClose }: ClipSheetProps)
     },
   ];
   return (
-    <MediaModal
+    <Sheet
       title="Save video"
       detail={`${camera.friendlyName} · ${longDayLabel(dayAt(start * 1000, Date.now()))}`}
       onClose={onClose}
@@ -149,7 +148,7 @@ export function ClipSheet({ camera, footage, initial, onClose }: ClipSheetProps)
       <Text size={12.5} color="muted" style={styles.hint}>
         Longer videos take a moment to get ready.
       </Text>
-    </MediaModal>
+    </Sheet>
   );
 }
 

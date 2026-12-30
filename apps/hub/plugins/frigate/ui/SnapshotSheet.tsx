@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
-import { formatWhen, metrics, Text } from "../../../client/sdk";
+import { formatWhen, metrics, Sheet, Text } from "../../../client/sdk";
 import type { FrigateCameraSummary } from "../types.js";
 import { FittedFrame } from "./FittedFrame";
 import type { MediaFile } from "./files";
 import { fileName } from "./history";
 import { MediaActions } from "./MediaActions";
-import { MediaModal } from "./MediaModal";
 import { StillImage } from "./StillImage";
 import { stillPath } from "./timeline";
 
@@ -47,7 +46,7 @@ export function SnapshotSheet({ camera, time, live, onClose }: SnapshotSheetProp
       : null;
 
   return (
-    <MediaModal
+    <Sheet
       title="Snapshot"
       detail={`${friendlyName} · ${formatWhen(new Date(time * 1000).toISOString())}`}
       onClose={onClose}
@@ -76,7 +75,7 @@ export function SnapshotSheet({ camera, time, live, onClose }: SnapshotSheetProp
             : "Getting the full-quality picture. This takes a few seconds."}
         </Text>
       )}
-    </MediaModal>
+    </Sheet>
   );
 }
 

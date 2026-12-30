@@ -1,13 +1,7 @@
-import { ChevronDown, ChevronRight } from "lucide-react-native";
-import { useState } from "react";
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import {
   formatRunTime,
   formatWhen,
-  haptics,
-  Icon,
-  metrics,
-  Reveal,
   separatorWidth,
   Text,
   usePolling,
@@ -31,10 +25,10 @@ function describeEvent(event: ThermostatEvent): { text: string; detail: string }
     const duration = event.ranSeconds === null ? "" : ` after ${formatRunTime(event.ranSeconds)}`;
     return { text: `${ACTION_LABELS[event.from]} stopped${duration}`, detail: room };
   }
-  const detail = event.source === "hub" ? "From the hub" : "Outside the hub";
+  const detail = event.source === "hub" ? "From the app" : "At the thermostat";
   return event.kind === "mode"
-    ? { text: `Mode ${event.from} → ${event.to}`, detail }
-    : { text: `Target ${event.from}° → ${event.to}°`, detail };
+    ? { text: event.to === "off" ? "Turned off" : `Set to ${event.to}`, detail }
+    : { text: `Set from ${event.from}° to ${event.to}°`, detail };
 }
 
 function EventRow({ event }: { event: ThermostatEvent }) {
@@ -57,7 +51,7 @@ function EventRow({ event }: { event: ThermostatEvent }) {
   );
 }
 
-function EventList() {
+export function HistoryList() {
   const { data, error } = usePolling(getHistory, REFRESH_MS);
   if (!data || data.events.length === 0) {
     return (
@@ -67,45 +61,15 @@ function EventList() {
     );
   }
   return (
-    <ScrollView nestedScrollEnabled style={styles.list}>
+    <View>
       {data.events.map((event) => (
         <EventRow key={`${event.at}-${event.kind}`} event={event} />
       ))}
-    </ScrollView>
-  );
-}
-
-export function HistoryList() {
-  const { colors } = useTheme();
-  const [open, setOpen] = useState(false);
-  return (
-    <View>
-      <Pressable
-        role="button"
-        aria-expanded={open}
-        onPress={() => {
-          haptics.selection();
-          setOpen((current) => !current);
-        }}
-        style={styles.toggle}
-      >
-        <Icon icon={open ? ChevronDown : ChevronRight} size={14} color={colors.muted} />
-        <Text color="muted" size={13}>
-          Thermostat history
-        </Text>
-      </Pressable>
-      {open && (
-        <Reveal>
-          <EventList />
-        </Reveal>
-      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  toggle: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: metrics.touchTarget },
-  list: { maxHeight: 280, flexGrow: 0 },
   row: { flexDirection: "row", gap: 10, paddingVertical: 8, borderTopWidth: separatorWidth },
   time: { width: 104, lineHeight: 18, fontVariant: ["tabular-nums"] },
   event: { flex: 1, minWidth: 0, gap: 1 },

@@ -1,202 +1,101 @@
-import { Sun } from "lucide-react-native";
+import { ChartColumn, Sun } from "lucide-react-native";
 import { useState } from "react";
-import { Platform, StyleSheet, View } from "react-native";
+import { View } from "react-native";
 import {
-  Badge,
   Card,
   CardSkeleton,
-  formatTimeAgo,
+  formatWhen,
   type PluginUi,
+  Reading,
   SegmentedControl,
   Stat,
   StatRow,
-  Subsection,
-  Text,
   usePolling,
-  useTheme,
 } from "../../client/sdk";
-import type { SolarArrayStatus, SolarStatus } from "./types.js";
+import { describeProduction, describeUse } from "./sentence.js";
+import type { SolarStatus } from "./types.js";
 import { getHistory, getStatus, HISTORY_REFRESH_MS, type Range, STATUS_REFRESH_MS } from "./ui/api";
 import { DailyTotals } from "./ui/DailyTotals";
 import { EnergyCurve } from "./ui/EnergyCurve";
-import { formatKw, formatKwh } from "./ui/format";
+import { formatKwh } from "./ui/format";
 import { HomeSolar } from "./ui/HomeSolar";
-
-const BALANCED_KW = 0.05;
-const BALANCED_KWH = 0.05;
+import { PanelsCard } from "./ui/PanelsCard";
 
 const RANGES: { value: Range; label: string }[] = [
-  { value: 14, label: "14d" },
-  { value: 30, label: "30d" },
-  { value: 90, label: "90d" },
+  { value: 14, label: "2 weeks" },
+  { value: 30, label: "30 days" },
+  { value: 90, label: "90 days" },
 ];
 
-function describeGrid(kw: number): string {
-  if (kw < -BALANCED_KW) return `Exporting ${formatKw(-kw)}`;
-  if (kw > BALANCED_KW) return `Importing ${formatKw(kw)}`;
-  return "Balanced";
-}
-
-function describeNetKwh(kwh: number): string {
-  if (kwh < -BALANCED_KWH) return `Net −${formatKwh(-kwh)} today`;
-  if (kwh > BALANCED_KWH) return `Net +${formatKwh(kwh)} today`;
-  return "Balanced today";
-}
-
-function SolarBadge({ solar }: { solar: SolarStatus }) {
-  if (!solar.online) return <Badge tone="err">Offline</Badge>;
-  return solar.activePanels > 0 ? (
-    <Badge tone="ok">Producing</Badge>
-  ) : (
-    <Badge tone="muted">Not producing</Badge>
-  );
-}
-
-function ArrayRow({ array }: { array: SolarArrayStatus }) {
-  const { colors } = useTheme();
-  const details = [
-    array.todayKwh !== null && `${formatKwh(array.todayKwh)} today`,
-    array.lifetimeKwh !== null && `${formatKwh(array.lifetimeKwh)} all time`,
-    array.panelCount > 0 ? `${array.activePanels}/${array.panelCount} panels` : "0 panels",
-  ].filter(Boolean);
-
+function TodayStats({ todayKwh, todayConsumedKwh, todayNetGridKwh: net }: SolarStatus) {
   return (
-    <View
-      style={[
-        styles.array,
-        {
-          backgroundColor: Platform.OS === "ios" ? colors.surface2 : colors.bg,
-          borderColor: colors.border,
-        },
-      ]}
-    >
-      <View style={styles.arrayText}>
-        <Text size={13.5} weight="500">
-          {array.name}
-        </Text>
-        <Text color={array.error ? "err" : "muted"} size={12}>
-          {array.error ?? details.join(" · ")}
-        </Text>
-      </View>
-      {array.online ? (
-        <Badge tone={array.activePanels > 0 ? "ok" : "muted"}>
-          {array.productionKw === null ? "—" : formatKw(array.productionKw)}
-        </Badge>
-      ) : (
-        <Badge tone="err">Offline</Badge>
+    <StatRow>
+      <Stat
+        label="Made today"
+        value={todayKwh === null ? "—" : formatKwh(todayKwh)}
+        detail={todayKwh === null && "From tomorrow"}
+      />
+      {todayConsumedKwh !== null && <Stat label="Used today" value={formatKwh(todayConsumedKwh)} />}
+      {net !== null && (
+        <Stat label={net > 0 ? "From the grid" : "To the grid"} value={formatKwh(Math.abs(net))} />
       )}
-    </View>
+    </StatRow>
   );
 }
 
-function SolarStats({ solar }: { solar: SolarStatus }) {
-  const { productionKw, todayKwh, lifetimeKwh, houseMeterKw, consumptionKw } = solar;
-  const { todayNetGridKwh, todayConsumedKwh, panelCount, activePanels, updatedAt } = solar;
-  const panels =
-    panelCount > 0
-      ? `${activePanels} of ${panelCount} panels producing`
-      : "No panels reporting yet";
-  return (
-    <>
-      <StatRow>
-        <Stat
-          label="Now"
-          value={productionKw === null ? "—" : formatKw(productionKw)}
-          tone="accent"
-        />
-        <Stat
-          label="Today"
-          value={todayKwh === null ? "—" : formatKwh(todayKwh)}
-          detail={todayKwh === null && "From tomorrow"}
-        />
-        <Stat label="All time" value={lifetimeKwh === null ? "—" : formatKwh(lifetimeKwh)} />
-      </StatRow>
-      {(houseMeterKw !== null || consumptionKw !== null) && (
-        <StatRow>
-          {houseMeterKw !== null && (
-            <Stat
-              label="Grid"
-              value={describeGrid(houseMeterKw)}
-              detail={todayNetGridKwh !== null && describeNetKwh(todayNetGridKwh)}
-            />
-          )}
-          {consumptionKw !== null && (
-            <Stat
-              label="Home using"
-              value={formatKw(consumptionKw)}
-              detail={todayConsumedKwh !== null && `${formatKwh(todayConsumedKwh)} today`}
-            />
-          )}
-        </StatRow>
-      )}
-      <Text color="muted" size={12.5}>
-        {updatedAt ? `${panels} · Updated ${formatTimeAgo(updatedAt)}` : panels}
-      </Text>
-    </>
-  );
-}
-
-function SolarCard() {
-  const [range, setRange] = useState<Range>(14);
+function NowCard() {
   const { data, error } = usePolling(getStatus, STATUS_REFRESH_MS);
-  const { data: recent, error: recentError } = usePolling(getHistory[14], HISTORY_REFRESH_MS);
-  const { data: ranged, error: rangedError } = usePolling(getHistory[range], HISTORY_REFRESH_MS);
-  const history = ranged ?? recent;
-
+  const { data: history, error: historyError } = usePolling(getHistory[14], HISTORY_REFRESH_MS);
   return (
-    <Card
-      icon={Sun}
-      title="Solar"
-      error={error ?? data?.error ?? recentError ?? rangedError}
-      action={data && <SolarBadge solar={data} />}
-    >
+    <Card icon={Sun} title="Right now" error={error ?? data?.error ?? historyError}>
       {data?.updatedAt ? (
-        <SolarStats solar={data} />
+        <>
+          <Reading
+            value={describeProduction(data)}
+            detail={data.online ? describeUse(data) : `Last seen ${formatWhen(data.updatedAt)}`}
+          />
+          <TodayStats {...data} />
+        </>
       ) : (
         !error && !data?.error && <CardSkeleton stats rows={2} />
       )}
-      {data?.updatedAt && data.arrays && data.arrays.length > 1 && (
-        <Subsection label="Arrays">
-          {data.arrays.map((array) => (
-            <ArrayRow key={array.id} array={array} />
-          ))}
-        </Subsection>
-      )}
-      {history && (
-        <Subsection>
-          <EnergyCurve samples={(recent ?? history).samples} />
-          <SegmentedControl<Range>
-            label="Daily totals range"
-            options={RANGES}
-            value={range}
-            onChange={setRange}
-          />
-          <View aria-busy={!ranged} style={{ opacity: ranged ? 1 : 0.5 }}>
-            <DailyTotals days={history.days} />
-          </View>
-        </Subsection>
+      {history && <EnergyCurve samples={history.samples} />}
+    </Card>
+  );
+}
+
+function DaysCard() {
+  const [range, setRange] = useState<Range>(14);
+  const { data: recent, error } = usePolling(getHistory[14], HISTORY_REFRESH_MS);
+  const { data: ranged, error: rangedError } = usePolling(getHistory[range], HISTORY_REFRESH_MS);
+  const history = ranged ?? recent;
+  return (
+    <Card icon={ChartColumn} title="Day by day" error={error ?? rangedError}>
+      <SegmentedControl<Range>
+        label="How many days"
+        options={RANGES}
+        value={range}
+        onChange={setRange}
+      />
+      {history ? (
+        <View aria-busy={!ranged} style={{ opacity: ranged ? 1 : 0.5 }}>
+          <DailyTotals days={history.days} />
+        </View>
+      ) : (
+        !error && <CardSkeleton rows={3} />
       )}
     </Card>
   );
 }
 
+function PanelDetails() {
+  const { data } = usePolling(getStatus, STATUS_REFRESH_MS);
+  return data?.updatedAt ? <PanelsCard solar={data} /> : null;
+}
+
 export default {
   icon: Sun,
-  section: "system",
-  cards: [SolarCard],
+  section: "solar",
+  cards: [NowCard, DaysCard, PanelDetails],
   home: { energy: HomeSolar },
 } satisfies PluginUi;
-
-const styles = StyleSheet.create({
-  array: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 12,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderWidth: Platform.OS === "ios" ? 0 : 1,
-    borderRadius: 7,
-  },
-  arrayText: { flex: 1, minWidth: 0, gap: 2 },
-});

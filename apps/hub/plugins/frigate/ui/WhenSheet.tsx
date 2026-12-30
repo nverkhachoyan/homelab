@@ -1,11 +1,10 @@
 import { Clock, Play } from "lucide-react-native";
 import { useState } from "react";
 import { StyleSheet, useWindowDimensions, View } from "react-native";
-import { Button, Text } from "../../../client/sdk";
+import { Button, Sheet, Text } from "../../../client/sdk";
 import type { RecordedDay } from "../types.js";
 import { Calendar } from "./Calendar";
 import { clockLabel, dayFrom, dayKey, longDayLabel } from "./history";
-import { MediaModal } from "./MediaModal";
 import { describeRecorded } from "./month";
 import type { Wish } from "./seek";
 import { TimePicker } from "./TimePicker";
@@ -41,7 +40,7 @@ export function WhenSheet({ time, recorded, cameraName, onChoose, onClose }: Whe
   };
   const isRow = width >= TWO_COLUMNS;
   return (
-    <MediaModal title="Choose a day" detail={cameraName} onClose={onClose}>
+    <Sheet title="Choose a day" detail={cameraName} onClose={onClose}>
       <View style={isRow ? styles.row : styles.column}>
         <View style={isRow && styles.half}>
           <Calendar value={key} today={today} recorded={recorded} onChange={setKey} />
@@ -76,7 +75,7 @@ export function WhenSheet({ time, recorded, cameraName, onChoose, onClose }: Whe
           </Button>
         </View>
       </View>
-    </MediaModal>
+    </Sheet>
   );
 }
 

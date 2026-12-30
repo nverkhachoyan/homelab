@@ -4,6 +4,7 @@ import { useAuth } from "../auth/AuthProvider";
 import { useOpenLink } from "../hooks/useOpenLink";
 import { useRefreshAll } from "../hooks/usePolling";
 import { useSections } from "../hooks/useSections";
+import { sectionHref } from "../sections";
 import { type ThemePreference, useTheme } from "../theme";
 
 const { Menu, MenuAction } = Stack.Toolbar;
@@ -16,7 +17,7 @@ const APPEARANCES = [
 
 export function HeaderMenu() {
   const { state } = useAuth();
-  const { status } = useSections();
+  const { status, sections } = useSections();
   const { preference, setPreference } = useTheme();
   const refreshAll = useRefreshAll();
   const openLink = useOpenLink();
@@ -46,6 +47,11 @@ export function HeaderMenu() {
             onPress={() => router.navigate("/account/admin")}
           >
             Family Access
+          </MenuAction>
+        )}
+        {sections.some(({ id }) => id === "media") && status && (
+          <MenuAction icon="play.tv" onPress={() => router.navigate(sectionHref("media"))}>
+            Media
           </MenuAction>
         )}
         {links.length > 0 && (

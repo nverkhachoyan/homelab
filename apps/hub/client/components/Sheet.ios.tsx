@@ -1,10 +1,12 @@
 import { X } from "lucide-react-native";
 import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Icon, metrics, Text, useTheme } from "../../../client/sdk";
-import type { MediaModalProps } from "./MediaModal";
+import { metrics, useTheme } from "../theme";
+import { Icon } from "./Icon";
+import type { SheetProps } from "./Sheet";
+import { Text } from "./Text";
 
-export function MediaModal({ title, detail, onClose, children }: MediaModalProps) {
+export function Sheet({ title, detail, onClose, children }: SheetProps) {
   const { colors, scheme } = useTheme();
   const insets = useSafeAreaInsets();
   return (
@@ -27,9 +29,11 @@ export function MediaModal({ title, detail, onClose, children }: MediaModalProps
             <Text role="heading" aria-level={2} size={16} weight="600" numberOfLines={1}>
               {title}
             </Text>
-            <Text color="muted" size={12.5} numberOfLines={1}>
-              {detail}
-            </Text>
+            {detail && (
+              <Text color="muted" size={12.5} numberOfLines={1}>
+                {detail}
+              </Text>
+            )}
           </View>
           <Pressable
             role="button"
