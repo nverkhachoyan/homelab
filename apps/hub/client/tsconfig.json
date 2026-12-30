@@ -14,7 +14,6 @@
       "expo-file-system": ["./node_modules/expo-file-system"],
       "expo-media-library": ["./node_modules/expo-media-library"],
       "expo-screen-orientation": ["./node_modules/expo-screen-orientation"],
-      "expo-secure-store": ["./node_modules/expo-secure-store"],
       "expo-sharing": ["./node_modules/expo-sharing"],
       "expo-video": ["./node_modules/expo-video"],
       "react-native-gesture-handler": ["./node_modules/react-native-gesture-handler"],

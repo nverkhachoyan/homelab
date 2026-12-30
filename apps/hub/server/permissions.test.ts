@@ -18,6 +18,7 @@ const plugins = [
   "proxmox-ve",
   "kubernetes",
   "notion-tasks",
+  "gate-lock",
 ];
 
 test("builds home-first defaults for family members", () => {
@@ -28,6 +29,8 @@ test("builds home-first defaults for family members", () => {
   assert.equal(defaults.plugins["proxmox-ve"], "none");
   assert.equal(defaults.plugins.kubernetes, "none");
   assert.equal(defaults.plugins["notion-tasks"], "none");
+  // It opens the gate, so an admin has to grant it.
+  assert.equal(defaults.plugins["gate-lock"], "none");
   assert.equal(defaults.showSystemSection, false);
   assert.equal(defaults.showActivity, true);
   assert.equal(defaults.allowSpeech, true);

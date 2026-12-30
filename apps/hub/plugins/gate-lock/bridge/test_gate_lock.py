@@ -104,6 +104,26 @@ class LockTest(unittest.IsolatedAsyncioTestCase):
         lock._find = mock.AsyncMock()
         return lock
 
+    async def test_finds_the_lock_with_the_relays_scanner(self):
+        ours = SimpleNamespace(address="aa")
+
+        class Scanner:
+            # Like the one that habluetooth puts in place, which ignores positional arguments.
+            def __init__(self, *_args, detection_callback=None, **_options):
+                self.on_signal = detection_callback
+
+            async def __aenter__(self):
+                for device in (SimpleNamespace(address="BB"), ours):
+                    if self.on_signal:
+                        self.on_signal(device, None)
+
+            async def __aexit__(self, *_error):
+                pass
+
+        lock = Lock(mock.Mock(lockMac="AA"), mock.Mock())
+        with mock.patch.object(gate_lock.bleak, "BleakScanner", Scanner):
+            self.assertIs(await asyncio.wait_for(lock._find(), 1), ours)
+
     async def test_unlocks_and_notices_that_it_locked_itself(self):
         client = FakeClient([])
         lock = self.make(client)
@@ -155,6 +175,36 @@ class LockTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(LockError):
             await lock.run(command("unlock", seconds=-1))
         self.assertNotIn("unlock", client.calls)
+
+
+class RelayTest(unittest.IsolatedAsyncioTestCase):
+    async def test_connects_again_when_the_relay_goes_silent(self):
+        calls, silent_for, connected = [], [99, 0], asyncio.Event()
+
+        class Connection:
+            def __init__(self, config):
+                calls.append(config["address"])
+
+            async def start(self):
+                calls.append("start")
+                if calls.count("start") == 2:
+                    connected.set()
+
+            async def stop(self):
+                calls.append("stop")
+
+        scanner = mock.Mock(time_since_last_detection=lambda: silent_for.pop(0))
+        manager = mock.Mock(async_setup=mock.AsyncMock())
+        manager.async_current_scanners.return_value = [scanner]
+        with (
+            mock.patch.object(gate_lock, "APIConnectionManager", Connection),
+            mock.patch.object(gate_lock.habluetooth, "BluetoothManager", return_value=manager),
+            mock.patch.object(gate_lock.transport, "establish_connection"),
+        ):
+            async with asyncio.timeout(2), gate_lock.bluetooth_relay("relay", "key"):
+                await connected.wait()
+                await asyncio.sleep(0)
+        self.assertEqual(calls, ["relay", "start", "stop"] * 2)
 
 
 @asynccontextmanager

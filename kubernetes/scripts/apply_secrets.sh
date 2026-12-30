@@ -42,7 +42,6 @@ require_env ENPHASE_TOKEN
 require_env BACKUP_TOKEN
 require_env PVE_HUB_TOKEN
 require_env GATE_LOCK_SECRET
-require_env GATE_LOCK_PASSCODE
 require_env NTFY_TOKEN
 require_env NTFY_ADMIN_HASH
 require_env POSTGRES_PASSWORD
@@ -90,7 +89,6 @@ apply_secret automation automation-secrets \
   --from-file=backup_token=<(printf '%s' "$BACKUP_TOKEN") \
   --from-file=pve_hub_token=<(printf '%s' "$PVE_HUB_TOKEN") \
   --from-file=gate_lock_secret=<(printf '%s' "$GATE_LOCK_SECRET") \
-  --from-file=gate_lock_passcode=<(printf '%s' "$GATE_LOCK_PASSCODE") \
   --from-file=ntfy_token=<(printf '%s' "$NTFY_TOKEN") \
   --from-file=ntfy_auth_users=<(printf 'admin:%s:admin' "$NTFY_ADMIN_HASH") \
   --from-file=ntfy_auth_tokens=<(printf 'admin:%s:hub' "$NTFY_TOKEN") \

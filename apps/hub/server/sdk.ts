@@ -4,7 +4,7 @@ export { type CachedFetcher, createCachedFetcher } from "./cache.js";
 export type { QueryResult, SqlExecutor } from "./db/client.js";
 export { errorMessage } from "./errors.js";
 export type { EventBus } from "./events.js";
-export { getAdmin, readBody } from "./http.js";
+export { getUser, readBody } from "./http.js";
 export { getLocalJson, HttpStatusError } from "./local-https.js";
 export type { Logger } from "./logger.js";
 export { defineTool, type McpTool } from "./mcp/rpc.js";

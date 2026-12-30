@@ -1,4 +1,7 @@
-"""Relays signed commands from the hub (MQTT) to a TTLock lock (Bluetooth)."""
+"""Relays signed commands from the hub (MQTT) to a TTLock lock (Bluetooth).
+
+The Bluetooth is this machine's own, or that of an ESP32 near the lock (see ../relay).
+"""
 
 import asyncio
 import hashlib
@@ -8,15 +11,18 @@ import logging
 import os
 import signal
 import time
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import aiomqtt
+import bleak
+import habluetooth
 import ttlock_ble.ble.transport as transport
-from bleak import BleakClient, BleakScanner
+from bleak_esphome import APIConnectionManager
 from ttlock_ble import TTLockClient, VirtualKey
 
 COMMAND_TOPIC = "gate-lock/command"
@@ -31,21 +37,30 @@ REFRESH_EVERY_S = 30 * 60
 STAY_CONNECTED_S = 30
 WATCH_EVERY_S = 2
 CONNECT_TIMEOUT_S = 25
+# An attempt through the relay sometimes gets stuck, while the next one works at once.
+RELAY_CONNECT_TIMEOUT_S = 10
+# It serves one program at a time. If another takes over, it goes silent without disconnecting.
+RELAY_SILENT_S = 30
+RELAY_CHECK_EVERY_S = 5
 ANSWER_TIMEOUT_S = 8
 
 log = logging.getLogger("gate-lock")
 
 
-async def _connect_once(_cls, device, _name, disconnected_callback=None, **_options):
+def _connect_once(timeout: float):
     """Replaces the library's connector, whose short attempts fail on this lock."""
-    client = BleakClient(
-        device, disconnected_callback=disconnected_callback, timeout=CONNECT_TIMEOUT_S
-    )
-    await client.connect()
-    return client
+
+    async def connect(_cls, device, _name, disconnected_callback=None, **_options):
+        client = bleak.BleakClient(
+            device, disconnected_callback=disconnected_callback, timeout=timeout
+        )
+        await client.connect()
+        return client
+
+    return connect
 
 
-transport.establish_connection = _connect_once
+transport.establish_connection = _connect_once(CONNECT_TIMEOUT_S)
 
 
 class RejectedError(Exception):
@@ -208,7 +223,9 @@ class Lock:
             if device.address.upper() == self._key.lockMac.upper() and not found.done():
                 found.set_result(device)
 
-        async with BleakScanner(on_signal, bluez={"filters": {"DuplicateData": True}}):
+        async with bleak.BleakScanner(
+            detection_callback=on_signal, bluez={"filters": {"DuplicateData": True}}
+        ):
             return await found
 
     async def _read(self) -> None:
@@ -297,6 +314,42 @@ class Bridge:
         self._publish(STATE_TOPIC, asdict(self._lock.state), retain=True)
 
 
+@asynccontextmanager
+async def bluetooth_relay(host: str, key: str) -> AsyncIterator[None]:
+    """Makes bleak use an ESP32's Bluetooth. Reconnects to it whenever it goes away."""
+    manager = habluetooth.BluetoothManager()
+    # Replaces bleak.BleakClient and bleak.BleakScanner.
+    await manager.async_setup()
+    transport.establish_connection = _connect_once(RELAY_CONNECT_TIMEOUT_S)
+
+    def is_silent() -> bool:
+        scanners = manager.async_current_scanners()
+        return any(item.time_since_last_detection() > RELAY_SILENT_S for item in scanners)
+
+    async def stay_connected() -> None:
+        while True:
+            connection = APIConnectionManager({"address": host, "noise_psk": key})
+            try:
+                await connection.start()
+                log.info("connected to the relay")
+                while not is_silent():
+                    await asyncio.sleep(RELAY_CHECK_EVERY_S)
+                log.warning("the relay went silent, connecting again")
+            finally:
+                try:
+                    await connection.stop()
+                except Exception as err:
+                    log.warning("disconnecting from the relay failed: %s", type(err).__name__)
+
+    task = asyncio.create_task(stay_connected())
+    try:
+        yield
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        manager.async_stop()
+
+
 def load_key(file: Path) -> VirtualKey:
     keys = json.loads(file.read_text())
     if len(keys) != 1:
@@ -318,7 +371,7 @@ async def serve() -> None:
     lock = Lock(key, lambda state: publish(STATE_TOPIC, asdict(state), retain=True))
     bridge = Bridge(lock, publish)
 
-    async def relay() -> None:
+    async def stay_online() -> None:
         while True:
             try:
                 async with aiomqtt.Client(
@@ -361,12 +414,15 @@ async def serve() -> None:
             except RejectedError as err:
                 log.warning("ignored a command: %s", err)
 
-    try:
-        async with asyncio.TaskGroup() as tasks:
-            tasks.create_task(relay())
-            tasks.create_task(bridge.run())
-    finally:
-        await lock.disconnect()
+    host = os.environ.get("GATE_LOCK_RELAY")
+    bluetooth = bluetooth_relay(host, os.environ["GATE_LOCK_RELAY_KEY"]) if host else nullcontext()
+    async with bluetooth:
+        try:
+            async with asyncio.TaskGroup() as tasks:
+                tasks.create_task(stay_online())
+                tasks.create_task(bridge.run())
+        finally:
+            await lock.disconnect()
 
 
 async def main() -> None:
@@ -383,4 +439,6 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     # It logs what the lock answers.
     logging.getLogger("ttlock_ble").setLevel(logging.WARNING)
+    # It warns about _connect_once, and about features that the relay does not need.
+    logging.getLogger("habluetooth").setLevel(logging.ERROR)
     asyncio.run(main())

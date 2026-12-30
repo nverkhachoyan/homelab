@@ -304,8 +304,9 @@ rm -r /tmp/matter-restore
 ### `gate_lock_bridge` (matter-pi)
 
 Run by `gate_lock.yml`. Runs the gate lock's Bluetooth bridge (`apps/hub/plugins/gate-lock/bridge`)
-on the Raspberry Pi. It needs `MQTT_HUB_PASSWORD`, `GATE_LOCK_SECRET` and `GATE_LOCK_KEY` in `.env`,
-and has to be within Bluetooth range of the lock. To see whether it is:
+on the Raspberry Pi. It needs `MQTT_HUB_PASSWORD`, `GATE_LOCK_SECRET`, `GATE_LOCK_KEY` and
+`GATE_RELAY_KEY` in `.env`, and reaches the lock through an ESP32 (`apps/hub/plugins/gate-lock/relay`).
+To see whether it does:
 
 ```sh
 ssh nverk@192.168.1.16 'journalctl -u gate-lock -n 20'

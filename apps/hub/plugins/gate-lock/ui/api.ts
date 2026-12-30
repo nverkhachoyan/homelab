@@ -7,4 +7,4 @@ const api = pluginApi(PLUGIN_ID);
 export const getStatus = () => api.get<LockStatus>("status");
 export const refresh = () => api.post<LockStatus>("refresh");
 export const lock = () => api.post<LockStatus>("lock");
-export const unlock = (passcode: string) => api.post<LockStatus>("unlock", { passcode });
+export const unlock = () => api.post<LockStatus>("unlock");
