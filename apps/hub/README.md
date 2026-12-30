@@ -69,8 +69,13 @@ pnpm dlx eas-cli build --profile preview --platform ios       # for registered d
 pnpm dlx eas-cli build --profile production --platform ios --auto-submit   # TestFlight
 ```
 
-`production` raises the build number by itself. Android needs a Firebase key in EAS before it can
-receive notifications.
+`production` raises the build number by itself.
+
+Android can receive notifications only with two files from the Firebase project, both kept out of git:
+
+- `google-services.json` for `me.nverk.hub`, saved in `client/` before `expo prebuild`. For a build on
+  EAS, upload it as the file variable `GOOGLE_SERVICES_JSON`.
+- The key of a service account, uploaded with `eas credentials -p android` as the FCM V1 key.
 
 ### Push notifications
 
