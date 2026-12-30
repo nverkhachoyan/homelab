@@ -10,6 +10,7 @@
       "!**/.venv",
       "!client/ios",
       "!client/android",
+      "!client/google-services.json",
       "!**/*.md"
     ]
   },
