@@ -13,6 +13,13 @@ Five-node Proxmox cluster (`zeus` `.11`, `poseidon` `.12`, `athena` `.13`, `hera
 
 ## Kubernetes (`k3s-server-01`)
 
+### Network policies
+`data`, `auth`, `automation` and `media` deny all ingress and egress by default, then allow named flows in each namespace's `networkpolicy.yaml`. The platform namespaces have no policies.
+- Add a rule with every new connection. The hub's LAN targets are listed by IP, so keep them in step with `hub.yaml`.
+- `media` pods reach each other, DNS and the public internet, not the LAN or other namespaces. Settings kept in the apps' own databases must use service names.
+- Mosquitto accepts the hub, the LAN and Tailscale.
+- Roll out for the first time one namespace at a time, checking each: `data`, `auth`, `media`, then `automation`.
+
 ### Platform (`kubernetes/platform/`)
 - **Cloudflared**: Wildcard tunnel `*.nverk.me` → `traefik.traefik.svc.cluster.local:80`.
 - **Traefik**: Ingress controller (rendered with Helm via `kubernetes/scripts/render-traefik.sh` because Kustomize's Helm plugin fails with Helm v4).
@@ -33,7 +40,7 @@ Real-Debrid-only streaming pipeline—no local torrenting or NFS:
 - All pods run on `k3s-server-01`; consumers mount `/mnt/debrid` read-only with `HostToContainer` propagation so remounts survive Decypharr restarts.
 
 ### Automation (`namespace: automation`)
-- **Mosquitto**: Authenticated MQTT broker (`mosquitto:1883` in-cluster, `NodePort 31883` at `192.168.1.21:31883` for Frigate).
+- **Mosquitto**: Authenticated MQTT broker (`mosquitto:1883` in-cluster, `NodePort 31883` at `192.168.1.21:31883` for Frigate). Topic ACLs limit the `frigate` user to `frigate/#`; `hub`, which the bridges also use, has every topic.
 - **`homelab-hub`** (`apps/hub`): Node 24 + TypeScript + Hono API (`ghcr.io/nverkhachoyan/homelab-hub`, auto-built via `.github/workflows/build-hub.yml`):
   - A small core loads plugins from `apps/hub/plugins/`. `kubernetes/workloads/automation/hub/hub.yaml` lists the enabled plugins and their settings; secrets come from `automation-secrets`. See `apps/hub/README.md`.
   - The dashboard is a universal Expo app (`apps/hub/client`, with each plugin's cards in `ui.tsx`). The image build exports it with `expo export --platform web` to `dist/web`, which Hono serves; the runtime image holds only the server's own dependencies. It replaced the former Vite dashboard.
@@ -52,7 +59,7 @@ Real-Debrid-only streaming pipeline—no local torrenting or NFS:
   - Trusts only the certificates in `kubernetes/workloads/automation/hub/device-certs.pem` for the router, PVS6, Enphase IQ Gateway, backup server, Proxmox VE cluster CA, and Frigate. Update that file when one of them changes.
   - Controls the blinds and bed light through the Matter server on `matter-pi`, without Alexa or the internet.
 - **`matter-pi`** (`192.168.1.16`, Raspberry Pi 4): Runs the Matter server outside the cluster, set up by `ansible/matter.yml`.
-  - The server has no login, so its firewall accepts port 5580 only from `k3s-server-01`. Every pod there shares that address.
+  - The server has no login, so its firewall accepts port 5580 only from `k3s-server-01`. Every pod there shares that address, so network policies keep the `data`, `auth` and `media` pods from reaching it.
   - Thread devices still connect through the Echo's Thread radio, so the Echo must stay on until the Pi has its own.
 - **`gate-lock`** (`apps/hub/plugins/gate-lock/bridge`, on `matter-pi`): Locks and unlocks the TTLock gate lock over Bluetooth, through an ESP32 near the gate (`192.168.1.17`), without TTLock's cloud. Set up by `ansible/gate_lock.yml`.
   - Topics: `gate-lock/command`, `gate-lock/result`, `gate-lock/state` (retained) and `gate-lock/bridge` (retained `online`/`offline`).

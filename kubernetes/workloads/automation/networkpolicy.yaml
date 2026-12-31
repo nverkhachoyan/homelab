@@ -1,0 +1,170 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mosquitto
+spec:
+  podSelector:
+    matchLabels:
+      app: mosquitto
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: hub
+        # NodePort 31883 clients keep their own address when the policy is checked:
+        # Frigate and the bridges on the LAN, or over Tailscale.
+        - ipBlock:
+            cidr: 192.168.1.0/24
+        - ipBlock:
+            cidr: 100.64.0.0/10
+      ports:
+        - { protocol: TCP, port: 1883 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: hub
+spec:
+  podSelector:
+    matchLabels:
+      app: hub
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - { protocol: TCP, port: 8080 }
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - { protocol: TCP, port: 5432 }
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: auth
+          podSelector:
+            matchLabels:
+              app: pocket-id
+      ports:
+        - { protocol: TCP, port: 1411 }
+    - to:
+        - podSelector:
+            matchLabels:
+              app: mosquitto
+      ports:
+        - { protocol: TCP, port: 1883 }
+    # Jellyfin, Jellyseerr, Radarr, Sonarr and Decypharr.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: media
+      ports:
+        - { protocol: TCP, port: 8096 }
+        - { protocol: TCP, port: 5055 }
+        - { protocol: TCP, port: 7878 }
+        - { protocol: TCP, port: 8989 }
+        - { protocol: TCP, port: 8282 }
+    # Kubernetes API. The policy sees the node address behind the service IP,
+    # so both are listed.
+    - to:
+        - ipBlock:
+            cidr: 192.168.1.21/32
+      ports:
+        - { protocol: TCP, port: 6443 }
+    - to:
+        - ipBlock:
+            cidr: 10.43.0.1/32
+      ports:
+        - { protocol: TCP, port: 443 }
+    # LAN devices. Keep in step with hub.yaml.
+    # UniFi Dream Router
+    - to:
+        - ipBlock:
+            cidr: 192.168.1.1/32
+      ports:
+        - { protocol: TCP, port: 443 }
+    # Proxmox VE API and NUT UPS on zeus
+    - to:
+        - ipBlock:
+            cidr: 192.168.1.11/32
+      ports:
+        - { protocol: TCP, port: 8006 }
+        - { protocol: TCP, port: 3493 }
+    # Proxmox Backup Server on athena
+    - to:
+        - ipBlock:
+            cidr: 192.168.1.13/32
+      ports:
+        - { protocol: TCP, port: 8007 }
+    # Matter server on matter-pi
+    - to:
+        - ipBlock:
+            cidr: 192.168.1.16/32
+      ports:
+        - { protocol: TCP, port: 5580 }
+    # Frigate
+    - to:
+        - ipBlock:
+            cidr: 192.168.1.22/32
+      ports:
+        - { protocol: TCP, port: 8971 }
+    # HomeKit thermostat
+    - to:
+        - ipBlock:
+            cidr: 192.168.1.183/32
+      ports:
+        - { protocol: TCP, port: 80 }
+    # Enphase IQ Gateway
+    - to:
+        - ipBlock:
+            cidr: 192.168.1.204/32
+      ports:
+        - { protocol: TCP, port: 443 }
+    # SunPower PVS6
+    - to:
+        - ipBlock:
+            cidr: 192.168.1.235/32
+      ports:
+        - { protocol: TCP, port: 443 }
+    # Public internet only: Expo push, Alexa, Notion, Real-Debrid and auth.nverk.me.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 100.64.0.0/10
+              - 169.254.0.0/16
+      ports:
+        - { protocol: TCP, port: 443 }
