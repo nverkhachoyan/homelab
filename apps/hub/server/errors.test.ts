@@ -152,4 +152,28 @@ test("createShutdownHandler runs stopServices after drain timeout and enforces h
   });
   await hardExited;
   assert.equal(hardExitCode, 1);
+
+  // 3. Rejecting stopServices() logs the error and exits with code 1.
+  const errors: string[] = [];
+  t.mock.method(console, "error", (line: string) => errors.push(String(line)));
+  let failExitCode: number | undefined;
+  const failExited = new Promise<void>((resolve) => {
+    const shutdown = createShutdownHandler({
+      server: { close: (cb) => cb() },
+      log: createLogger("test-shutdown"),
+      drainTimeoutMs: 50,
+      forceTimeoutMs: 200,
+      stopServices: async () => {
+        throw new Error("db close failed");
+      },
+      exit: (code) => {
+        failExitCode = code;
+        resolve();
+      },
+    });
+    shutdown("SIGTERM");
+  });
+  await failExited;
+  assert.equal(failExitCode, 1);
+  assert.ok(errors.some((line) => line.includes("db close failed")));
 });

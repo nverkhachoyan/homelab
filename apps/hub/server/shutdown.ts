@@ -1,3 +1,4 @@
+import { errorMessage } from "./errors.js";
 import type { Logger } from "./logger.js";
 
 export interface ShutdownServer {
@@ -16,8 +17,8 @@ export interface ShutdownOptions {
   forceTimeoutMs?: number;
 }
 
-const DEFAULT_DRAIN_TIMEOUT_MS = 8_000;
-const DEFAULT_FORCE_TIMEOUT_MS = 15_000;
+const DEFAULT_DRAIN_TIMEOUT_MS = 6_000;
+const DEFAULT_FORCE_TIMEOUT_MS = 22_000;
 
 /**
  * Coordinates graceful HTTP draining, service teardown/flushing, and a hard exit backstop.
@@ -27,10 +28,16 @@ export function createShutdownHandler(options: ShutdownOptions): (signal: string
   const drainTimeoutMs = options.drainTimeoutMs ?? DEFAULT_DRAIN_TIMEOUT_MS;
   const forceTimeoutMs = options.forceTimeoutMs ?? DEFAULT_FORCE_TIMEOUT_MS;
   let shuttingDown = false;
-  let stopPromise: Promise<void> | undefined;
+  let stopPromise: Promise<boolean> | undefined;
 
   const stopOnce = () => {
-    stopPromise ??= options.stopServices();
+    stopPromise ??= options
+      .stopServices()
+      .then(() => true)
+      .catch((err: unknown) => {
+        options.log.error(`error stopping services: ${errorMessage(err)}`);
+        return false;
+      });
     return stopPromise;
   };
 
@@ -64,7 +71,7 @@ export function createShutdownHandler(options: ShutdownOptions): (signal: string
 
     options.server.close(() => {
       clearTimeout(drainTimer);
-      void stopOnce().finally(() => finish(0));
+      void stopOnce().then((ok) => finish(ok ? 0 : 1));
     });
     options.server.closeIdleConnections?.();
   };

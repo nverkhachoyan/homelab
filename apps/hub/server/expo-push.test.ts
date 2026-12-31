@@ -406,4 +406,17 @@ test("retries transient Expo 5xx and 429 send failures without retrying 400 erro
   );
   await badReq.sink.send(REQUEST, () => true);
   assert.equal(badReqAttempts, 1);
+
+  // Malformed JSON on a 200 response must not be retried (would risk duplicate pushes).
+  let malformedAttempts = 0;
+  const malformed = setup(
+    [recipient("a")],
+    () => {
+      malformedAttempts += 1;
+      return new Response("not-json", { status: 200 });
+    },
+    { maxSendRetries: 2 },
+  );
+  await malformed.sink.send(REQUEST, () => true);
+  assert.equal(malformedAttempts, 1);
 });
