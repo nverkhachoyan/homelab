@@ -4,11 +4,12 @@ import { describeOil } from "./describe";
 import { useDiffuser } from "./useDiffuser";
 
 export function HomeScent() {
-  const { polled, data, isReachable, sprayLeftMs, busy, failure, send, ...scent } = useDiffuser();
+  const { polled, data, mode, isReachable, sprayLeftMs, busy, failure, send, ...scent } =
+    useDiffuser();
   const card = { polled, icon: Wind, title: "Scent", section: "devices" } as const;
   if (!data) return <HomeCard {...card} value={null} />;
 
-  const { diffuser, automation } = data;
+  const { diffuser, automation, warnings } = data;
   const failed = failure !== null && { detail: failure, detailColor: "err" as const };
   if (!isReachable) {
     const seen = diffuser.updatedAt && `Last seen ${formatWhen(diffuser.updatedAt)}`;
@@ -21,13 +22,14 @@ export function HomeScent() {
     );
   }
   const isSpraying = sprayLeftMs !== null;
+  const value = isSpraying ? "Spraying" : mode === "on" ? "On" : mode === "auto" ? "Auto" : "Off";
+  const detailProps = isSpraying
+    ? { detail: `${formatCountdown(sprayLeftMs)} left` }
+    : warnings.length > 0
+      ? { detail: "Check device settings", detailColor: "warn" as const }
+      : describeOil(diffuser);
   return (
-    <HomeCard
-      {...card}
-      value={isSpraying ? "Spraying" : diffuser.power ? "On" : "Off"}
-      {...(isSpraying ? { detail: `${formatCountdown(sprayLeftMs)} left` } : describeOil(diffuser))}
-      {...failed}
-    >
+    <HomeCard {...card} value={value} {...detailProps} {...failed}>
       {scent.canControl && (
         <Button
           loading={busy}

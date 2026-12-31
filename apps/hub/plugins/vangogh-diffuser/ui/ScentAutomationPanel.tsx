@@ -1,7 +1,18 @@
-import { type Polled, Select, Switch, Text, useCanControl, useChange } from "../../../client/sdk";
+import { useEffect, useState } from "react";
+import { StyleSheet, View } from "react-native";
+import {
+  Button,
+  type Polled,
+  Select,
+  Switch,
+  Text,
+  TextField,
+  useCanControl,
+  useChange,
+} from "../../../client/sdk";
 import type { DiffuserOverview, ScentAutomationConfig } from "../types.js";
 import { PLUGIN_ID, updateAutomation } from "./api";
-import { formatDuration } from "./describe";
+import { formatDuration, parseClockInput } from "./describe";
 
 const SPRAY_SECONDS = [30, 60, 120, 180, 300, 600, 900];
 const WAIT_MINUTES = [15, 30, 45, 60, 90, 120, 240];
@@ -47,12 +58,26 @@ export function ScentAutomationPanel({ polled, automation }: ScentAutomationPane
   const { busy, failure, run } = useChange();
   const canControl = useCanControl(PLUGIN_ID);
   const disabled = busy || !canControl;
+  const [startDraft, setStartDraft] = useState(automation.activeHoursStart);
+  const [endDraft, setEndDraft] = useState(automation.activeHoursEnd);
+
+  useEffect(() => {
+    setStartDraft(automation.activeHoursStart);
+    setEndDraft(automation.activeHoursEnd);
+  }, [automation.activeHoursStart, automation.activeHoursEnd]);
 
   const update = (patch: Partial<ScentAutomationConfig>) =>
     run(async () => {
       const saved = await updateAutomation(patch);
       polled.setData((prev) => prev && { ...prev, automation: saved });
+      await polled.refresh();
     }, "That didn't save. Try again.");
+
+  const parsedStart = parseClockInput(startDraft);
+  const parsedEnd = parseClockInput(endDraft);
+  const hoursDirty =
+    startDraft !== automation.activeHoursStart || endDraft !== automation.activeHoursEnd;
+  const hoursValid = parsedStart !== null && parsedEnd !== null;
 
   return (
     <>
@@ -78,6 +103,84 @@ export function ScentAutomationPanel({ polled, automation }: ScentAutomationPane
         disabled={disabled}
         onChange={(cooldownMinutes) => update({ cooldownMinutes })}
       />
+      <Switch
+        label="Stop if heating or cooling ends"
+        checked={automation.stopWhenHvacStops}
+        disabled={disabled}
+        onChange={(stopWhenHvacStops) => update({ stopWhenHvacStops })}
+      />
+      <Switch
+        label="Only spray during active hours"
+        checked={automation.activeHoursEnabled}
+        disabled={disabled}
+        onChange={(activeHoursEnabled) => update({ activeHoursEnabled })}
+      />
+      {automation.activeHoursEnabled && (
+        <View style={styles.hoursBlock}>
+          <View style={styles.hoursRow}>
+            <View style={styles.timeField}>
+              <Text color="muted" size={12}>
+                Start (24h)
+              </Text>
+              <TextField
+                label="Active hours start"
+                placeholder="07:00"
+                value={startDraft}
+                disabled={disabled}
+                invalid={parsedStart === null}
+                inputMode="numeric"
+                maxLength={5}
+                onChangeText={(text) => setStartDraft(text.replace(/[^\d:]/g, ""))}
+              />
+            </View>
+            <View style={styles.timeField}>
+              <Text color="muted" size={12}>
+                End (24h)
+              </Text>
+              <TextField
+                label="Active hours end"
+                placeholder="22:30"
+                value={endDraft}
+                disabled={disabled}
+                invalid={parsedEnd === null}
+                inputMode="numeric"
+                maxLength={5}
+                onChangeText={(text) => setEndDraft(text.replace(/[^\d:]/g, ""))}
+              />
+            </View>
+          </View>
+          {hoursDirty && (
+            <View style={styles.actions}>
+              <Button
+                variant="primary"
+                size="sm"
+                loading={busy}
+                disabled={disabled || !hoursValid}
+                onPress={() => {
+                  if (parsedStart && parsedEnd) {
+                    void update({ activeHoursStart: parsedStart, activeHoursEnd: parsedEnd });
+                  }
+                }}
+              >
+                Save hours
+              </Button>
+              <Button
+                size="sm"
+                disabled={disabled}
+                onPress={() => {
+                  setStartDraft(automation.activeHoursStart);
+                  setEndDraft(automation.activeHoursEnd);
+                }}
+              >
+                Cancel
+              </Button>
+            </View>
+          )}
+          <Text color="muted" size={12}>
+            Manual sprays still work anytime outside these hours.
+          </Text>
+        </View>
+      )}
       {failure && (
         <Text color="err" size={12.5}>
           {failure}
@@ -86,3 +189,10 @@ export function ScentAutomationPanel({ polled, automation }: ScentAutomationPane
     </>
   );
 }
+
+const styles = StyleSheet.create({
+  hoursBlock: { gap: 8 },
+  hoursRow: { flexDirection: "row", gap: 10 },
+  timeField: { flex: 1, gap: 4 },
+  actions: { flexDirection: "row", gap: 8 },
+});

@@ -1,7 +1,8 @@
 import { Wind } from "lucide-react-native";
 import { Card, CardSkeleton, type PluginUi, SheetRow } from "../../client/sdk";
+import { DeviceSettingsPanel } from "./ui/DeviceSettingsPanel";
 import { DiffuserPanel } from "./ui/DiffuserPanel";
-import { describeAutomation } from "./ui/describe";
+import { describeAutomation, describeDeviceSettings } from "./ui/describe";
 import { HomeScent } from "./ui/HomeScent";
 import { ScentAutomationPanel } from "./ui/ScentAutomationPanel";
 import { useDiffuser } from "./ui/useDiffuser";
@@ -16,6 +17,9 @@ function DiffuserCard() {
           <DiffuserPanel control={control} data={data} />
           <SheetRow title="Automatic scent" value={describeAutomation(data.automation)}>
             <ScentAutomationPanel polled={control.polled} automation={data.automation} />
+          </SheetRow>
+          <SheetRow title="Device settings" value={describeDeviceSettings(data.diffuser)}>
+            <DeviceSettingsPanel control={control} diffuser={data.diffuser} />
           </SheetRow>
         </>
       ) : (

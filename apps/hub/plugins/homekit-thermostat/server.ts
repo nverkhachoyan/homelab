@@ -82,6 +82,7 @@ export default definePlugin({
       log,
       createClient: () => createHapClient(settings, pairing),
       onHvacStarted: (action) => events.emit("hvac-started", { action }),
+      onHvacStopped: (action) => events.emit("hvac-stopped", { action }),
       onChange: invalidate,
     });
     every(REFRESH_INTERVAL_MS, () => thermostat.refresh());

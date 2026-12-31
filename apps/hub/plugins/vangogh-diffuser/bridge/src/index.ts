@@ -6,7 +6,7 @@ import type { DiffuserAction, DiffuserCommandRequest, DiffuserState } from "./me
 import type { VangoghState } from "./protocol.js";
 import { VangoghBleClient } from "./vangogh.js";
 
-const ACTIONS: readonly DiffuserAction[] = ["on", "off", "burst", "refresh"];
+const ACTIONS: readonly DiffuserAction[] = ["on", "off", "burst", "refresh", "configure"];
 const SHUTDOWN_OFF_TIMEOUT_MS = 20_000;
 
 const ble = new VangoghBleClient(config.diffuserMac);
@@ -16,7 +16,12 @@ let state: Omit<DiffuserState, "burstActive" | "burstEndsAt"> = {
   name: "Vangogh 2.0",
   power: null,
   fan: null,
+  childLock: null,
   oilPercent: null,
+  deviceMode: null,
+  grade: null,
+  grades: [],
+  schedules: [],
   bridgeHost: config.bridgeHost,
 };
 
@@ -50,7 +55,12 @@ function recordReading(reading: VangoghState): void {
     name: reading.name || state.name,
     power: reading.power ?? state.power,
     fan: reading.fan ?? state.fan,
+    childLock: reading.childLock ?? state.childLock,
     oilPercent: reading.oilPercent ?? state.oilPercent,
+    deviceMode: reading.deviceMode ?? state.deviceMode,
+    grade: reading.grade ?? state.grade,
+    grades: reading.grades.length > 0 ? reading.grades : state.grades,
+    schedules: reading.deviceMode !== null ? reading.schedules : state.schedules,
     pcbaVersion: reading.pcbaVersion ?? state.pcbaVersion,
     firmwareVersion: reading.firmwareVersion ?? state.firmwareVersion,
     updatedAt: new Date().toISOString(),
@@ -69,7 +79,9 @@ function publishState(): void {
 
 async function readStatus(): Promise<void> {
   recordReading(await ble.queryStatus());
-  console.log(`[ble-bridge] status: power=${state.power} oil=${state.oilPercent}%`);
+  console.log(
+    `[ble-bridge] status: power=${state.power} mode=${state.deviceMode} grade=${state.grade} oil=${state.oilPercent}%`,
+  );
 }
 
 async function refreshStatus(): Promise<void> {
@@ -83,7 +95,7 @@ async function refreshStatus(): Promise<void> {
   publishState();
 }
 
-function execute(command: DiffuserCommandRequest): Promise<void> {
+async function execute(command: DiffuserCommandRequest): Promise<void> {
   switch (command.action) {
     case "refresh":
       return readStatus();
@@ -92,6 +104,11 @@ function execute(command: DiffuserCommandRequest): Promise<void> {
     case "on":
     case "off":
       return burst.setContinuousPower(command.action === "on");
+    case "configure": {
+      if (!command.settings) throw new Error("Missing diffuser settings");
+      recordReading(await ble.configure(command.settings));
+      return;
+    }
   }
 }
 

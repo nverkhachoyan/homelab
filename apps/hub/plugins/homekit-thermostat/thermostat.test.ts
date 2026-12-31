@@ -12,6 +12,7 @@ function setup() {
   const values: Record<number, number> = { 1: 0, 2: 1, 3: 22, 4: 22 };
   const listeners = new Map<string, (...args: unknown[]) => void>();
   const started: string[] = [];
+  const stopped: string[] = [];
   let connections = 0;
   let isReachable = true;
   let time = 0;
@@ -48,6 +49,7 @@ function setup() {
       return client;
     },
     onHvacStarted: (action) => void started.push(action),
+    onHvacStopped: (action) => void stopped.push(action),
     offlineGraceMs: 1_000,
     now: () => time,
   });
@@ -56,6 +58,7 @@ function setup() {
   return {
     thermostat,
     started,
+    stopped,
     push,
     advance: (ms: number) => {
       time += ms;
@@ -67,14 +70,17 @@ function setup() {
   };
 }
 
-test("announces heating only when it starts after the first reading", async () => {
-  const { thermostat, started, push } = setup();
+test("announces heating start and stop transitions after the first reading", async () => {
+  const { thermostat, started, stopped, push } = setup();
   await thermostat.refresh();
   assert.equal(thermostat.getStatus().currentTempF, 72);
   assert.deepEqual(started, []);
   push(IDS.action, 1);
   push(IDS.action, 1);
+  push(IDS.action, 0);
+  push(IDS.action, 0);
   assert.deepEqual(started, ["heating"]);
+  assert.deepEqual(stopped, ["heating"]);
   thermostat.stop();
 });
 

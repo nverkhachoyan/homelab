@@ -4,7 +4,7 @@ import {
   type Logger,
   type MqttClient,
 } from "../../server/sdk.js";
-import { findSkipReason, type ScentAutomation } from "./scent-automation.js";
+import { findDeviceWarnings, findSkipReason, type ScentAutomation } from "./scent-automation.js";
 import type {
   DiffuserCommandRequest,
   DiffuserCommandResult,
@@ -41,6 +41,7 @@ export class Diffuser {
   private state: DiffuserState;
   private bridgeOnline = false;
   private burstPending = false;
+  private autoBurstActive = false;
   private readonly pendingCommands = new Map<string, PendingCommand>();
 
   constructor(private readonly options: DiffuserOptions) {
@@ -49,7 +50,12 @@ export class Diffuser {
       name: options.name,
       power: null,
       fan: null,
+      childLock: null,
       oilPercent: null,
+      deviceMode: null,
+      grade: null,
+      grades: [],
+      schedules: [],
       burstActive: false,
       burstEndsAt: null,
     };
@@ -71,6 +77,10 @@ export class Diffuser {
     };
   }
 
+  getWarnings(now?: Date): string[] {
+    return findDeviceWarnings(this.getStatus(), this.options.automation.get(), now);
+  }
+
   getAlerts(): string[] {
     const { bridgeOnline, isLowOnOil, oilPercent } = this.getStatus();
     return [
@@ -84,6 +94,9 @@ export class Diffuser {
   sendCommand(command: DiffuserCommandRequest): string {
     if (!this.bridgeOnline) {
       throw new Error("The BLE bridge is offline");
+    }
+    if (command.action === "on" || command.action === "off" || command.action === "burst") {
+      this.autoBurstActive = false;
     }
     const id = command.id ?? crypto.randomUUID();
     this.options.mqtt.publish(COMMAND_TOPIC, { ...command, id });
@@ -108,6 +121,7 @@ export class Diffuser {
     this.burstPending = true;
     try {
       await this.runCommand({ action: "burst", durationSeconds: burstSeconds });
+      this.autoBurstActive = true;
       this.options.automation.recordTrigger(`HVAC ${action} (${burstSeconds}s burst)`);
       this.options.onChange?.();
       this.options.recordActivity?.({
@@ -121,6 +135,34 @@ export class Diffuser {
       this.options.log.error(`HVAC scent burst failed: ${errorMessage(err)}`);
     } finally {
       this.burstPending = false;
+    }
+  }
+
+  async handleHvacStopped(action: "heating" | "cooling"): Promise<void> {
+    const automation = this.options.automation.get();
+    if (!automation.stopWhenHvacStops || !this.autoBurstActive || !this.bridgeOnline) {
+      return;
+    }
+    if (!this.state.burstActive && !this.burstPending) {
+      this.autoBurstActive = false;
+      return;
+    }
+
+    this.autoBurstActive = false;
+    try {
+      await this.runCommand({ action: "off" });
+      this.options.onChange?.();
+      this.options.recordActivity?.({
+        category: "home",
+        title: "Scent stopped early",
+        detail: `Because ${action} ended`,
+        tone: "muted",
+      });
+      this.options.log.info(`stopped scent burst early because HVAC ${action} ended`);
+    } catch (err) {
+      this.options.log.error(
+        `failed stopping scent burst after HVAC ${action}: ${errorMessage(err)}`,
+      );
     }
   }
 
@@ -152,6 +194,9 @@ export class Diffuser {
       return;
     }
     this.state = { ...this.state, ...incoming, error: incoming.error };
+    if (incoming.burstActive === false) {
+      this.autoBurstActive = false;
+    }
     if (incoming.lastCommand) this.settleCommand(incoming.lastCommand);
     this.options.onChange?.();
   }

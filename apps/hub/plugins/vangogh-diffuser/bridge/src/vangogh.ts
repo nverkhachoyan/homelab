@@ -1,14 +1,9 @@
 import { createRequire } from "node:module";
 import { type Adapter, createBluetooth } from "node-ble";
-
-const require = createRequire(import.meta.url);
-const buildTypedValue = require("node-ble/src/buildTypedValue") as (
-  type: string,
-  value: unknown,
-) => unknown;
-
+import type { DiffuserSettingsPatch } from "./messages.js";
 import {
   buildPowerPayload,
+  buildSettingsPayload,
   buildStatusQueryPayload,
   framePayload,
   LOCAL_NOTIFY_UUID,
@@ -17,6 +12,12 @@ import {
   parseTlvPayload,
   type VangoghState,
 } from "./protocol.js";
+
+const require = createRequire(import.meta.url);
+const buildTypedValue = require("node-ble/src/buildTypedValue") as (
+  type: string,
+  value: unknown,
+) => unknown;
 
 const ATTEMPT_TIMEOUT_MS = 40_000;
 
@@ -31,6 +32,8 @@ function withTimeout<T>(work: Promise<T>, ms: number, label: string): Promise<T>
   });
   return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
 }
+
+type ExchangeFn = (payload: Buffer, expectNotify?: boolean) => Promise<VangoghState>;
 
 export class VangoghBleClient {
   private destroyFn?: () => void;
@@ -56,17 +59,41 @@ export class VangoghBleClient {
 
   async queryStatus(): Promise<VangoghState> {
     return this.enqueue(() =>
-      this.withRetries("queryStatus", () => this.sendAndRead(buildStatusQueryPayload())),
+      this.withRetries("queryStatus", () =>
+        this.withSession((exchange) => exchange(buildStatusQueryPayload(), true)),
+      ),
     );
   }
 
   async setPower(on: boolean): Promise<VangoghState> {
     return this.enqueue(() =>
-      this.withRetries(`setPower(${on ? "on" : "off"})`, async () => {
-        const state = await this.sendAndRead(buildPowerPayload(on), false);
-        if (state.power === null) state.power = on;
-        return state;
-      }),
+      this.withRetries(`setPower(${on ? "on" : "off"})`, () =>
+        this.withSession(async (exchange) => {
+          const state = await exchange(buildPowerPayload(on), false);
+          if (state.power === null) state.power = on;
+          return state;
+        }),
+      ),
+    );
+  }
+
+  async configure(patch: DiffuserSettingsPatch): Promise<VangoghState> {
+    return this.enqueue(() =>
+      this.withRetries("configure", () =>
+        this.withSession(async (exchange) => {
+          const needsCurrent =
+            patch.deviceMode !== undefined ||
+            patch.grade !== undefined ||
+            patch.schedules !== undefined;
+          const current = needsCurrent
+            ? await exchange(buildStatusQueryPayload(), true)
+            : undefined;
+          const payload = buildSettingsPayload(patch, current);
+          await exchange(payload, false);
+          await sleep(300);
+          return exchange(buildStatusQueryPayload(), true);
+        }),
+      ),
     );
   }
 
@@ -94,7 +121,7 @@ export class VangoghBleClient {
     throw lastErr;
   }
 
-  private async sendAndRead(payload: Buffer, expectNotify = true): Promise<VangoghState> {
+  private async withSession<T>(fn: (exchange: ExchangeFn) => Promise<T>): Promise<T> {
     const adapter = await this.ensureAdapter();
     // node-ble refuses to start discovery while another D-Bus client is scanning, and that
     // client's scan may not include LE. Calling BlueZ directly registers our own LE session.
@@ -149,50 +176,55 @@ export class VangoghBleClient {
       notifyChar = await svc.getCharacteristic(LOCAL_NOTIFY_UUID);
       const writeChar = await svc.getCharacteristic(LOCAL_WRITE_UUID);
 
-      const chunks: Buffer[] = [];
-      let resolveDone!: () => void;
-      let rejectDone!: (err: Error) => void;
-      const done = new Promise<void>((res, rej) => {
-        resolveDone = res;
-        rejectDone = rej;
-      });
-
-      const timer = setTimeout(
-        () => {
-          if (chunks.length > 0 || !expectNotify) {
-            resolveDone();
-          } else {
-            rejectDone(new Error("Timed out waiting for diffuser BLE response"));
-          }
-        },
-        expectNotify ? 6000 : 2500,
-      );
-
-      const onChanged = (buf: Buffer) => {
-        if (buf.length >= 2) {
-          chunks.push(buf.subarray(2));
-        }
-        if (buf.length < 20) {
-          clearTimeout(timer);
-          resolveDone();
-        }
-      };
-
-      notifyChar.on("valuechanged", onChanged);
       await notifyChar.startNotifications();
       await sleep(150);
 
-      for (const frame of framePayload(payload)) {
-        await writeChar.writeValue(frame, { type: "request" });
-        await sleep(80);
-      }
+      const exchange: ExchangeFn = async (payload, expectNotify = true) => {
+        const chunks: Buffer[] = [];
+        let resolveDone!: () => void;
+        let rejectDone!: (err: Error) => void;
+        const done = new Promise<void>((res, rej) => {
+          resolveDone = res;
+          rejectDone = rej;
+        });
 
-      await done;
-      notifyChar.off("valuechanged", onChanged);
-      await notifyChar.stopNotifications().catch(() => {});
+        const timer = setTimeout(
+          () => {
+            if (chunks.length > 0 || !expectNotify) {
+              resolveDone();
+            } else {
+              rejectDone(new Error("Timed out waiting for diffuser BLE response"));
+            }
+          },
+          expectNotify ? 6000 : 2000,
+        );
 
-      const merged = Buffer.concat(chunks);
-      return parseTlvPayload(merged);
+        const onChanged = (buf: Buffer) => {
+          if (buf.length >= 2) {
+            chunks.push(buf.subarray(2));
+          }
+          if (buf.length < 20) {
+            clearTimeout(timer);
+            resolveDone();
+          }
+        };
+
+        notifyChar?.on("valuechanged", onChanged);
+        try {
+          for (const frame of framePayload(payload)) {
+            await writeChar.writeValue(frame, { type: "request" });
+            await sleep(80);
+          }
+          await done;
+        } finally {
+          clearTimeout(timer);
+          notifyChar?.off("valuechanged", onChanged);
+        }
+
+        return parseTlvPayload(Buffer.concat(chunks));
+      };
+
+      return await fn(exchange);
     } finally {
       await notifyChar?.stopNotifications().catch(() => {});
       await device.disconnect().catch(() => {});

@@ -5,6 +5,7 @@ const log = createLogger("events");
 
 export interface HubEvents {
   "hvac-started": { action: "heating" | "cooling" };
+  "hvac-stopped": { action: "heating" | "cooling" };
   /** Something on a dashboard topic changed, so open pages should fetch it again. */
   invalidate: { topic: string };
   /** The hub is stopping, so long-lived connections should end. */

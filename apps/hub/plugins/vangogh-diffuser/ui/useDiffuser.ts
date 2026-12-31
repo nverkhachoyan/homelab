@@ -1,18 +1,26 @@
 import { useEffect } from "react";
 import { useCanControl, useChange, useIsConnected, useNow, usePolling } from "../../../client/sdk";
-import type { DiffuserAction, DiffuserOverview } from "../types.js";
-import { getOverview, PLUGIN_ID, sendCommand } from "./api";
+import type {
+  DiffuserAction,
+  DiffuserOverview,
+  DiffuserSettingsPatch,
+  ScentAutomationConfig,
+} from "../types.js";
+import { getOverview, PLUGIN_ID, sendCommand, updateAutomation } from "./api";
 
 const REFRESH_MS = 60_000;
 const END_GRACE_MS = 2_000;
 const CONFIRM_POLL_MS = 2_000;
 const CONFIRM_TIMEOUT_MS = 150_000;
 
+export type ScentUiMode = "off" | "auto" | "on";
+
 const FAILURES: Record<DiffuserAction, string> = {
   on: "It didn't turn on",
   off: "It didn't turn off",
   burst: "It didn't spray",
   refresh: "No answer",
+  configure: "Settings didn't save",
 };
 
 /** Waits until the diffuser itself says that it has done it. */
@@ -50,6 +58,7 @@ export function useDiffuser() {
     return () => clearTimeout(timer);
   }, [sprayEndsAt, refresh]);
   const isReachable = Boolean(diffuser?.bridgeOnline && diffuser.online);
+  const sprayLeftMs = sprayEndsAt === null || !isReachable ? null : Math.max(0, sprayEndsAt - now);
 
   const send = (action: DiffuserAction) =>
     run(async () => {
@@ -58,17 +67,66 @@ export function useDiffuser() {
       await confirm(id, refresh);
     }, FAILURES[action]);
 
+  const configure = (settings: DiffuserSettingsPatch, onSaved?: () => void) =>
+    run(async () => {
+      const { id } = await sendCommand({ action: "configure", settings });
+      await confirm(id, refresh);
+      onSaved?.();
+    }, FAILURES.configure);
+
+  const saveAutomation = (patch: Partial<ScentAutomationConfig>) =>
+    run(async () => {
+      const saved = await updateAutomation(patch);
+      polled.setData((prev) => prev && { ...prev, automation: saved });
+      await refresh();
+    }, "That didn't save. Try again.");
+
+  const setMode = (next: ScentUiMode) =>
+    run(async () => {
+      if (next === "on") {
+        const { id } = await sendCommand({ action: "on" });
+        await confirm(id, refresh);
+        return;
+      }
+      const wantAuto = next === "auto";
+      if (data && data.automation.enabled !== wantAuto) {
+        const saved = await updateAutomation({ enabled: wantAuto });
+        polled.setData((prev) => prev && { ...prev, automation: saved });
+      }
+      const shouldTurnOff =
+        next === "off"
+          ? diffuser?.power === true || diffuser?.burstActive === true
+          : diffuser?.power === true && diffuser?.burstActive !== true;
+      if (shouldTurnOff) {
+        const { id } = await sendCommand({ action: "off" });
+        await confirm(id, refresh);
+      } else {
+        await refresh();
+      }
+    }, "That didn't save. Try again.");
+
+  const mode: ScentUiMode =
+    diffuser?.power === true && sprayLeftMs === null
+      ? "on"
+      : data?.automation.enabled
+        ? "auto"
+        : "off";
+
   return {
     polled,
     data,
+    mode,
     isReachable,
     /** How much longer it sprays, or null if it does not. */
-    sprayLeftMs: sprayEndsAt === null || !isReachable ? null : Math.max(0, sprayEndsAt - now),
+    sprayLeftMs,
     canControl,
     isConnected,
     busy,
     failure,
     send,
+    configure,
+    saveAutomation,
+    setMode,
     /** Asks the diffuser itself where that is possible, and otherwise only the hub. */
     tryAgain: () => (diffuser?.bridgeOnline && canControl ? send("refresh") : void refresh()),
   };

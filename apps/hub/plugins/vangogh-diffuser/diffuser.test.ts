@@ -31,11 +31,58 @@ test("the cooldown starts only after the bridge confirms the burst", async () =>
   const trigger = diffuser.handleHvacStarted("heating");
   assert.equal(sent.length, 1);
   assert.equal(automation.get().lastTriggeredAt, null);
-  setState({ online: true, lastCommand: { id: sent[0].id, action: "burst", ok: true } });
+  setState({
+    online: true,
+    burstActive: true,
+    lastCommand: { id: sent[0].id, action: "burst", ok: true },
+  });
   await trigger;
   assert.notEqual(automation.get().lastTriggeredAt, null);
   await diffuser.handleHvacStarted("heating");
   assert.equal(sent.length, 1);
+});
+
+test("stops an auto-triggered burst early when HVAC stops if enabled", async () => {
+  const { diffuser, sent, setBridge, setState } = setup();
+  setBridge("online");
+  const trigger = diffuser.handleHvacStarted("heating");
+  setState({
+    online: true,
+    burstActive: true,
+    lastCommand: { id: sent[0].id, action: "burst", ok: true },
+  });
+  await trigger;
+
+  const stop = diffuser.handleHvacStopped("heating");
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].action, "off");
+  setState({
+    online: true,
+    burstActive: false,
+    power: false,
+    lastCommand: { id: sent[1].id, action: "off", ok: true },
+  });
+  await stop;
+});
+
+test("does not stop a manual burst or stop when stopWhenHvacStops is disabled", async () => {
+  const { diffuser, automation, sent, setBridge, setState } = setup();
+  setBridge("online");
+  diffuser.sendCommand({ action: "burst", durationSeconds: 180 });
+  setState({ online: true, burstActive: true });
+  await diffuser.handleHvacStopped("heating");
+  assert.equal(sent.length, 1);
+
+  automation.update({ stopWhenHvacStops: false });
+  const trigger = diffuser.handleHvacStarted("cooling");
+  setState({
+    online: true,
+    burstActive: true,
+    lastCommand: { id: sent[1].id, action: "burst", ok: true },
+  });
+  await trigger;
+  await diffuser.handleHvacStopped("cooling");
+  assert.equal(sent.length, 2);
 });
 
 test("a failed burst does not start the cooldown", async () => {

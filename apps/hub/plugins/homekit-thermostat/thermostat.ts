@@ -36,6 +36,7 @@ interface ThermostatOptions {
   log: Logger;
   createClient(): HapClient;
   onHvacStarted(action: "heating" | "cooling"): void;
+  onHvacStopped?(action: "heating" | "cooling"): void;
   /** Called when the status changes in more than the time it was read. */
   onChange?(): void;
   offlineGraceMs?: number;
@@ -215,6 +216,8 @@ export class Thermostat {
     this.options.history.record(previous, this.status);
     if (previous.action === "idle" && this.status.action !== "idle") {
       this.options.onHvacStarted(this.status.action);
+    } else if (previous.action !== "idle" && this.status.action === "idle") {
+      this.options.onHvacStopped?.(previous.action);
     }
   }
 }
