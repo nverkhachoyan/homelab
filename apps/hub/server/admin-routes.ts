@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AuthStore } from "./db/auth-store.js";
-import { readBody } from "./http.js";
+import { readBody, upstream } from "./http.js";
 import {
   DEFAULT_ROLE_ID,
   memberPermissionsSchema,
@@ -82,14 +82,21 @@ export function createAdminRoutes({
     return c.json({ role, roles: permissions.getRoles() });
   });
 
-  app.delete("/roles/:id", (c) => {
+  app.delete("/roles/:id", async (c) => {
     const roleId = c.req.param("id");
     if (roleId === DEFAULT_ROLE_ID) {
       return c.json({ error: "the default role cannot be deleted" }, 400);
     }
-    if (!permissions.deleteRole(roleId)) {
+    if (!permissions.hasRole(roleId)) {
       return c.json({ error: "role not found" }, 404);
     }
+    if (authStore) {
+      const users = await authStore.listUsers();
+      if (users.some((user) => !user.disabledAt && user.groups.includes(roleId))) {
+        return c.json({ error: "role is still assigned to active users" }, 409);
+      }
+    }
+    permissions.deleteRole(roleId);
     return c.json({ ok: true, roles: permissions.getRoles() });
   });
 
@@ -97,7 +104,7 @@ export function createAdminRoutes({
     if (!syncPocketIdGroups) {
       return c.json({ error: "Pocket ID API sync is not configured" }, 404);
     }
-    await syncPocketIdGroups();
+    await upstream(() => syncPocketIdGroups());
     return c.json(await buildOverview());
   });
 
@@ -117,6 +124,13 @@ export function createAdminRoutes({
       return c.json({ error: "plugin not found" }, 404);
     }
     const update = await readBody(c, updatePluginAccessSchema);
+    if (authStore && update.users) {
+      for (const userId of Object.keys(update.users)) {
+        if (!(await authStore.userExists(userId))) {
+          return c.json({ error: "user not found" }, 404);
+        }
+      }
+    }
     permissions.setPluginAccess(pluginId, update);
     return c.json({
       roles: permissions.getRoles(),
@@ -127,6 +141,9 @@ export function createAdminRoutes({
 
   app.put("/users/:id/overrides", async (c) => {
     const targetId = c.req.param("id");
+    if (authStore && !(await authStore.userExists(targetId))) {
+      return c.json({ error: "user not found" }, 404);
+    }
     const { overrides } = await readBody(c, updateUserOverridesSchema);
     const saved = permissions.setUserOverrides(targetId, overrides);
     return c.json({

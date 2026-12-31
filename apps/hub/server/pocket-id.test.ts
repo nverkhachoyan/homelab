@@ -61,5 +61,78 @@ test("syncPocketId paginates Pocket ID v3 admin endpoints, excludes adminGroup, 
     groups: ["guests"],
     role: "member",
   });
+  assert.equal(result.complete, true);
   assert.ok(seen.every((url) => url.startsWith("http://pocket-id.auth.svc:1411/")));
+});
+
+test("syncPocketId parses disabled users and flags truncated user lists", async () => {
+  const fetchImpl: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("/api/admin/user-groups")) {
+      return Response.json({ data: [], pagination: { totalPages: 1 } });
+    }
+    if (url.includes("/api/admin/users")) {
+      return Response.json({
+        data: [{ id: "sub-1", disabled: true, userGroups: [{ name: "family" }] }],
+        pagination: { totalPages: 25 },
+      });
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const result = await syncPocketId(
+    {
+      issuer: "https://auth.example.com",
+      apiKey: "pk-key",
+      adminGroup: "admin",
+    },
+    fetchImpl,
+  );
+  assert.equal(result.complete, false);
+  assert.deepEqual(result.userMemberships.get("sub-1"), {
+    groups: ["family"],
+    role: "member",
+    disabled: true,
+  });
+
+  // Missing pagination metadata or empty intermediate pages must also be treated as incomplete.
+  const noPagination = await syncPocketId(
+    { issuer: "https://auth.example.com", apiKey: "pk-key", adminGroup: "admin" },
+    async (input) => {
+      const url = String(input);
+      if (url.includes("user-groups"))
+        return Response.json({ data: [], pagination: { totalPages: 1 } });
+      return Response.json({ data: [{ id: "sub-1", userGroups: [] }] });
+    },
+  );
+  assert.equal(noPagination.complete, false);
+  assert.ok(Date.now() - noPagination.fetchedAt.getTime() >= 55_000);
+
+  const missingTotalPages = await syncPocketId(
+    { issuer: "https://auth.example.com", apiKey: "pk-key", adminGroup: "admin" },
+    async (input) => {
+      const url = String(input);
+      if (url.includes("user-groups"))
+        return Response.json({ data: [], pagination: { totalPages: 1 } });
+      return Response.json({ data: [{ id: "sub-1", userGroups: [] }], pagination: {} });
+    },
+  );
+  assert.equal(missingTotalPages.complete, false);
+
+  const emptyMiddlePage = await syncPocketId(
+    { issuer: "https://auth.example.com", apiKey: "pk-key", adminGroup: "admin" },
+    async (input) => {
+      const url = String(input);
+      if (url.includes("user-groups"))
+        return Response.json({ data: [], pagination: { totalPages: 1 } });
+      if (url.includes("page%5D=1")) {
+        return Response.json({
+          data: [{ id: "sub-1", userGroups: [] }],
+          pagination: { totalPages: 3 },
+        });
+      }
+      return Response.json({ data: [], pagination: { totalPages: 3 } });
+    },
+  );
+  assert.equal(emptyMiddlePage.complete, false);
 });

@@ -219,6 +219,68 @@ test("ExpoPushSink persists tickets across restarts, removes DeviceNotRegistered
   );
 });
 
+test("late DeviceNotRegistered receipt does not delete a freshly re-registered push token", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  t.mock.method(console, "log", () => {});
+  const { db } = await openTestDb(t);
+
+  let nowMs = Date.parse("2026-12-30T12:00:00Z");
+  const auth = new PostgresAuthStore(db, () => nowMs);
+  const tokenStore = new PostgresPushTokenStore(db, () => nowMs);
+  const ticketStore = new PostgresPushTicketStore(db);
+
+  const user = await auth.upsertUserFromOidc({ sub: "bob", name: "Bob", role: "admin" });
+  const sess = await auth.createSession({ userId: user.id, kind: "bearer", ttlMs: 48 * 3_600_000 });
+  await tokenStore.upsertToken({
+    token: "ExponentPushToken[reregistered]",
+    userId: user.id,
+    sessionId: sess.sessionId,
+    platform: "ios",
+  });
+
+  // Send at 12:00.
+  const sentAt = new Date(nowMs);
+  await ticketStore.saveTickets([
+    {
+      ticketId: "t-old",
+      token: "ExponentPushToken[reregistered]",
+      platform: "ios",
+      sentAt,
+      checkAfter: new Date(nowMs + 15 * 60_000),
+    },
+  ]);
+
+  // Device re-registers the same token at 12:05 (after sentAt).
+  nowMs += 5 * 60_000;
+  await tokenStore.upsertToken({
+    token: "ExponentPushToken[reregistered]",
+    userId: user.id,
+    sessionId: sess.sessionId,
+    platform: "ios",
+  });
+
+  // Receipt arrives at 12:15 reporting DeviceNotRegistered from the 12:00 send.
+  nowMs += 10 * 60_000;
+  const sink = new ExpoPushSink(tokenStore, {
+    tickets: ticketStore,
+    now: () => nowMs,
+    fetchImpl: async () =>
+      Response.json({
+        data: {
+          "t-old": { status: "error", message: "gone", details: { error: "DeviceNotRegistered" } },
+        },
+      }),
+  });
+  await sink.processDueReceipts();
+
+  // Re-registered token must still be present.
+  const active = await tokenStore.listActiveRecipients();
+  assert.deepEqual(
+    active.map((r) => r.token),
+    ["ExponentPushToken[reregistered]"],
+  );
+});
+
 test("ExpoPushSink.stop waits for an in-flight receipt check to settle", async (t) => {
   const { db } = await openTestDb(t);
   const tokenStore = new PostgresPushTokenStore(db);

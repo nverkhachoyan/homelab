@@ -99,8 +99,8 @@ export const activityEvents = pgTable(
       sql`${table.category} IN ('home', 'security', 'system', 'notify')`,
     ),
     check("activity_events_tone_check", sql`${table.tone} IN ('ok', 'warn', 'err', 'muted')`),
-    index("activity_events_occurred_at_idx").on(table.occurredAt.desc()),
-    index("activity_events_category_idx").on(table.category, table.occurredAt.desc()),
+    index("activity_events_occurred_at_idx").on(table.occurredAt.desc().nullsFirst()),
+    index("activity_events_category_idx").on(table.category, table.occurredAt.desc().nullsFirst()),
   ],
 );
 
@@ -120,7 +120,7 @@ export const notifications = pgTable(
   (table) => [
     check("notifications_mode_check", sql`${table.mode} IN ('speak', 'announce')`),
     check("notifications_status_check", sql`${table.status} IN ('sent', 'skipped', 'error')`),
-    index("notifications_sent_at_idx").on(table.sentAt.desc()),
+    index("notifications_sent_at_idx").on(table.sentAt.desc().nullsFirst()),
   ],
 );
 
@@ -144,7 +144,7 @@ export const thermostatEvents = pgTable(
       table.fromValue,
       table.toValue,
     ),
-    index("thermostat_events_occurred_at_idx").on(table.occurredAt.desc()),
+    index("thermostat_events_occurred_at_idx").on(table.occurredAt.desc().nullsFirst()),
   ],
 );
 
@@ -176,7 +176,7 @@ export const solarSamples = pgTable(
     houseMeterKwh: doublePrecision("house_meter_kwh"),
     consumptionKw: doublePrecision("consumption_kw"),
   },
-  (table) => [index("solar_samples_sampled_at_idx").on(table.sampledAt.desc())],
+  (table) => [index("solar_samples_sampled_at_idx").on(table.sampledAt.desc().nullsFirst())],
 );
 
 export const devicePushTokens = pgTable(

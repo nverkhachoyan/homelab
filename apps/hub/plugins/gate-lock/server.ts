@@ -11,14 +11,14 @@ export const settingsSchema = z.strictObject({
 export default definePlugin({
   settings: settingsSchema,
 
-  setup({ settings, mqtt, log, events, store, recordActivity }) {
+  setup({ settings, mqtt, log, store, recordActivity, invalidate }) {
     const { name } = settings;
     const lock = new GateLock({
       ...settings,
       mqtt,
       log,
       store: store<CommandHistory>("commands"),
-      onChange: () => events.emit("invalidate", { topic: "gate-lock" }),
+      onChange: invalidate,
     });
 
     const recordMayBeUnlocked = (by: string | null, reason: string) => {

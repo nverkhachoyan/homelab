@@ -12,7 +12,7 @@ export interface MqttMessage {
   retained: boolean;
 }
 
-export type MessageHandler = (message: MqttMessage) => void;
+export type MessageHandler = (message: MqttMessage) => unknown;
 
 export function topicMatches(filter: string, topic: string): boolean {
   if (!filter || !topic) return false;
@@ -53,6 +53,7 @@ export function resolveClientId(
 
 export interface MqttClient {
   subscribe(filter: string, handler: MessageHandler): void;
+  unsubscribe?(filter: string, handler: MessageHandler): void;
   publish(topic: string, payload: unknown): void;
 }
 
@@ -66,6 +67,12 @@ export class MqttConnection implements MqttClient {
   subscribe(filter: string, handler: MessageHandler): void {
     this.subscriptions.push({ filter, handler });
     if (this.connected) this.subscribeOnBroker(filter);
+  }
+
+  unsubscribe(filter: string, handler: MessageHandler): void {
+    this.subscriptions = this.subscriptions.filter(
+      (entry) => !(entry.filter === filter && entry.handler === handler),
+    );
   }
 
   start(): void {
@@ -101,7 +108,9 @@ export class MqttConnection implements MqttClient {
     if (!this.client || !this.connected) {
       throw new Error("MQTT broker is not connected");
     }
-    this.client.publish(topic, JSON.stringify(payload), { qos: 1 });
+    this.client.publish(topic, JSON.stringify(payload), { qos: 1 }, (err) => {
+      if (err) log.warn(`publish to ${topic} failed: ${errorMessage(err)}`);
+    });
   }
 
   stop(): void {
@@ -118,7 +127,12 @@ export class MqttConnection implements MqttClient {
     for (const { filter, handler } of this.subscriptions) {
       if (!topicMatches(filter, message.topic)) continue;
       try {
-        handler(message);
+        const result = handler(message);
+        if (result && typeof (result as PromiseLike<unknown>).then === "function") {
+          Promise.resolve(result).catch((err: unknown) => {
+            log.error(`handler error for ${message.topic}: ${errorMessage(err)}`);
+          });
+        }
       } catch (err) {
         log.error(`handler error for ${message.topic}: ${errorMessage(err)}`);
       }

@@ -26,14 +26,13 @@ export default definePlugin({
 
   setup({
     settings: { url, username, password, certificateName, ...settings },
-    events,
     mqtt,
     log,
     notify,
     pushToEligible,
     recordActivity,
+    invalidate,
   }) {
-    const changed = () => events.emit("invalidate", { topic: "frigate" });
     /** Changes whenever there is a new event or snapshot. */
     const revision = () => {
       const { events: recent, snapshots } = feed.getActivity();
@@ -47,12 +46,13 @@ export default definePlugin({
         subscribe: (filter, handler) =>
           mqtt.subscribe(filter, (message) => {
             const before = revision();
-            handler(message);
-            if (revision() !== before) changed();
+            const result = handler(message);
+            if (revision() !== before) invalidate();
+            return result;
           }),
       },
       // An event is marked as announced only after this has finished.
-      notify: (request) => notify(request).finally(changed),
+      notify: (request) => notify(request).finally(invalidate),
       pushToEligible,
       snapshotUrl: ({ id, camera, label }) =>
         url

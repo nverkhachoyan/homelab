@@ -128,3 +128,40 @@ test("dismissing needs a person, and an alert that they can see", async (t) => {
   const ada = await getStatus(await signIn("max", "admin"));
   assert.ok(messages(ada).includes("The battery needs replacement."));
 });
+
+test("forgetResolved retries Postgres deletion after a transient delete failure", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const { db } = await openTestDb(t);
+  const auth = new PostgresAuthStore(db);
+  const user = await auth.upsertUserFromOidc({ sub: "u1", name: "Ada", role: "admin" });
+  let now = 0;
+  const dismissals = new AlertDismissals(undefined, { db, now: () => now });
+  const alert = { plugin: "matter", message: "Offline." };
+  const id = alertId(alert);
+
+  dismissals.dismiss(user.id, id);
+  await dismissals.flush();
+
+  // Fail the first delete call, then succeed on retry.
+  let failNext = true;
+  const origDelete = db.delete.bind(db);
+  t.mock.method(db, "delete", ((...args: Parameters<typeof db.delete>) => {
+    if (failNext) {
+      failNext = false;
+      throw new Error("db briefly unavailable");
+    }
+    return origDelete(...args);
+  }) as typeof db.delete);
+
+  now = 20 * MINUTE;
+  dismissals.forgetResolved([]);
+  await dismissals.flush();
+
+  // On the next tick, even though memory is already clean, the pending prune retries and clears DB.
+  dismissals.forgetResolved([]);
+  await dismissals.flush();
+
+  const reloaded = new AlertDismissals(undefined, { db, now: () => now });
+  await reloaded.load();
+  assert.equal(reloaded.isDismissed(user.id, id), false);
+});

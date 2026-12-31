@@ -5,6 +5,8 @@ import type { UserRole } from "./types.js";
 const TIMEOUT_MS = 10_000;
 const PAGE_LIMIT = 100;
 const MAX_PAGES = 20;
+/** Margin subtracted from fetchedAt to tolerate slight clock skew between hub and Postgres. */
+const CLOCK_SKEW_MARGIN_MS = 60_000;
 
 // Pocket ID v3 moved admin endpoints under /api/admin/; keep v2 paths as 404 fallbacks.
 const GROUP_PATHS = ["api/admin/user-groups", "api/admin/groups", "api/user-groups"] as const;
@@ -12,7 +14,7 @@ const USER_PATHS = ["api/admin/users", "api/users"] as const;
 
 const paginationSchema = z
   .object({
-    totalPages: z.number().int().nonnegative().default(1),
+    totalPages: z.number().int().nonnegative().optional(),
   })
   .optional();
 
@@ -31,6 +33,7 @@ const groupNameRef = z.object({ name: z.string().trim().min(1) });
 
 const userItemSchema = z.object({
   id: z.string().min(1),
+  disabled: z.boolean().optional(),
   userGroups: z.array(groupNameRef).optional(),
   groups: z.array(groupNameRef).optional(),
 });
@@ -45,9 +48,19 @@ export interface PocketIdGroup {
   friendlyName: string;
 }
 
+export interface PocketIdUserMembership {
+  groups: string[];
+  role: UserRole;
+  disabled?: boolean;
+}
+
 export interface PocketIdSyncResult {
   groups: PocketIdGroup[];
-  userMemberships: Map<string, { groups: string[]; role: UserRole }>;
+  userMemberships: Map<string, PocketIdUserMembership>;
+  /** True when all pages of users were fetched with complete pagination metadata. */
+  complete: boolean;
+  /** Timestamp captured before fetching Pocket ID users so concurrent sign-ins are not disabled. */
+  fetchedAt: Date;
 }
 
 class NotFoundError extends Error {}
@@ -56,10 +69,11 @@ async function fetchPaginated<T>(
   baseUrl: string,
   path: string,
   apiKey: string,
-  schema: z.ZodType<{ data: T[]; pagination?: { totalPages: number } }>,
+  schema: z.ZodType<{ data: T[]; pagination?: { totalPages?: number } }>,
   fetchImpl: typeof fetch,
-): Promise<T[]> {
+): Promise<{ items: T[]; truncated: boolean }> {
   const items: T[] = [];
+  let truncated = false;
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     const url = new URL(path, `${baseUrl.replace(/\/+$/, "")}/`);
     url.searchParams.set("pagination[page]", String(page));
@@ -76,19 +90,27 @@ async function fetchPaginated<T>(
     }
     const parsed = schema.parse(await res.json());
     items.push(...parsed.data);
-    const totalPages = parsed.pagination?.totalPages ?? 1;
-    if (page >= totalPages || parsed.data.length === 0) break;
+    const totalPages = parsed.pagination?.totalPages;
+    if (totalPages === undefined) {
+      truncated = true;
+      break;
+    }
+    if (page >= totalPages) break;
+    if (parsed.data.length === 0 || page === MAX_PAGES) {
+      truncated = true;
+      break;
+    }
   }
-  return items;
+  return { items, truncated };
 }
 
 async function fetchFirstAvailable<T>(
   baseUrl: string,
   paths: readonly string[],
   apiKey: string,
-  schema: z.ZodType<{ data: T[]; pagination?: { totalPages: number } }>,
+  schema: z.ZodType<{ data: T[]; pagination?: { totalPages?: number } }>,
   fetchImpl: typeof fetch,
-): Promise<T[]> {
+): Promise<{ items: T[]; truncated: boolean }> {
   let lastError: unknown;
   for (const path of paths) {
     try {
@@ -112,26 +134,31 @@ export async function syncPocketId(
     throw new Error("Pocket ID API key is not configured");
   }
   const baseUrl = oidc.apiUrl ?? oidc.issuer;
-  const [rawGroups, rawUsers] = await Promise.all([
+  const fetchedAt = new Date(Date.now() - CLOCK_SKEW_MARGIN_MS);
+  const [rawGroupsResult, rawUsersResult] = await Promise.all([
     fetchFirstAvailable(baseUrl, GROUP_PATHS, oidc.apiKey, groupsResponseSchema, fetchImpl),
     fetchFirstAvailable(baseUrl, USER_PATHS, oidc.apiKey, usersResponseSchema, fetchImpl),
   ]);
 
   const groups: PocketIdGroup[] = [];
   const seen = new Set<string>();
-  for (const group of rawGroups) {
+  for (const group of rawGroupsResult.items) {
     if (group.name === oidc.adminGroup || seen.has(group.name)) continue;
     seen.add(group.name);
     groups.push({ name: group.name, friendlyName: group.friendlyName || group.name });
   }
 
-  const userMemberships = new Map<string, { groups: string[]; role: UserRole }>();
-  for (const user of rawUsers) {
+  const userMemberships = new Map<string, PocketIdUserMembership>();
+  for (const user of rawUsersResult.items) {
     const rawRefs = user.userGroups ?? user.groups ?? [];
     const names = [...new Set(rawRefs.map(({ name }) => name))];
     const role: UserRole = names.includes(oidc.adminGroup) ? "admin" : "member";
-    userMemberships.set(user.id, { groups: names, role });
+    userMemberships.set(user.id, {
+      groups: names,
+      role,
+      ...(user.disabled ? { disabled: true } : {}),
+    });
   }
 
-  return { groups, userMemberships };
+  return { groups, userMemberships, complete: !rawUsersResult.truncated, fetchedAt };
 }

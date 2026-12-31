@@ -1,5 +1,23 @@
 import crypto from "node:crypto";
-import { and, asc, desc, eq, gt, lte, max, ne, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  max,
+  ne,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
+import { errorMessage } from "../errors.js";
+import { isUuid } from "../id.js";
+import { createLogger } from "../logger.js";
 import type {
   AdminUserSummary,
   AuthSessionSummary,
@@ -9,6 +27,8 @@ import type {
 } from "../types.js";
 import type { HubDb } from "./client.js";
 import { authHandoffCodes, sessions, users } from "./schema.js";
+
+const log = createLogger("auth-store");
 
 /** Minimum interval between DB writes when sliding a session's last_seen_at / expires_at. */
 const SLIDE_TOUCH_INTERVAL_MS = 60 * 60_000;
@@ -44,6 +64,7 @@ export interface ValidatedSession {
   kind: SessionKind;
   expiresAt: Date;
   user: AuthUser;
+  refreshedTtlMs?: number;
 }
 
 export interface CreateHandoffInput {
@@ -62,16 +83,18 @@ export interface AuthStore {
   createSession(input: CreateSessionInput): Promise<CreatedSession>;
   validateSession(
     token: string,
-    options: { kind: SessionKind; slidingTtlMs?: number },
+    options: { kind: SessionKind; slidingTtlMs?: number; maxAbsoluteTtlMs?: number },
   ): Promise<ValidatedSession | null>;
   revokeSessionByToken(token: string): Promise<boolean>;
   revokeSessionById(sessionId: string, userId: string): Promise<boolean>;
   revokeAllUserSessions(userId: string): Promise<number>;
   listUserSessions(userId: string, currentSessionId?: string): Promise<AuthSessionSummary[]>;
   listUsers(): Promise<AdminUserSummary[]>;
+  userExists(userId: string): Promise<boolean>;
   setUserDisabled(userId: string, disabled: boolean): Promise<boolean>;
-  syncUserGroupsByOidcSub?(
-    memberships: ReadonlyMap<string, { groups: string[]; role: UserRole }>,
+  syncUserGroupsByOidcSub(
+    memberships: ReadonlyMap<string, { groups: string[]; role: UserRole; disabled?: boolean }>,
+    options?: { disableMissing?: boolean; missingCreatedBefore?: Date },
   ): Promise<number>;
   createHandoffCode(input: CreateHandoffInput): Promise<string>;
   consumeHandoffCode(code: string): Promise<ConsumedHandoff | null>;
@@ -86,23 +109,32 @@ export function hashSecretToken(token: string): string {
   return crypto.createHash("sha256").update(token).digest("hex");
 }
 
-function toDate(value: Date | string): Date {
-  return value instanceof Date ? value : new Date(value);
-}
-
 function normalizeGroups(groups: string[] | null | undefined): string[] {
-  return Array.isArray(groups) ? [...new Set(groups.filter(Boolean))] : [];
+  if (!Array.isArray(groups)) return [];
+  return [...new Set(groups.map((g) => g.trim()).filter(Boolean))].sort();
 }
 
-function toStoredUser(row: typeof users.$inferSelect): StoredUser {
+function toAuthUser(row: {
+  id: string;
+  email: string | null;
+  name: string;
+  role: UserRole;
+  oidcGroups: string[] | null;
+}): AuthUser & { groups: string[] } {
   return {
     id: row.id,
-    oidcSub: row.oidcSub,
     ...(row.email ? { email: row.email } : {}),
     name: row.name,
     role: row.role,
     groups: normalizeGroups(row.oidcGroups),
-    disabledAt: row.disabledAt ? toDate(row.disabledAt) : null,
+  };
+}
+
+function toStoredUser(row: typeof users.$inferSelect): StoredUser {
+  return {
+    ...toAuthUser(row),
+    oidcSub: row.oidcSub,
+    disabledAt: row.disabledAt,
   };
 }
 
@@ -159,7 +191,7 @@ export class PostgresAuthStore implements AuthStore {
 
   async validateSession(
     token: string,
-    options: { kind: SessionKind; slidingTtlMs?: number },
+    options: { kind: SessionKind; slidingTtlMs?: number; maxAbsoluteTtlMs?: number },
   ): Promise<ValidatedSession | null> {
     if (!token) return null;
     const tokenHash = hashSecretToken(token);
@@ -169,9 +201,10 @@ export class PostgresAuthStore implements AuthStore {
       .select({
         sessionId: sessions.id,
         kind: sessions.kind,
+        createdAt: sessions.createdAt,
         expiresAt: sessions.expiresAt,
         lastSeenAt: sessions.lastSeenAt,
-        userId: users.id,
+        id: users.id,
         email: users.email,
         name: users.name,
         role: users.role,
@@ -189,27 +222,50 @@ export class PostgresAuthStore implements AuthStore {
       );
     if (!row || row.disabledAt) return null;
 
-    let expiresAt = toDate(row.expiresAt);
-    const lastSeenAt = toDate(row.lastSeenAt);
-    if (options.slidingTtlMs && nowMs - lastSeenAt.getTime() >= SLIDE_TOUCH_INTERVAL_MS) {
-      expiresAt = new Date(nowMs + options.slidingTtlMs);
+    const maxAbsoluteTtlMs =
+      options.maxAbsoluteTtlMs ??
+      (options.slidingTtlMs !== undefined ? options.slidingTtlMs * 2 : undefined);
+    const absoluteExpiresAtMs =
+      maxAbsoluteTtlMs !== undefined ? row.createdAt.getTime() + maxAbsoluteTtlMs : undefined;
+    if (absoluteExpiresAtMs !== undefined && nowMs >= absoluteExpiresAtMs) {
       await this.db
-        .update(sessions)
-        .set({ lastSeenAt: nowDate, expiresAt })
-        .where(eq(sessions.tokenHash, tokenHash));
+        .delete(sessions)
+        .where(eq(sessions.tokenHash, tokenHash))
+        .catch((err) =>
+          log.warn(`could not delete expired session ${row.sessionId}: ${errorMessage(err)}`),
+        );
+      return null;
+    }
+
+    let expiresAt = row.expiresAt;
+    let refreshedTtlMs: number | undefined;
+    if (options.slidingTtlMs && nowMs - row.lastSeenAt.getTime() >= SLIDE_TOUCH_INTERVAL_MS) {
+      const candidateMs = nowMs + options.slidingTtlMs;
+      const boundedMs =
+        absoluteExpiresAtMs !== undefined
+          ? Math.min(candidateMs, absoluteExpiresAtMs)
+          : candidateMs;
+      const nextExpiresAt = new Date(Math.max(row.expiresAt.getTime(), boundedMs));
+      try {
+        await this.db
+          .update(sessions)
+          .set({ lastSeenAt: nowDate, expiresAt: nextExpiresAt })
+          .where(eq(sessions.tokenHash, tokenHash));
+        if (nextExpiresAt.getTime() > row.expiresAt.getTime()) {
+          refreshedTtlMs = Math.max(1_000, nextExpiresAt.getTime() - nowMs);
+        }
+        expiresAt = nextExpiresAt;
+      } catch (err) {
+        log.warn(`could not slide session ${row.sessionId}: ${errorMessage(err)}`);
+      }
     }
 
     return {
       sessionId: row.sessionId,
       kind: row.kind,
       expiresAt,
-      user: {
-        id: row.userId,
-        ...(row.email ? { email: row.email } : {}),
-        name: row.name,
-        role: row.role,
-        groups: normalizeGroups(row.oidcGroups),
-      },
+      user: toAuthUser(row),
+      ...(refreshedTtlMs !== undefined ? { refreshedTtlMs } : {}),
     };
   }
 
@@ -223,6 +279,7 @@ export class PostgresAuthStore implements AuthStore {
   }
 
   async revokeSessionById(sessionId: string, userId: string): Promise<boolean> {
+    if (!isUuid(sessionId) || !isUuid(userId)) return false;
     const deleted = await this.db
       .delete(sessions)
       .where(and(eq(sessions.id, sessionId), eq(sessions.userId, userId)))
@@ -231,6 +288,7 @@ export class PostgresAuthStore implements AuthStore {
   }
 
   async revokeAllUserSessions(userId: string): Promise<number> {
+    if (!isUuid(userId)) return 0;
     const deleted = await this.db
       .delete(sessions)
       .where(eq(sessions.userId, userId))
@@ -258,57 +316,116 @@ export class PostgresAuthStore implements AuthStore {
       .orderBy(asc(users.role), asc(users.createdAt));
 
     return rows.map((row) => ({
-      id: row.id,
-      ...(row.email ? { email: row.email } : {}),
-      name: row.name,
-      role: row.role,
-      groups: normalizeGroups(row.oidcGroups),
-      disabledAt: row.disabledAt ? toDate(row.disabledAt).toISOString() : null,
-      createdAt: toDate(row.createdAt).toISOString(),
+      ...toAuthUser(row),
+      disabledAt: row.disabledAt ? row.disabledAt.toISOString() : null,
+      createdAt: row.createdAt.toISOString(),
       activeSessionCount: Number(row.activeSessionCount ?? 0),
-      lastSeenAt: row.lastSeenAt ? toDate(row.lastSeenAt).toISOString() : null,
+      lastSeenAt: row.lastSeenAt ? new Date(row.lastSeenAt).toISOString() : null,
     }));
   }
 
+  async userExists(userId: string): Promise<boolean> {
+    if (!isUuid(userId)) return false;
+    const [row] = await this.db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+    return Boolean(row);
+  }
+
   async syncUserGroupsByOidcSub(
-    memberships: ReadonlyMap<string, { groups: string[]; role: UserRole }>,
+    memberships: ReadonlyMap<string, { groups: string[]; role: UserRole; disabled?: boolean }>,
+    options: { disableMissing?: boolean; missingCreatedBefore?: Date } = {},
   ): Promise<number> {
-    let updated = 0;
-    for (const [sub, { groups, role }] of memberships) {
-      const nextGroups = normalizeGroups(groups);
-      const rows = await this.db
-        .update(users)
-        .set({
-          oidcGroups: nextGroups,
-          role,
-          updatedAt: sql`now()`,
-        })
-        .where(
-          and(eq(users.oidcSub, sub), or(ne(users.oidcGroups, nextGroups), ne(users.role, role))),
-        )
-        .returning({ id: users.id });
-      updated += rows.length;
-    }
-    return updated;
+    if (memberships.size === 0) return 0;
+    const nowDate = new Date(this.now());
+    return this.db.transaction(async (tx) => {
+      let updated = 0;
+      const disabledByFlag: string[] = [];
+      const disabledByAbsence: string[] = [];
+
+      for (const [sub, { groups, role, disabled }] of memberships) {
+        const nextGroups = normalizeGroups(groups);
+        const rows = await tx
+          .update(users)
+          .set({
+            oidcGroups: nextGroups,
+            role,
+            updatedAt: sql`now()`,
+          })
+          .where(
+            and(eq(users.oidcSub, sub), or(ne(users.oidcGroups, nextGroups), ne(users.role, role))),
+          )
+          .returning({ id: users.id });
+        updated += rows.length;
+
+        if (disabled) {
+          const disabledRows = await tx
+            .update(users)
+            .set({ disabledAt: nowDate, updatedAt: sql`now()` })
+            .where(and(eq(users.oidcSub, sub), isNull(users.disabledAt)))
+            .returning({ id: users.id });
+          for (const row of disabledRows) disabledByFlag.push(row.id);
+        }
+      }
+
+      if (options.disableMissing) {
+        const presentSubs = [...memberships.keys()];
+        const missingConditions = [
+          isNull(users.disabledAt),
+          notInArray(users.oidcSub, presentSubs),
+        ];
+        if (options.missingCreatedBefore) {
+          missingConditions.push(lt(users.createdAt, options.missingCreatedBefore));
+        }
+        const missingRows = await tx
+          .update(users)
+          .set({ disabledAt: nowDate, updatedAt: sql`now()` })
+          .where(and(...missingConditions))
+          .returning({ id: users.id });
+        for (const row of missingRows) disabledByAbsence.push(row.id);
+      }
+
+      const disabledUserIds = [...disabledByFlag, ...disabledByAbsence];
+      if (disabledUserIds.length > 0) {
+        await tx.delete(sessions).where(inArray(sessions.userId, disabledUserIds));
+        await tx.delete(authHandoffCodes).where(inArray(authHandoffCodes.userId, disabledUserIds));
+        updated += disabledUserIds.length;
+        if (disabledByFlag.length > 0) {
+          log.warn(`disabled ${disabledByFlag.length} user(s) marked disabled in Pocket ID`);
+        }
+        if (disabledByAbsence.length > 0) {
+          log.warn(`disabled ${disabledByAbsence.length} user(s) removed from Pocket ID`);
+        }
+      }
+
+      return updated;
+    });
   }
 
   async setUserDisabled(userId: string, disabled: boolean): Promise<boolean> {
-    const updated = await this.db
-      .update(users)
-      .set({
-        disabledAt: disabled ? new Date(this.now()) : null,
-        updatedAt: sql`now()`,
-      })
-      .where(eq(users.id, userId))
-      .returning({ id: users.id });
-    if (updated.length === 0) return false;
-    if (disabled) {
-      await this.revokeAllUserSessions(userId);
-    }
-    return true;
+    if (!isUuid(userId)) return false;
+    return this.db.transaction(async (tx) => {
+      const updated = await tx
+        .update(users)
+        .set({
+          disabledAt: disabled ? new Date(this.now()) : null,
+          updatedAt: sql`now()`,
+        })
+        .where(eq(users.id, userId))
+        .returning({ id: users.id });
+      if (updated.length === 0) return false;
+      if (disabled) {
+        await tx.delete(sessions).where(eq(sessions.userId, userId));
+        await tx.delete(authHandoffCodes).where(eq(authHandoffCodes.userId, userId));
+      }
+      return true;
+    });
   }
 
   async listUserSessions(userId: string, currentSessionId?: string): Promise<AuthSessionSummary[]> {
+    if (!isUuid(userId)) return [];
     const rows = await this.db
       .select({
         id: sessions.id,
@@ -326,9 +443,9 @@ export class PostgresAuthStore implements AuthStore {
       id: row.id,
       kind: row.kind,
       ...(row.deviceName ? { deviceName: row.deviceName } : {}),
-      createdAt: toDate(row.createdAt).toISOString(),
-      lastSeenAt: toDate(row.lastSeenAt).toISOString(),
-      expiresAt: toDate(row.expiresAt).toISOString(),
+      createdAt: row.createdAt.toISOString(),
+      lastSeenAt: row.lastSeenAt.toISOString(),
+      expiresAt: row.expiresAt.toISOString(),
       current: row.id === currentSessionId,
     }));
   }
@@ -367,13 +484,7 @@ export class PostgresAuthStore implements AuthStore {
     if (!user || user.disabledAt) return null;
 
     return {
-      user: {
-        id: user.id,
-        ...(user.email ? { email: user.email } : {}),
-        name: user.name,
-        role: user.role,
-        groups: normalizeGroups(user.oidcGroups),
-      },
+      user: toAuthUser(user),
       ...(consumed.deviceName ? { deviceName: consumed.deviceName } : {}),
     };
   }

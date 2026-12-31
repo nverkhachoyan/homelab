@@ -15,6 +15,7 @@ import { upstream } from "./http.js";
 import { defineTool } from "./mcp/rpc.js";
 import { Notifier } from "./notifier.js";
 import type { OidcClient } from "./oidc.js";
+import { PermissionManager } from "./permissions.js";
 import type { PluginParts } from "./plugin.js";
 import { PluginHost } from "./plugin-host.js";
 import { createMemoryStore } from "./store.js";
@@ -1260,4 +1261,308 @@ test("enforces role-based plugin/system permissions and admin user management AP
     200,
   );
   assert.equal((await asMember("GET", "/api/status")).status, 401);
+});
+
+test("isolates throwing plugin alerts/pills, enforces /api/notifications permissions, validates UUIDs, and hardens /mcp and SSE", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const { db } = await openTestDb(t);
+  const authStore = new PostgresAuthStore(db);
+  const events = new EventBus();
+  const notifier = new Notifier({ db });
+  notifier.speaker = { defaultDevice: "kitchen", speak: async () => {} };
+  await notifier.send({ mode: "announce", message: "Front door", source: "frigate" });
+  await notifier.send({ mode: "speak", message: "Blinds moved", source: "matter" });
+  await notifier.flush();
+
+  const { hub: config } = parseConfig(`
+apiToken: admin-secret
+oidc:
+  issuer: https://auth.example.com
+  clientId: hub
+  clientSecret: sec
+  publicUrl: https://hub.example.com
+database:
+  url: postgres://unused
+`);
+
+  const host = new PluginHost(
+    {
+      events,
+      mqtt: null,
+      store: () => createMemoryStore(),
+      notify: (req) => notifier.send(req),
+    },
+    async (id) => ({
+      settings: z.object({}),
+      setup: () =>
+        id === "broken"
+          ? {
+              alerts: () => {
+                throw new Error("alerts exploded");
+              },
+              pill: () => {
+                throw new Error("pill exploded");
+              },
+            }
+          : {
+              alerts: () => [`${id} ok alert`],
+              pill: () => ({ text: "ok", tone: "ok" }),
+            },
+    }),
+  );
+  await host.loadAll({ broken: {}, matter: {}, frigate: {} });
+
+  const permissions = new PermissionManager(
+    ["broken", "matter", "frigate"],
+    config.links,
+    undefined,
+    undefined,
+    "admin",
+    db,
+  );
+  const memberUser = await authStore.upsertUserFromOidc({
+    sub: "m-restricted",
+    name: "Guest",
+    role: "member",
+  });
+  const memberSess = await authStore.createSession({
+    userId: memberUser.id,
+    kind: "bearer",
+    ttlMs: 3_600_000,
+  });
+
+  const app = createApp({
+    config,
+    host,
+    notifier,
+    events,
+    authStore,
+    permissions,
+    syncPocketIdGroups: async () => {
+      throw new Error("pocket id down");
+    },
+    isMqttConnected: () => null,
+    webDir: "/nonexistent",
+  });
+
+  const adminHeaders = {
+    authorization: "Bearer admin-secret",
+    "content-type": "application/json",
+  };
+  const memberHeaders = { authorization: `Bearer ${memberSess.token}` };
+
+  // Throwing plugin alerts()/pill() must not break /api/status or other plugins.
+  const statusRes = await app.request("/api/status", { headers: adminHeaders });
+  assert.equal(statusRes.status, 200);
+  assert.equal(statusRes.headers.get("cache-control"), "no-store");
+  const status = (await statusRes.json()) as {
+    alerts: Array<{ plugin: string; message: string }>;
+    plugins: Array<{ id: string; pill?: unknown }>;
+  };
+  assert.ok(
+    status.alerts.some(
+      (a) => a.plugin === "broken" && /Could not check broken alerts/.test(a.message),
+    ),
+  );
+  assert.ok(status.alerts.some((a) => a.plugin === "matter" && a.message === "matter ok alert"));
+  assert.equal(status.plugins.find((p) => p.id === "broken")?.pill, undefined);
+  assert.deepEqual(status.plugins.find((p) => p.id === "matter")?.pill, { text: "ok", tone: "ok" });
+
+  // Non-UUID IDs return 404 (not 500), and Pocket ID sync failures return 502.
+  assert.equal(
+    (
+      await app.request("/api/admin/users/not-a-uuid", {
+        method: "PATCH",
+        headers: adminHeaders,
+        body: JSON.stringify({ disabled: true }),
+      })
+    ).status,
+    404,
+  );
+  assert.equal(
+    (
+      await app.request("/api/admin/users/not-a-uuid/overrides", {
+        method: "PUT",
+        headers: adminHeaders,
+        body: JSON.stringify({ overrides: { showActivity: false } }),
+      })
+    ).status,
+    404,
+  );
+  assert.equal(
+    (
+      await app.request("/api/auth/sessions/not-a-uuid", {
+        method: "DELETE",
+        headers: memberHeaders,
+      })
+    ).status,
+    404,
+  );
+  assert.equal(
+    (await app.request("/api/admin/sync-groups", { method: "POST", headers: adminHeaders })).status,
+    502,
+  );
+
+  // /api/notifications enforces permissions and excludes forbidden plugin sources.
+  permissions.updateMemberPermissions({
+    ...permissions.getMemberPermissions(),
+    showActivity: true,
+    allowSpeech: false,
+    plugins: { broken: "none", matter: "read", frigate: "none" },
+  });
+  const allowedNotifRes = await app.request("/api/notifications", { headers: memberHeaders });
+  assert.equal(allowedNotifRes.status, 200);
+  const allowedNotifs = (await allowedNotifRes.json()) as {
+    notifications: Array<{ source: string }>;
+  };
+  assert.deepEqual(
+    allowedNotifs.notifications.map((n) => n.source),
+    ["matter"],
+  );
+
+  permissions.updateMemberPermissions({
+    ...permissions.getMemberPermissions(),
+    showActivity: false,
+    allowSpeech: false,
+    plugins: { broken: "none", matter: "read", frigate: "none" },
+  });
+  assert.equal((await app.request("/api/notifications", { headers: memberHeaders })).status, 403);
+
+  // /api/auth/callback sanitizes unknown error codes and sets Cache-Control: no-store.
+  const spoofedCb = await app.request("/api/auth/callback?error=Call%20scam%20number");
+  assert.equal(spoofedCb.status, 302);
+  assert.equal(spoofedCb.headers.get("location"), "/?authError=auth_failed");
+  assert.equal(spoofedCb.headers.get("cache-control"), "no-store");
+
+  // /mcp rejects empty/oversized batches and sets Allow: POST on 405.
+  const mcpGet = await app.request("/mcp", { headers: adminHeaders });
+  assert.equal(mcpGet.status, 405);
+  assert.equal(mcpGet.headers.get("allow"), "POST");
+  assert.equal(
+    (await app.request("/mcp", { method: "POST", headers: adminHeaders, body: "[]" })).status,
+    400,
+  );
+  assert.equal(
+    (
+      await app.request("/mcp", {
+        method: "POST",
+        headers: adminHeaders,
+        body: JSON.stringify(Array.from({ length: 51 }, (_, i) => ({ id: i, method: "ping" }))),
+      })
+    ).status,
+    400,
+  );
+
+  // SSE /api/events filters out topics the member cannot access.
+  const controller = new AbortController();
+  const sseRes = await app.request("/api/events", {
+    headers: memberHeaders,
+    signal: controller.signal,
+  });
+  const reader = sseRes.body?.getReader();
+  assert.ok(reader);
+  const decoder = new TextDecoder();
+  assert.equal(decoder.decode((await reader.read()).value), ": connected\n\n");
+  events.emit("invalidate", { topic: "frigate" });
+  events.emit("invalidate", { topic: "matter" });
+  const firstEvent = decoder.decode((await reader.read()).value);
+  assert.equal(firstEvent, 'event: invalidate\ndata: {"topic":"matter"}\n\n');
+  controller.abort();
+  await reader.cancel();
+});
+
+test("refreshes hub_session Set-Cookie header when a web cookie session slides", async (t) => {
+  const { db } = await openTestDb(t);
+  let nowMs = Date.parse("2026-12-01T00:00:00Z");
+  const authStore = new PostgresAuthStore(db, () => nowMs);
+  const user = await authStore.upsertUserFromOidc({ sub: "web-u", name: "Web", role: "admin" });
+  const dayMs = 24 * 60 * 60_000;
+  const session = await authStore.createSession({
+    userId: user.id,
+    kind: "cookie",
+    ttlMs: 10 * dayMs,
+  });
+
+  const { hub: config } = parseConfig(`
+oidc:
+  issuer: https://auth.example.com
+  clientId: hub
+  clientSecret: sec
+  publicUrl: https://hub.example.com
+  sessionTtlDays: 10
+database:
+  url: postgres://unused
+`);
+  const host = new PluginHost({
+    events: new EventBus(),
+    mqtt: null,
+    store: () => createMemoryStore(),
+    notify: async () => ({ status: "sent" }),
+  });
+  const app = createApp({
+    config,
+    host,
+    notifier: new Notifier(),
+    authStore,
+    isMqttConnected: () => null,
+    webDir: "/nonexistent",
+  });
+
+  const cookieHeader = { cookie: `hub_session=${session.token}` };
+  // Before 1h slide touch interval: no Set-Cookie refresh header.
+  const firstStatus = await app.request("/api/status", { headers: cookieHeader });
+  assert.equal(firstStatus.status, 200);
+  assert.equal(firstStatus.headers.get("set-cookie"), null);
+
+  // Advance 2 hours: session slides and emits refreshed Set-Cookie on /api/status.
+  nowMs += 2 * 60 * 60_000;
+  const slidStatus = await app.request("/api/status", { headers: cookieHeader });
+  assert.equal(slidStatus.status, 200);
+  assert.match(
+    slidStatus.headers.get("set-cookie") ?? "",
+    new RegExp(`hub_session=${session.token};.*Max-Age=864000;.*HttpOnly; SameSite=Lax; Secure`),
+  );
+
+  // Advance another 2 hours: /api/auth/me also emits refreshed Set-Cookie.
+  nowMs += 2 * 60 * 60_000;
+  const slidMe = await app.request("/api/auth/me", { headers: cookieHeader });
+  assert.equal(slidMe.status, 200);
+  assert.match(
+    slidMe.headers.get("set-cookie") ?? "",
+    new RegExp(`hub_session=${session.token};.*Max-Age=864000;.*HttpOnly; SameSite=Lax; Secure`),
+  );
+
+  // Advance another 2 hours: GET /api/auth/sessions also emits refreshed Set-Cookie.
+  nowMs += 2 * 60 * 60_000;
+  const slidSessions = await app.request("/api/auth/sessions", { headers: cookieHeader });
+  assert.equal(slidSessions.status, 200);
+  assert.match(
+    slidSessions.headers.get("set-cookie") ?? "",
+    new RegExp(`hub_session=${session.token};.*Max-Age=864000;.*HttpOnly; SameSite=Lax; Secure`),
+  );
+
+  // Deleting another session after sliding refreshes the current cookie; deleting current clears it.
+  const otherSession = await authStore.createSession({
+    userId: user.id,
+    kind: "bearer",
+    ttlMs: 10 * dayMs,
+  });
+  nowMs += 2 * 60 * 60_000;
+  const delOther = await app.request(`/api/auth/sessions/${otherSession.sessionId}`, {
+    method: "DELETE",
+    headers: { ...cookieHeader, origin: "https://hub.example.com" },
+  });
+  assert.equal(delOther.status, 200);
+  assert.match(
+    delOther.headers.get("set-cookie") ?? "",
+    new RegExp(`hub_session=${session.token};.*Max-Age=864000;.*HttpOnly; SameSite=Lax; Secure`),
+  );
+
+  nowMs += 2 * 60 * 60_000;
+  const delSelf = await app.request(`/api/auth/sessions/${session.sessionId}`, {
+    method: "DELETE",
+    headers: { ...cookieHeader, origin: "https://hub.example.com" },
+  });
+  assert.equal(delSelf.status, 200);
+  assert.match(delSelf.headers.get("set-cookie") ?? "", /^hub_session=;.*Max-Age=0;/);
 });

@@ -1,5 +1,4 @@
-import { HTTPException } from "hono/http-exception";
-import { definePlugin, readBody, upstream, z } from "../../server/sdk.js";
+import { definePlugin, HttpError, readBody, upstream, z } from "../../server/sdk.js";
 import { Blinds } from "./blinds.js";
 import { Light } from "./lights.js";
 import { createMatterClient, OFFLINE_GRACE_MS } from "./matter-client.js";
@@ -69,10 +68,9 @@ export default definePlugin({
     lights: deviceList,
   }),
 
-  setup({ settings, every, events, log, store, recordActivity }) {
-    const changed = () => events.emit("invalidate", { topic: "matter" });
+  setup({ settings, every, events, log, store, recordActivity, invalidate }) {
     /** Also reports a failed change, as it may have got part of the way. */
-    const reporting = <T>(change: Promise<T>) => change.finally(changed);
+    const reporting = <T>(change: Promise<T>) => change.finally(invalidate);
     const client = createMatterClient(settings.url, { log });
     const devices = settings.blinds.map((device) => {
       const blinds = new Blinds({ ...device, client, log });
@@ -122,7 +120,7 @@ export default definePlugin({
       for (const device of lights) {
         if (device.nodeId === nodeId) device.light.applyAttributes(attributes, available);
       }
-      if (isOurs) changed();
+      if (isOurs) invalidate();
     });
     client.start();
 
@@ -133,7 +131,7 @@ export default definePlugin({
     });
     const findDevice = (id: string) => {
       const device = devices.find(({ blinds }) => blinds.id === id);
-      if (!device) throw new HTTPException(404, { message: "There are no blinds with this id" });
+      if (!device) throw new HttpError(404, { message: "There are no blinds with this id" });
       return device;
     };
 
@@ -175,7 +173,7 @@ export default definePlugin({
         });
         app.post("/lights/:id", async (c) => {
           const light = lights.find(({ light }) => light.id === c.req.param("id"))?.light;
-          if (!light) throw new HTTPException(404, { message: "There is no light with this id" });
+          if (!light) throw new HttpError(404, { message: "There is no light with this id" });
           const command = await readBody(c, lightCommandSchema);
           const result = await upstream(() => reporting(light.control(command)));
           const actionText =
@@ -197,7 +195,7 @@ export default definePlugin({
         app.patch("/blinds/:id/schedule", async (c) => {
           const device = findDevice(c.req.param("id"));
           device.scheduler.update(await readBody(c, scheduleSchema));
-          changed();
+          invalidate();
           return c.json(describe(device));
         });
       },

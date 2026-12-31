@@ -154,3 +154,43 @@ test("deriveTxSigningKey derives a deterministic domain-separated HKDF key", () 
   assert.notDeepEqual(keyA, keyOther);
   assert.notEqual(keyA.toString("utf8"), "super-secret");
 });
+
+test("rejects OIDC discovery documents with mismatched issuer or insecure endpoints", async () => {
+  const mismatchClient = createOidcClient(oidcConfig, (async () =>
+    Response.json({
+      issuer: "https://evil.example.com",
+      authorization_endpoint: "https://auth.example.com/authorize",
+      token_endpoint: "https://auth.example.com/token",
+      jwks_uri: "https://auth.example.com/jwks.json",
+    })) as unknown as typeof fetch);
+
+  await assert.rejects(
+    () =>
+      mismatchClient.buildAuthorizationUrl({
+        redirectUri: "https://hub.example.com/api/auth/callback",
+        state: "s",
+        nonce: "n",
+        codeChallenge: "c",
+      }),
+    /issuer does not match/,
+  );
+
+  const insecureClient = createOidcClient(oidcConfig, (async () =>
+    Response.json({
+      issuer: "https://auth.example.com",
+      authorization_endpoint: "http://auth.example.com/authorize",
+      token_endpoint: "https://auth.example.com/token",
+      jwks_uri: "https://auth.example.com/jwks.json",
+    })) as unknown as typeof fetch);
+
+  await assert.rejects(
+    () =>
+      insecureClient.buildAuthorizationUrl({
+        redirectUri: "https://hub.example.com/api/auth/callback",
+        state: "s",
+        nonce: "n",
+        codeChallenge: "c",
+      }),
+    /disallowed protocol/,
+  );
+});

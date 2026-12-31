@@ -1,14 +1,14 @@
 import { notInArray } from "drizzle-orm";
 import type { HubDb } from "./db/client.js";
 import { userAlertDismissals } from "./db/schema.js";
-import { errorMessage } from "./errors.js";
+import { isUuid } from "./id.js";
 import { createLogger } from "./logger.js";
 import { alertKey } from "./push.js";
 import type { Store } from "./store.js";
 import type { HubAlert } from "./types.js";
+import { WriteQueue } from "./write-queue.js";
 
 const log = createLogger("alert-dismissals");
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Plugins need a while after a start to find out again what is wrong. */
 const SETTLE_MS = 15 * 60_000;
@@ -24,7 +24,9 @@ export class AlertDismissals {
   private readonly now: () => number;
   private readonly startedAt: number;
   private readonly db?: HubDb;
-  private writeChain: Promise<void> = Promise.resolve();
+  private readonly writes = new WriteQueue(log);
+  private pendingPrune = false;
+  private pruneVersion = 0;
 
   constructor(
     private readonly store?: Store<Record<string, string[]>>,
@@ -47,7 +49,7 @@ export class AlertDismissals {
   }
 
   async flush(): Promise<void> {
-    await this.writeChain;
+    await this.writes.flush();
   }
 
   isDismissed(userId: string, id: string): boolean {
@@ -58,21 +60,17 @@ export class AlertDismissals {
     if (this.isDismissed(userId, id)) return;
     this.saved = { ...this.saved, [userId]: [...(this.saved[userId] ?? []), id] };
     if (this.db) {
-      if (!UUID_RE.test(userId)) return;
+      if (!isUuid(userId)) return;
       const db = this.db;
       const dismissedAt = new Date(this.now());
-      this.writeChain = this.writeChain
-        .then(async () => {
-          await db
-            .insert(userAlertDismissals)
-            .values({ userId, alertId: id, dismissedAt })
-            .onConflictDoNothing({
-              target: [userAlertDismissals.userId, userAlertDismissals.alertId],
-            });
-        })
-        .catch((err) => {
-          log.warn(`failed saving alert dismissal for user "${userId}": ${errorMessage(err)}`);
-        });
+      this.writes.enqueue(`saving alert dismissal for user "${userId}"`, async () => {
+        await db
+          .insert(userAlertDismissals)
+          .values({ userId, alertId: id, dismissedAt })
+          .onConflictDoNothing({
+            target: [userAlertDismissals.userId, userAlertDismissals.alertId],
+          });
+      });
     } else {
       this.store?.write(this.saved);
     }
@@ -82,29 +80,31 @@ export class AlertDismissals {
   forgetResolved(current: readonly HubAlert[]): void {
     if (this.now() - this.startedAt < SETTLE_MS) return;
     const active = new Set(current.map(alertId));
-    if (Object.values(this.saved).every((ids) => ids.every((id) => active.has(id)))) return;
-    this.saved = Object.fromEntries(
-      Object.entries(this.saved)
-        .map(([userId, ids]) => [userId, ids.filter((id) => active.has(id))] as const)
-        .filter(([, ids]) => ids.length > 0),
-    );
+    const hasResolved = Object.values(this.saved).some((ids) => ids.some((id) => !active.has(id)));
+    if (!hasResolved && !this.pendingPrune) return;
+    if (hasResolved) {
+      this.saved = Object.fromEntries(
+        Object.entries(this.saved)
+          .map(([userId, ids]) => [userId, ids.filter((id) => active.has(id))] as const)
+          .filter(([, ids]) => ids.length > 0),
+      );
+    }
     if (this.db) {
       const db = this.db;
       const activeIds = [...active];
-      this.writeChain = this.writeChain
-        .then(async () => {
-          if (activeIds.length === 0) {
-            await db.delete(userAlertDismissals);
-          } else {
-            await db
-              .delete(userAlertDismissals)
-              .where(notInArray(userAlertDismissals.alertId, activeIds));
-          }
-        })
-        .catch((err) => {
-          log.warn(`failed forgetting resolved alert dismissals: ${errorMessage(err)}`);
-        });
-    } else {
+      const version = ++this.pruneVersion;
+      this.pendingPrune = true;
+      this.writes.enqueue("forgetting resolved alert dismissals", async () => {
+        if (activeIds.length === 0) {
+          await db.delete(userAlertDismissals);
+        } else {
+          await db
+            .delete(userAlertDismissals)
+            .where(notInArray(userAlertDismissals.alertId, activeIds));
+        }
+        if (this.pruneVersion === version) this.pendingPrune = false;
+      });
+    } else if (hasResolved) {
       this.store?.write(this.saved);
     }
   }

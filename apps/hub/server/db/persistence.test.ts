@@ -188,6 +188,7 @@ test("ActivityLog, Notifier, ThermostatHistory, and SolarMonitor persist to and 
   await reloadedThermostat.load();
   assert.equal(reloadedThermostat.list(10).length, 3);
 
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 5, 15, 12, 0, 0) });
   const now = new Date();
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   const recentAt = new Date(now.getTime() - 60_000);
@@ -218,4 +219,79 @@ test("ActivityLog, Notifier, ThermostatHistory, and SolarMonitor persist to and 
   assert.equal(history.days[0].kwh, 15);
   assert.equal(history.samples.length, 1);
   assert.equal(history.samples[0].productionKw, 3.5);
+});
+
+test("importLegacyJsonData skips malformed records and leaves marker unset on unreadable files", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const { db } = await openTestDb(t);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-legacy-bad-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  fs.writeFileSync(
+    path.join(dir, "activity.json"),
+    JSON.stringify([
+      {
+        id: "a-good",
+        timestamp: "2026-12-30T10:00:00Z",
+        source: "matter",
+        category: "home",
+        title: "Good",
+        tone: "ok",
+      },
+      {
+        id: "a-bad-date",
+        timestamp: "not-a-date",
+        source: "matter",
+        category: "home",
+        title: "Bad date",
+        tone: "ok",
+      },
+      {
+        id: "a-bad-cat",
+        timestamp: "2026-12-30T10:01:00Z",
+        source: "matter",
+        category: "unknown-cat",
+        title: "Bad cat",
+        tone: "ok",
+      },
+    ]),
+  );
+  fs.writeFileSync(
+    path.join(dir, "homekit-thermostat-history.json"),
+    JSON.stringify([
+      {
+        at: "2026-12-30T10:00:00Z",
+        kind: "action",
+        from: "heating",
+        to: "idle",
+        ranSeconds: 42.7,
+      },
+    ]),
+  );
+  fs.writeFileSync(path.join(dir, "null-file.json"), "null");
+  fs.writeFileSync(path.join(dir, "corrupt.json"), "{broken");
+  fs.writeFileSync(path.join(dir, "role-permissions.json"), JSON.stringify({ role: "imported" }));
+
+  const first = await importLegacyJsonData(db, dir);
+  assert.equal(first.skipped, false);
+  assert.equal(first.activity, 1);
+  assert.equal(first.thermostatEvents, 1);
+  assert.equal(first.kvKeys, 1);
+
+  // Simulate migrateKvHubState removing role-permissions from kv_store after migration.
+  await db.delete(kvStore).where(eq(kvStore.key, "role-permissions"));
+
+  // Re-running while corrupt.json is still broken must NOT re-import already-imported files.
+  const retryWhileCorrupt = await importLegacyJsonData(db, dir);
+  assert.equal(retryWhileCorrupt.skipped, false);
+  assert.equal(retryWhileCorrupt.kvKeys, 0);
+  const restored = await db.select().from(kvStore).where(eq(kvStore.key, "role-permissions"));
+  assert.equal(restored.length, 0);
+
+  // Repair the corrupt file; only the previously unreadable file is imported and marker is written.
+  fs.writeFileSync(path.join(dir, "corrupt.json"), JSON.stringify({ fixed: true }));
+  const second = await importLegacyJsonData(db, dir);
+  assert.equal(second.skipped, false);
+  assert.equal(second.kvKeys, 1);
+  assert.equal((await importLegacyJsonData(db, dir)).skipped, true);
 });

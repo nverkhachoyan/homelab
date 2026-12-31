@@ -1,7 +1,12 @@
 import crypto from "node:crypto";
 import { createRemoteJWKSet, jwtVerify } from "jose";
-import type { AuthScope, HubConfig, OidcConfig } from "./config.js";
-import type { AuthStore } from "./db/auth-store.js";
+import {
+  type AuthScope,
+  DEFAULT_SESSION_TTL_DAYS,
+  type HubConfig,
+  type OidcConfig,
+} from "./config.js";
+import type { AuthStore, ValidatedSession } from "./db/auth-store.js";
 import { errorMessage } from "./errors.js";
 import { createLogger } from "./logger.js";
 import type { AuthUser, UserRole } from "./types.js";
@@ -11,7 +16,7 @@ const log = createLogger("auth");
 export const SESSION_COOKIE_NAME = "hub_session";
 const ADMIN_SCOPES: readonly AuthScope[] = ["admin"];
 const MEMBER_SCOPES: readonly AuthScope[] = ["read", "control", "notify"];
-const DEFAULT_SESSION_TTL_DAYS = 60;
+const BEARER_HEADER_RE = /^bearer\s+(.+)$/i;
 
 export type AuthMethod = "token" | "cookie" | "bearer-session" | "cloudflare" | "dev";
 
@@ -22,10 +27,38 @@ export interface AuthResult {
   scopes?: readonly AuthScope[];
   method?: AuthMethod;
   sessionId?: string;
+  refreshedCookie?: { token: string; maxAgeSeconds: number };
 }
 
+const DAY_MS = 24 * 60 * 60_000;
+
 export function sessionTtlMs(oidc?: Pick<OidcConfig, "sessionTtlDays">): number {
-  return (oidc?.sessionTtlDays ?? DEFAULT_SESSION_TTL_DAYS) * 24 * 60 * 60_000;
+  return (oidc?.sessionTtlDays ?? DEFAULT_SESSION_TTL_DAYS) * DAY_MS;
+}
+
+export function maxSessionTtlMs(
+  oidc?: Pick<OidcConfig, "sessionTtlDays" | "maxSessionTtlDays">,
+): number {
+  const sliding = sessionTtlMs(oidc);
+  const configured =
+    oidc?.maxSessionTtlDays !== undefined ? oidc.maxSessionTtlDays * DAY_MS : sliding * 2;
+  return Math.max(sliding, configured);
+}
+
+export function formatSessionCookie(value: string, maxAgeSeconds: number, secure: boolean): string {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${value}`,
+    "Path=/",
+    `Max-Age=${maxAgeSeconds}`,
+    "HttpOnly",
+    "SameSite=Lax",
+  ];
+  if (secure) parts.push("Secure");
+  return parts.join("; ");
+}
+
+export function isSecureOrigin(oidc?: Pick<OidcConfig, "publicUrl">): boolean {
+  return Boolean(oidc?.publicUrl.startsWith("https://"));
 }
 
 export function scopesForRole(role: UserRole): readonly AuthScope[] {
@@ -34,6 +67,13 @@ export function scopesForRole(role: UserRole): readonly AuthScope[] {
 
 export function hasScope(scopes: readonly AuthScope[] | undefined, required: AuthScope): boolean {
   return Boolean(scopes && (scopes.includes("admin") || scopes.includes(required)));
+}
+
+export function parseBearerToken(header: string | null | undefined): string | null {
+  if (!header) return null;
+  const match = BEARER_HEADER_RE.exec(header.trim());
+  const token = match?.[1]?.trim();
+  return token || null;
 }
 
 export function parseCookieHeader(header: string | null | undefined): Map<string, string> {
@@ -47,6 +87,13 @@ export function parseCookieHeader(header: string | null | undefined): Map<string
     if (key) result.set(key, val);
   }
   return result;
+}
+
+/** Constant-time string equality using fixed-length digests so expected length is not leaked. */
+export function timingSafeEqualString(a: string, b: string): boolean {
+  const digestA = crypto.createHash("sha256").update(a).digest();
+  const digestB = crypto.createHash("sha256").update(b).digest();
+  return crypto.timingSafeEqual(digestA, digestB);
 }
 
 /** Protects cookie-authenticated unsafe requests against cross-site request forgery. */
@@ -80,11 +127,20 @@ export function checkCookieCsrf(req: Request, oidc?: Pick<OidcConfig, "publicUrl
   return fetchSite === "same-origin";
 }
 
-function tokenMatches(actual: string, expected: string): boolean {
-  const a = Buffer.from(actual);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(a, b);
+function sessionToAuthResult(
+  session: ValidatedSession,
+  method: "cookie" | "bearer-session",
+  refreshedCookie?: { token: string; maxAgeSeconds: number },
+): AuthResult {
+  return {
+    ok: true,
+    email: session.user.email,
+    user: session.user,
+    scopes: scopesForRole(session.user.role),
+    method,
+    sessionId: session.sessionId,
+    ...(refreshedCookie ? { refreshedCookie } : {}),
+  };
 }
 
 export function createAuthenticator(
@@ -107,16 +163,17 @@ export function createAuthenticator(
   const issuer = `https://${cloudflareAccess?.teamDomain}`;
   const jwks = cloudflareAccess && createRemoteJWKSet(new URL(`${issuer}/cdn-cgi/access/certs`));
   const slidingTtlMs = sessionTtlMs(oidc);
+  const maxAbsoluteTtlMs = maxSessionTtlMs(oidc);
 
   return async function authenticate(headers: Headers): Promise<AuthResult> {
-    const authHeader = headers.get("authorization") ?? "";
-    if (authHeader.startsWith("Bearer ")) {
-      const candidate = authHeader.slice(7);
+    const authHeader = headers.get("authorization");
+    if (authHeader && /^bearer\b/i.test(authHeader.trim())) {
+      const candidate = parseBearerToken(authHeader);
       if (candidate) {
         const matched = new Set<AuthScope>();
         let found = false;
         for (const entry of configuredTokens) {
-          if (tokenMatches(candidate, entry.token)) {
+          if (timingSafeEqualString(candidate, entry.token)) {
             found = true;
             for (const scope of entry.scopes) matched.add(scope);
           }
@@ -128,19 +185,13 @@ export function createAuthenticator(
           const session = await authStore.validateSession(candidate, {
             kind: "bearer",
             slidingTtlMs,
+            maxAbsoluteTtlMs,
           });
-          if (session) {
-            return {
-              ok: true,
-              email: session.user.email,
-              user: session.user,
-              scopes: scopesForRole(session.user.role),
-              method: "bearer-session",
-              sessionId: session.sessionId,
-            };
-          }
+          if (session) return sessionToAuthResult(session, "bearer-session");
         }
       }
+      // Do not fall through to ambient cookies, Cloudflare Access, or dev bypass on an explicit invalid Bearer token.
+      return { ok: false };
     }
 
     if (authStore) {
@@ -150,17 +201,20 @@ export function createAuthenticator(
         const session = await authStore.validateSession(cookieToken, {
           kind: "cookie",
           slidingTtlMs,
+          maxAbsoluteTtlMs,
         });
         if (session) {
-          return {
-            ok: true,
-            email: session.user.email,
-            user: session.user,
-            scopes: scopesForRole(session.user.role),
-            method: "cookie",
-            sessionId: session.sessionId,
-          };
+          const refreshedCookie =
+            session.refreshedTtlMs !== undefined
+              ? {
+                  token: cookieToken,
+                  maxAgeSeconds: Math.max(1, Math.floor(session.refreshedTtlMs / 1000)),
+                }
+              : undefined;
+          return sessionToAuthResult(session, "cookie", refreshedCookie);
         }
+        // Reject revoked/expired/disabled OIDC sessions rather than falling through to Cloudflare Access.
+        return { ok: false };
       }
     }
 

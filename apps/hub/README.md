@@ -133,7 +133,8 @@ no valid push key for that platform: check it with `eas credentials`.
 - Each plugin's settings are the `settings` schema at the top of its `server.ts`.
 - A plugin with wrong settings shows an error on the dashboard. The rest of the hub keeps working.
 - Set `push:` (`type: ntfy` or `type: webhook`) to forward urgent notifications and new dashboard
-  alerts off-LAN. Notification history is persisted to `<dataDir>/notifications.json`.
+  alerts off-LAN. Notification history is persisted in PostgreSQL (or `<dataDir>/notifications.json`
+  when no database is configured).
 - Pinned certificates in `NODE_EXTRA_CA_CERTS` are checked automatically and raise a hub alert
   within 30 days of expiration.
 

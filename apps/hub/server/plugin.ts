@@ -29,6 +29,8 @@ export interface PluginContext<Settings> {
   /** Sends to the phones of users who may view this plugin and want to know. Never rejects. */
   pushToEligible(request: MobilePushRequest): Promise<void>;
   recordActivity(entry: ActivityInput): void;
+  /** Tells open dashboard pages to refresh this plugin's data. */
+  invalidate(): void;
 }
 
 export interface Speaker {

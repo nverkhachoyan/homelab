@@ -121,3 +121,19 @@ test("query filters excluded sources and system category before applying limit",
     ["Person seen", "Blind opened"],
   );
 });
+
+test("query escapes LIKE wildcards and handles NUL bytes cleanly", async (t) => {
+  const { db } = await openTestDb(t);
+  const activity = new ActivityLog({ db });
+  activity.record("ups", { category: "system", title: "Battery at 50% capacity" });
+  activity.record("matter", { category: "home", title: "Blinds opened" });
+  await activity.flush();
+
+  const percentMatches = await activity.query({ q: "%" });
+  assert.deepEqual(
+    percentMatches.map((e) => e.title),
+    ["Battery at 50% capacity"],
+  );
+  assert.deepEqual(await activity.query({ q: "_" }), []);
+  assert.deepEqual(await activity.query({ q: "abc\0def" }), []);
+});

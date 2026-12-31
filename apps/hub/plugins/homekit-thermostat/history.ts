@@ -1,10 +1,10 @@
 import {
   desc,
-  errorMessage,
   type HubDb,
   type Logger,
   type Store,
   thermostatEvents,
+  WriteQueue,
 } from "../../server/sdk.js";
 import type {
   HvacAction,
@@ -28,10 +28,7 @@ export interface HubRequest extends ThermostatControlRequest {
 }
 
 function rowToEvent(row: typeof thermostatEvents.$inferSelect): ThermostatEvent {
-  const at =
-    row.occurredAt instanceof Date
-      ? row.occurredAt.toISOString()
-      : new Date(row.occurredAt).toISOString();
+  const at = row.occurredAt.toISOString();
   if (row.kind === "mode") {
     return {
       at,
@@ -132,7 +129,7 @@ export function detectEvents(
 export class ThermostatHistory {
   private events: ThermostatEvent[];
   private request?: HubRequest;
-  private writeChain: Promise<void> = Promise.resolve();
+  private readonly writes: WriteQueue;
 
   constructor(
     private readonly store: Store<ThermostatEvent[]>,
@@ -141,6 +138,7 @@ export class ThermostatHistory {
     private readonly db?: HubDb,
   ) {
     this.events = db ? [] : (store.read() ?? []);
+    this.writes = new WriteQueue(log);
   }
 
   /** Preloads the latest events from Postgres (chronological order in memory). */
@@ -171,7 +169,7 @@ export class ThermostatHistory {
   }
 
   async flush(): Promise<void> {
-    await this.writeChain;
+    await this.writes.flush();
   }
 
   noteHubRequest(request: ThermostatControlRequest): void {
@@ -189,33 +187,29 @@ export class ThermostatHistory {
     this.events = [...this.events, ...added].slice(-MAX_MEMORY_EVENTS);
     if (this.db) {
       const db = this.db;
-      this.writeChain = this.writeChain
-        .then(async () => {
-          for (const event of added) {
-            await db
-              .insert(thermostatEvents)
-              .values({
-                occurredAt: new Date(event.at),
-                kind: event.kind,
-                fromValue: String(event.from),
-                toValue: String(event.to),
-                source: event.kind === "action" ? null : event.source,
-                currentTempF: event.kind === "action" ? event.currentTempF : null,
-                ranSeconds: event.kind === "action" ? event.ranSeconds : null,
-              })
-              .onConflictDoNothing({
-                target: [
-                  thermostatEvents.occurredAt,
-                  thermostatEvents.kind,
-                  thermostatEvents.fromValue,
-                  thermostatEvents.toValue,
-                ],
-              });
-          }
-        })
-        .catch((err) => {
-          this.log.warn(`could not persist thermostat history: ${errorMessage(err)}`);
-        });
+      this.writes.enqueue("persisting thermostat history", async () => {
+        for (const event of added) {
+          await db
+            .insert(thermostatEvents)
+            .values({
+              occurredAt: new Date(event.at),
+              kind: event.kind,
+              fromValue: String(event.from),
+              toValue: String(event.to),
+              source: event.kind === "action" ? null : event.source,
+              currentTempF: event.kind === "action" ? event.currentTempF : null,
+              ranSeconds: event.kind === "action" ? event.ranSeconds : null,
+            })
+            .onConflictDoNothing({
+              target: [
+                thermostatEvents.occurredAt,
+                thermostatEvents.kind,
+                thermostatEvents.fromValue,
+                thermostatEvents.toValue,
+              ],
+            });
+        }
+      });
     } else {
       this.store.write(this.events);
     }
