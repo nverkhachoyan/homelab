@@ -8,6 +8,7 @@ import type { MqttClient } from "./mqtt.js";
 import type { Store } from "./store.js";
 import type {
   ActivityInput,
+  HubAlert,
   MobilePushRequest,
   NotifyMode,
   NotifyRequest,
@@ -41,7 +42,7 @@ export interface PluginParts {
   readOnlyPosts?: RegExp[];
   /** Like `readOnlyPosts`, but only for signed-in people. API tokens still need control. */
   viewerPosts?: RegExp[];
-  alerts?(): Array<string | { message: string; urgent: boolean }>;
+  alerts?(): Array<string | Omit<HubAlert, "plugin">>;
   /** What this plugin sends with `pushToEligible`. */
   phoneAlerts?: PhoneAlert[];
   pill?(): StatusPill;

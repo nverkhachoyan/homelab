@@ -161,3 +161,32 @@ test("AlertWatcher retries on failure and isolates throwing alert collectors", a
   await watcher.check();
   assert.equal(attempts, 2);
 });
+
+test("AlertWatcher keeps quiet alerts in the history without telling anyone", async () => {
+  const told: string[] = [];
+  const history: string[] = [];
+  let alerts: HubAlert[] = [
+    { plugin: "gate-lock", message: "Low battery", quiet: true },
+    { plugin: "matter", message: "Offline" },
+  ];
+  const watcher = new AlertWatcher(
+    () => alerts,
+    { send: async ({ message }) => void told.push(`sink: ${message}`) },
+    "Hub",
+    {
+      pushToMobile: async ({ message }) => void told.push(`phone: ${message}`),
+      onTransition: ({ kind, alert }) => void history.push(`${kind}: ${alert.message}`),
+    },
+  );
+  await watcher.check();
+  await watcher.check();
+  alerts = [];
+  await watcher.check();
+  assert.deepEqual(told, ["phone: Offline", "sink: Offline"]);
+  assert.deepEqual(history, [
+    "raised: Low battery",
+    "raised: Offline",
+    "resolved: Low battery",
+    "resolved: Offline",
+  ]);
+});

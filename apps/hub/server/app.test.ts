@@ -195,7 +195,10 @@ test("reports the hub's status", async () => {
   const { request } = await setup({
     systemAlerts: () => [{ plugin: "system", message: "TLS certificate expires soon." }],
     plugins: {
-      sensor: { alerts: () => ["Low battery"], pill: () => ({ text: "1 low", tone: "warn" }) },
+      sensor: {
+        alerts: () => ["Low battery", { message: "Only noted", quiet: true }],
+        pill: () => ({ text: "1 low", tone: "warn" }),
+      },
       broken: new Error("no such device"),
       lamp,
     },

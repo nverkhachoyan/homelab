@@ -61,14 +61,7 @@ export function AlertSettingsScreen() {
               {renderAlerts(others)}
             </Section>
           )}
-          {problems.length > 0 && (
-            <Section
-              title="Home problems"
-              footer={<Text>You always hear it if the gate may be unlocked.</Text>}
-            >
-              {renderAlerts(problems)}
-            </Section>
-          )}
+          {problems.length > 0 && <Section title="Home problems">{renderAlerts(problems)}</Section>}
         </Form>
       </Host>
       <Stack.Screen options={{ title: "Phone Alerts" }} />

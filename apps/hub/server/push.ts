@@ -178,13 +178,13 @@ export class AlertWatcher {
         if (this.active.has(key)) continue;
         this.active.add(key);
         changed = true;
-        if (!this.mobilePushed.has(key)) {
+        if (!alert.quiet && !this.mobilePushed.has(key)) {
           this.mobilePushed.add(key);
           void this.pushToMobile?.(alert).catch((err: unknown) => {
             log.warn(`mobile push failed for ${alert.plugin}: ${errorMessage(err)}`);
           });
         }
-        if (this.sink) {
+        if (this.sink && !alert.quiet) {
           try {
             await this.sink.send({
               title: `${this.title}: ${alert.plugin}`,
