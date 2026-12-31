@@ -3,8 +3,8 @@ kind: Service
 metadata:
   name: mosquitto
 spec:
-  # NodePort 31883 lets Frigate on poseidon connect over Tailscale
-  # (100.115.227.90:31883) while in-cluster pods use mosquitto:1883.
+  # NodePort 31883 lets Frigate and the bridges connect over the LAN
+  # (192.168.1.21:31883) while in-cluster pods use mosquitto:1883.
   type: NodePort
   selector:
     app: mosquitto

@@ -3,7 +3,7 @@
 variable "proxmox_endpoint" {
   description = "Proxmox API endpoint. Credentials are provided by PROXMOX_VE_API_TOKEN."
   type        = string
-  default     = "https://zeus.alligator-rainbow.ts.net:8006/"
+  default     = "https://192.168.1.11:8006/"
 }
 
 variable "proxmox_insecure" {
