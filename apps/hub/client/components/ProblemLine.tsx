@@ -12,10 +12,9 @@ import { Platform, Pressable, StyleSheet, View } from "react-native";
 import { HubContext } from "../hooks/useHub";
 import { useDismissAlert, useHubConnection } from "../hooks/useHubStatus";
 import { useRefreshAll } from "../hooks/usePolling";
-import { pluginLabel } from "../lib/admin";
 import { formatWhen } from "../lib/format";
 import { listProblems, type Problem } from "../lib/home";
-import { findPluginSection, findPluginUi } from "../plugin";
+import { findPluginLabel, findPluginSection, findPluginUi } from "../plugin";
 import { type SectionId, sectionHref } from "../sections";
 import { metrics, separatorWidth, useTheme } from "../theme";
 import { Button } from "./Button";
@@ -134,7 +133,7 @@ export function ProblemLine() {
 
   // A plugin that did not start has no card to say so.
   const failed = new Set(status.plugins.filter(({ error }) => error).map(({ id }) => id));
-  const problems = listProblems(status, pluginLabel).filter(
+  const problems = listProblems(status, findPluginLabel).filter(
     ({ plugin, message }) => failed.has(plugin) || !findPluginUi(plugin)?.homeSays?.(message),
   );
   const [first] = problems;

@@ -118,6 +118,7 @@ function NetworkCard() {
 }
 
 export default {
+  label: "UniFi Network",
   icon: Router,
   section: "system",
   cards: [NetworkCard],

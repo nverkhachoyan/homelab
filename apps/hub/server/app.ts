@@ -23,8 +23,10 @@ import type { OidcClient } from "./oidc.js";
 import { PermissionManager, type Principal } from "./permissions.js";
 import { alertChoicesSchema, PhoneAlerts, PROBLEM_ALERTS, phoneAlertId } from "./phone-alerts.js";
 import type { PluginHost } from "./plugin-host.js";
+import { PluginSettingsManager } from "./plugin-settings.js";
 import type {
   ActivityCategory,
+  AdminPluginSummary,
   AuthUser,
   HubAlert,
   HubStatus,
@@ -71,6 +73,8 @@ interface AppOptions {
   authStore?: AuthStore;
   oidcClient?: OidcClient;
   permissions?: PermissionManager;
+  pluginSettings?: PluginSettingsManager;
+  syncPocketIdGroups?: () => Promise<void>;
   pushTokens?: PushTokenStore;
   phoneAlerts?: PhoneAlerts;
   dismissals?: AlertDismissals;
@@ -90,12 +94,19 @@ function requireScope(scope: AuthScope): MiddlewareHandler<{ Variables: AppVaria
   };
 }
 
-export function collectHubAlerts(host: PluginHost, systemAlerts?: () => HubAlert[]): HubAlert[] {
+export function collectHubAlerts(
+  host: PluginHost,
+  systemAlerts?: () => HubAlert[],
+  pluginSettings?: PluginSettingsManager,
+): HubAlert[] {
   const pluginAlerts = host.plugins.flatMap(({ id, error, parts }) => {
+    const muteAlerts = pluginSettings?.get(id).muteAlerts ?? false;
     const alerts = error ? [`The ${id} plugin could not start.`] : (parts.alerts?.() ?? []);
-    return alerts.map((alert) =>
-      typeof alert === "string" ? { plugin: id, message: alert } : { plugin: id, ...alert },
-    );
+    return alerts.map((alert) => {
+      const normalized =
+        typeof alert === "string" ? { plugin: id, message: alert } : { plugin: id, ...alert };
+      return muteAlerts ? { ...normalized, quiet: true } : normalized;
+    });
   });
   return [...(systemAlerts?.() ?? []), ...pluginAlerts];
 }
@@ -120,6 +131,8 @@ export function createApp({
   authStore,
   oidcClient,
   permissions,
+  pluginSettings,
+  syncPocketIdGroups,
   pushTokens,
   phoneAlerts = new PhoneAlerts(),
   dismissals = new AlertDismissals(),
@@ -136,9 +149,16 @@ export function createApp({
   const pluginIds = host.plugins.map(({ id }) => id);
   const perms =
     permissions ??
-    new PermissionManager(pluginIds, links, undefined, () =>
-      events?.emit("invalidate", { topic: "status" }),
+    new PermissionManager(
+      pluginIds,
+      links,
+      undefined,
+      () => events?.emit("invalidate", { topic: "status" }),
+      config.oidc?.adminGroup,
     );
+  const settingsMgr =
+    pluginSettings ??
+    new PluginSettingsManager(undefined, () => events?.emit("invalidate", { topic: "status" }));
   const getPrincipal = (c: {
     get: <K extends keyof AppVariables>(k: K) => AppVariables[K];
   }): Principal => ({
@@ -153,7 +173,13 @@ export function createApp({
 
   app.route(
     "/api/auth",
-    createAuthRoutes({ oidc: config.oidc, oidcClient, authStore, authenticate }),
+    createAuthRoutes({
+      oidc: config.oidc,
+      oidcClient,
+      authStore,
+      onUserSignedIn: (groups) => perms.syncOidcGroups(groups.map((name) => ({ name }))),
+      authenticate,
+    }),
   );
 
   const requireAuth: MiddlewareHandler<{ Variables: AppVariables }> = async (c, next) => {
@@ -215,10 +241,9 @@ export function createApp({
     return next();
   });
 
-  /** The alerts a person may see, dismissed or not. */
   const visibleAlerts = (principal: Principal) => {
     const canSystem = perms.canViewSystem(principal);
-    return collectHubAlerts(host, canSystem ? systemAlerts : undefined).filter(
+    return collectHubAlerts(host, canSystem ? systemAlerts : undefined, settingsMgr).filter(
       ({ plugin, quiet }) =>
         !quiet &&
         (plugin === "system" ? canSystem : perms.canAccessPlugin(principal, plugin, "read")),
@@ -247,12 +272,17 @@ export function createApp({
       uptimeSeconds: Math.floor((Date.now() - startedAtMs) / 1000),
       quietHours: { range: "", active: false },
       mqttConnected: canSystem ? isMqttConnected() : null,
-      plugins: visiblePlugins.map(({ id, error, parts }) => ({
-        id,
-        error,
-        pill: parts.pill?.(),
-        ...(dismissedPlugins.has(id) ? { alertsDismissed: true } : {}),
-      })),
+      plugins: visiblePlugins.map(({ id, error, parts }) => {
+        const pluginConfig = settingsMgr.get(id);
+        return {
+          id,
+          error,
+          pill: parts.pill?.(),
+          ...(dismissedPlugins.has(id) ? { alertsDismissed: true } : {}),
+          ...(pluginConfig.showOnOverview ? {} : { showOnOverview: false }),
+          ...(pluginConfig.showCards ? {} : { showCards: false }),
+        };
+      }),
       alerts: alerts.filter((alert) => !isDismissed(alert)),
     };
     return c.json(status);
@@ -270,15 +300,39 @@ export function createApp({
     return c.json({ ok: true });
   });
 
+  const describePlugins = (): AdminPluginSummary[] =>
+    host.plugins.map(({ id, error, parts }) => {
+      const rawAlerts = error ? [`The ${id} plugin could not start.`] : (parts.alerts?.() ?? []);
+      const activeAlerts = rawAlerts.filter((alert) =>
+        typeof alert === "string" ? true : !alert.quiet,
+      ).length;
+      return {
+        id,
+        ...(error ? { error } : {}),
+        ...(parts.pill ? { pill: parts.pill() } : {}),
+        activeAlerts,
+        hasAlerts: Boolean(parts.alerts),
+        announces: Boolean(parts.announces),
+        phoneAlerts: (parts.phoneAlerts ?? []).map((alert) => ({
+          ...alert,
+          id: phoneAlertId(id, alert.id),
+        })),
+        settings: settingsMgr.get(id),
+      };
+    });
+
   app.use("/api/admin/*", requireScope("admin"));
   app.route(
     "/api/admin",
     createAdminRoutes({
       permissions: perms,
+      pluginSettings: settingsMgr,
       pluginIds,
+      describePlugins,
       links,
       authStore,
       oidcIssuer: config.oidc?.issuer,
+      syncPocketIdGroups,
     }),
   );
 

@@ -1,7 +1,7 @@
 import { Stack } from "expo-router/stack";
 import { useTheme } from "../theme";
 
-export function AccountStack() {
+export function SettingsStack() {
   const { colors } = useTheme();
   return (
     <Stack

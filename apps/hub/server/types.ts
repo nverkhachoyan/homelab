@@ -38,8 +38,9 @@ export interface PluginStatus {
   id: string;
   error?: string;
   pill?: StatusPill;
-  /** This person has dismissed some of its alerts, so its pill is no news to them. */
   alertsDismissed?: boolean;
+  showOnOverview?: boolean;
+  showCards?: boolean;
 }
 
 export interface HubLink {
@@ -54,6 +55,7 @@ export interface AuthUser {
   email?: string;
   name: string;
   role: UserRole;
+  groups?: string[];
 }
 
 export type SessionKind = "cookie" | "bearer";
@@ -85,6 +87,40 @@ export interface MemberPermissions {
   hiddenLinks: string[];
 }
 
+export interface AccessRole {
+  id: string;
+  name: string;
+  source: "builtin" | "oidc";
+  permissions: MemberPermissions;
+}
+
+export interface UserPermissionOverrides {
+  plugins?: Record<string, PluginAccessLevel>;
+  showSystemSection?: boolean;
+  showActivity?: boolean;
+  allowSpeech?: boolean;
+  hiddenLinks?: string[];
+}
+
+export interface PluginSettings {
+  showOnOverview: boolean;
+  showCards: boolean;
+  muteAlerts: boolean;
+  muteVoice: boolean;
+  muteActivity: boolean;
+}
+
+export interface AdminPluginSummary {
+  id: string;
+  error?: string;
+  pill?: StatusPill;
+  activeAlerts: number;
+  hasAlerts: boolean;
+  announces: boolean;
+  phoneAlerts: PhoneAlert[];
+  settings: PluginSettings;
+}
+
 export interface HubCapabilities {
   admin: boolean;
   system: boolean;
@@ -98,6 +134,7 @@ export interface AdminUserSummary {
   email?: string;
   name: string;
   role: UserRole;
+  groups: string[];
   disabledAt: string | null;
   createdAt: string;
   activeSessionCount: number;
@@ -105,11 +142,17 @@ export interface AdminUserSummary {
 }
 
 export interface AdminOverviewResponse {
+  /** Legacy default-role permissions kept for older mobile builds. */
   permissions: MemberPermissions;
+  roles: AccessRole[];
+  userOverrides: Record<string, UserPermissionOverrides>;
+  /** Legacy plugin ID list kept for older mobile builds. */
   plugins: string[];
+  pluginDetails: AdminPluginSummary[];
   links: HubLink[];
   users: AdminUserSummary[];
   oidcIssuer?: string;
+  pocketIdSyncEnabled?: boolean;
 }
 
 export interface HubStatus {

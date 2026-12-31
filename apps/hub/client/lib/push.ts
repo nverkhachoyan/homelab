@@ -7,7 +7,7 @@ const PUSH_PAGES: readonly SectionHref[] = [
   "/solar",
   "/overview/media",
   "/system",
-  "/admin",
+  "/settings",
 ];
 /** Set by the hub rather than meant for the page. */
 const RESERVED = new Set(["url", "snapshotUrl"]);

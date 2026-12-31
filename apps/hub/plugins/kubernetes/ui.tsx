@@ -135,6 +135,7 @@ function KubernetesCard() {
 }
 
 export default {
+  label: "Kubernetes",
   icon: Boxes,
   section: "system",
   cards: [KubernetesCard],

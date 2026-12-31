@@ -16,14 +16,22 @@ import { EventBus } from "./events.js";
 import { ExpoPushSink, MobilePush } from "./expo-push.js";
 import { MqttConnection } from "./mqtt.js";
 import { Notifier } from "./notifier.js";
-import { PermissionManager } from "./permissions.js";
+import { PermissionManager, type StoredAccessPolicy } from "./permissions.js";
 import { PhoneAlerts } from "./phone-alerts.js";
 import { PluginHost } from "./plugin-host.js";
+import { PluginSettingsManager } from "./plugin-settings.js";
+import { syncPocketId } from "./pocket-id.js";
 import { AlertWatcher, createPushSink } from "./push.js";
 import { createFileStore, type Store } from "./store.js";
-import type { ActivityEntry, MemberPermissions, NotificationLogEntry } from "./types.js";
+import type {
+  ActivityEntry,
+  MemberPermissions,
+  NotificationLogEntry,
+  PluginSettings,
+} from "./types.js";
 
 const PRUNE_INTERVAL_MS = 6 * 60 * 60_000;
+const POCKET_ID_SYNC_INTERVAL_MS = 15 * 60_000;
 
 const { hub: config, plugins } = loadConfig(process.env.HUB_CONFIG ?? "hub.yaml");
 
@@ -61,6 +69,16 @@ const activity = new ActivityLog({
   db,
   onChange: () => events.emit("invalidate", { topic: "activity" }),
 });
+const pluginSettings = new PluginSettingsManager(
+  openStore<Record<string, Partial<PluginSettings>>>("plugin-settings"),
+  () => events.emit("invalidate", { topic: "status" }),
+);
+
+const recordActivityIfEnabled = (source: string, entry: Parameters<ActivityLog["record"]>[1]) => {
+  if (pluginSettings.get(source).muteActivity) return;
+  activity.record(source, entry);
+};
+
 const notifier = new Notifier({
   store: db
     ? undefined
@@ -68,7 +86,7 @@ const notifier = new Notifier({
   db,
   push,
   onChange: () => events.emit("invalidate", { topic: "notifications" }),
-  onRecord: (entry) => activity.record(entry.source, notificationToActivity(entry)),
+  onRecord: (entry) => recordActivityIfEnabled(entry.source, notificationToActivity(entry)),
 });
 await activity.load();
 await notifier.load();
@@ -81,9 +99,14 @@ const host: PluginHost = new PluginHost({
   mqtt,
   store: openStore,
   db,
-  notify: (request) => notifier.send(request),
+  notify: async (request) => {
+    if (pluginSettings.get(request.source).muteVoice) {
+      return { status: "sent" };
+    }
+    return notifier.send(request);
+  },
   pushToEligible: async (pluginId, request) => mobilePush?.pushToEligible(pluginId, request),
-  recordActivity: (source, entry) => activity.record(source, entry),
+  recordActivity: recordActivityIfEnabled,
 });
 await host.loadAll(plugins);
 notifier.speaker = host.plugins.find(({ parts }) => parts.speaker)?.parts.speaker;
@@ -91,9 +114,36 @@ notifier.speaker = host.plugins.find(({ parts }) => parts.speaker)?.parts.speake
 const permissions = new PermissionManager(
   host.plugins.map(({ id }) => id),
   config.links,
-  openStore<MemberPermissions>("role-permissions"),
+  openStore<StoredAccessPolicy | MemberPermissions>("role-permissions"),
   () => events.emit("invalidate", { topic: "status" }),
+  config.oidc?.adminGroup,
 );
+
+let pocketIdSyncTimer: ReturnType<typeof setInterval> | undefined;
+const syncPocketIdGroups = config.oidc?.apiKey
+  ? async () => {
+      const oidc = config.oidc;
+      if (!oidc?.apiKey) return;
+      const result = await syncPocketId(oidc);
+      permissions.syncOidcGroups(result.groups);
+      if (authStore?.syncUserGroupsByOidcSub) {
+        const updated = await authStore.syncUserGroupsByOidcSub(result.userMemberships);
+        if (updated > 0) events.emit("invalidate", { topic: "status" });
+      }
+    }
+  : undefined;
+
+if (syncPocketIdGroups) {
+  await syncPocketIdGroups().catch((err) => {
+    console.warn("[pocket-id] initial group sync failed:", err);
+  });
+  pocketIdSyncTimer = setInterval(() => {
+    void syncPocketIdGroups().catch((err) => {
+      console.warn("[pocket-id] scheduled group sync failed:", err);
+    });
+  }, POCKET_ID_SYNC_INTERVAL_MS);
+  pocketIdSyncTimer.unref?.();
+}
 
 const phoneAlerts = new PhoneAlerts(openStore("phone-alerts"));
 const dismissals = new AlertDismissals(openStore("dismissed-alerts"));
@@ -110,7 +160,7 @@ const mobilePush =
 
 const alertWatcher = new AlertWatcher(
   () => {
-    const alerts = collectHubAlerts(host, systemAlerts);
+    const alerts = collectHubAlerts(host, systemAlerts, pluginSettings);
     dismissals.forgetResolved(alerts);
     return alerts;
   },
@@ -120,7 +170,7 @@ const alertWatcher = new AlertWatcher(
     store: openStore<string[]>("active-alerts"),
     pushToMobile: async (alert) => mobilePush?.pushAlertToAdmins(alert),
     onTransition: ({ kind, alert }) => {
-      activity.record(alert.plugin, {
+      recordActivityIfEnabled(alert.plugin, {
         category: "system",
         title: kind === "raised" ? alert.message : `Resolved: ${alert.message}`,
         tone: kind === "raised" ? "warn" : "ok",
@@ -140,6 +190,8 @@ const app = createApp({
   events,
   authStore,
   permissions,
+  pluginSettings,
+  syncPocketIdGroups,
   pushTokens,
   phoneAlerts,
   dismissals,
@@ -164,6 +216,7 @@ function shutdown(signal: string) {
   events.emit("shutdown", {});
   const stopServices = async () => {
     clearInterval(pruneTimer);
+    clearInterval(pocketIdSyncTimer);
     alertWatcher?.stop();
     host.stop();
     mqtt?.stop();

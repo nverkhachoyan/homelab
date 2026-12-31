@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { groupPlugins, presetPermissions } from "../lib/admin.ts";
+import type { AccessRole } from "../../server/types.js";
+import {
+  groupPlugins,
+  presetPermissions,
+  resolveInheritedPluginLevel,
+  summarizePluginRow,
+  summarizeRole,
+} from "../lib/admin.ts";
 import { initialsFor } from "../lib/format.ts";
 import type { SectionId } from "../sections";
 
@@ -11,6 +18,11 @@ const links = [
 const plugins = ["matter", "frigate", "kubernetes"];
 
 test("presets set plugin levels, the system page and infra links", () => {
+  const none = presetPermissions("none", plugins, links);
+  assert.deepEqual(none.plugins, { matter: "none", frigate: "none", kubernetes: "none" });
+  assert.equal(none.showActivity, false);
+  assert.deepEqual(none.hiddenLinks, ["https://radarr.test", "https://jellyfin.test"]);
+
   const home = presetPermissions("home", plugins, links);
   assert.deepEqual(home.plugins, { matter: "control", frigate: "read", kubernetes: "none" });
   assert.equal(home.showSystemSection, false);
@@ -36,6 +48,57 @@ test("plugins are grouped by section in page order", () => {
     { section: "media", ids: ["media"] },
     { section: "system", ids: ["kubernetes"] },
   ]);
+});
+
+test("resolves inherited plugin level across Pocket ID groups and summarizes rows", () => {
+  const roles: AccessRole[] = [
+    {
+      id: "default",
+      name: "Default",
+      source: "builtin",
+      permissions: presetPermissions("home", plugins, links),
+    },
+    {
+      id: "guests",
+      name: "Guests",
+      source: "oidc",
+      permissions: presetPermissions("none", plugins, links),
+    },
+    {
+      id: "cameras",
+      name: "Cameras",
+      source: "oidc",
+      permissions: {
+        ...presetPermissions("none", plugins, links),
+        plugins: { matter: "none", frigate: "read", kubernetes: "none" },
+      },
+    },
+  ];
+
+  assert.equal(resolveInheritedPluginLevel([], roles, "matter"), "control");
+  assert.equal(resolveInheritedPluginLevel(["guests"], roles, "matter"), "none");
+  assert.equal(resolveInheritedPluginLevel(["guests", "cameras"], roles, "frigate"), "read");
+  assert.equal(summarizeRole(roles[0]), "1 control · 1 view");
+
+  const summary = summarizePluginRow(
+    {
+      id: "frigate",
+      activeAlerts: 0,
+      hasAlerts: false,
+      announces: true,
+      phoneAlerts: [],
+      settings: {
+        showOnOverview: false,
+        showCards: true,
+        muteAlerts: false,
+        muteVoice: true,
+        muteActivity: false,
+      },
+    },
+    roles,
+    { u1: { plugins: { frigate: "control" } } },
+  );
+  assert.equal(summary, "Default: View · 1 override · off Overview, voice muted");
 });
 
 test("initials come from the first and last name", () => {

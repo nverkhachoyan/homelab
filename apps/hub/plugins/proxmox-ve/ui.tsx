@@ -98,6 +98,7 @@ function ProxmoxCard() {
 }
 
 export default {
+  label: "Proxmox VE",
   icon: Server,
   section: "system",
   cards: [ProxmoxCard],

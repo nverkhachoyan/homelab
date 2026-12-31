@@ -31,6 +31,7 @@ function LockCard() {
 }
 
 export default {
+  label: "Gate Lock",
   icon: Lock,
   section: "devices",
   cards: [LockCard],

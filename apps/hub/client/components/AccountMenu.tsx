@@ -6,7 +6,7 @@ import {
   ExternalLink,
   Laptop,
   LogOut,
-  Shield,
+  Settings,
   Smartphone,
   Trash2,
   User,
@@ -138,37 +138,35 @@ function AccountPanel({ user, oidcEnabled, onClose }: AccountMenuProps & { onClo
         <Badge tone={isAdmin ? "ok" : "muted"}>{isAdmin ? "Admin" : "Family"}</Badge>
       </View>
 
+      <Pressable
+        {...hoverProps}
+        role="link"
+        onPress={() => {
+          onClose();
+          router.navigate(sectionHref("settings"));
+        }}
+        style={[
+          styles.settingsLink,
+          { backgroundColor: hovered ? withAlpha(colors.accent, 0.2) : colors.accentSoft },
+        ]}
+      >
+        <Icon icon={Settings} size={16} color={colors.accent} />
+        <Text color="accent" size={13.5} weight="500" style={styles.identity}>
+          Settings
+        </Text>
+        <Icon icon={ChevronRight} size={16} color={colors.accent} />
+      </Pressable>
+
       <Button
         icon={BellRing}
         role="link"
         onPress={() => {
           onClose();
-          router.navigate("/account/alerts");
+          router.navigate("/settings/alerts");
         }}
       >
         Phone alerts
       </Button>
-
-      {isAdmin && (
-        <Pressable
-          {...hoverProps}
-          role="link"
-          onPress={() => {
-            onClose();
-            router.navigate(sectionHref("admin"));
-          }}
-          style={[
-            styles.admin,
-            { backgroundColor: hovered ? withAlpha(colors.accent, 0.2) : colors.accentSoft },
-          ]}
-        >
-          <Icon icon={Shield} size={16} color={colors.accent} />
-          <Text color="accent" size={13.5} weight="500" style={styles.identity}>
-            Admin & family access
-          </Text>
-          <Icon icon={ChevronRight} size={16} color={colors.accent} />
-        </Pressable>
-      )}
 
       {!hasSidebar && (hasMedia || links.length > 0) && (
         <View style={styles.links}>
@@ -335,7 +333,7 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   identity: { flex: 1, minWidth: 0, gap: 2 },
-  admin: {
+  settingsLink: {
     flexDirection: "row",
     alignItems: "center",
     gap: 10,

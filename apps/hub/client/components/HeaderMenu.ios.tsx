@@ -29,24 +29,16 @@ export function HeaderMenu() {
       <Menu
         icon="person.crop.circle"
         title={user?.name}
-        accessibilityLabel={user ? `Account and settings for ${user.name}` : "Settings"}
+        accessibilityLabel={user ? `Settings for ${user.name}` : "Settings"}
       >
-        {user && (
-          <MenuAction icon="person.text.rectangle" onPress={() => router.navigate("/account")}>
-            Account & Devices
+        {(user || status?.capabilities?.admin) && (
+          <MenuAction icon="gearshape" onPress={() => router.navigate("/settings")}>
+            Settings
           </MenuAction>
         )}
         {user && (
-          <MenuAction icon="bell.badge" onPress={() => router.navigate("/account/alerts")}>
+          <MenuAction icon="bell.badge" onPress={() => router.navigate("/settings/alerts")}>
             Phone Alerts
-          </MenuAction>
-        )}
-        {status?.capabilities?.admin && (
-          <MenuAction
-            icon="person.2.badge.gearshape"
-            onPress={() => router.navigate("/account/admin")}
-          >
-            Family Access
           </MenuAction>
         )}
         {sections.some(({ id }) => id === "media") && status && (

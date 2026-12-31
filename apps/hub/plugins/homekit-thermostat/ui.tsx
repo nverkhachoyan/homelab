@@ -32,6 +32,7 @@ function ThermostatCard() {
 }
 
 export default {
+  label: "Thermostat",
   icon: Thermometer,
   section: "devices",
   cards: [ThermostatCard],

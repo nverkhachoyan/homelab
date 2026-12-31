@@ -71,7 +71,7 @@ for (const [name, open] of Object.entries(openStores)) {
     await tokens.upsertToken({ token: "phone", platform: "ios", deviceName: "iPhone", ...alice });
     await tokens.upsertToken({ token: "phone", platform: "ios", ...bob });
     assert.deepEqual(await tokens.listActiveRecipients(), [
-      { token: "phone", userId: bob.userId, role: "member", platform: "ios" },
+      { token: "phone", userId: bob.userId, role: "member", groups: [], platform: "ios" },
     ]);
   });
 
@@ -120,7 +120,7 @@ for (const [name, open] of Object.entries(openStores)) {
 
 test("the push token table cascades, checks platforms and skips disabled users", async (t) => {
   const db = await openDatabase(t);
-  assert.deepEqual(await runMigrations(db), [1, 2, 3]);
+  assert.deepEqual(await runMigrations(db), [1, 2, 3, 4]);
   assert.deepEqual(await runMigrations(db), []);
   const applied = await db.query("SELECT name FROM schema_migrations WHERE version = 3");
   assert.deepEqual(applied.rows, [{ name: "device_push_tokens" }]);

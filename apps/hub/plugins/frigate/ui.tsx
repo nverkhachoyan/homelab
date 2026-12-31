@@ -4,6 +4,7 @@ import { CamerasScreen } from "./ui/CamerasScreen";
 import { HomeCamera } from "./ui/HomeCamera";
 
 export default {
+  label: "Cameras",
   icon: Camera,
   section: "cameras",
   cards: [CamerasScreen],

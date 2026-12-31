@@ -38,6 +38,9 @@ mqtt:
 #   publicUrl: https://hub.example.com
 #   adminGroup: admin
 #   sessionTtlDays: 60
+#   # Optional: sync Pocket ID groups and memberships via its REST API.
+#   apiUrl: http://pocket-id.auth.svc.cluster.local:1411
+#   apiKey: ${POCKET_ID_API_KEY}
 #   # URL schemes the mobile app may return to after sign-in. Defaults to [hub].
 #   # Add exp only on a development hub, to sign in from Expo Go (exp://<ip>:8081/--/auth/callback).
 #   mobileRedirectSchemes: [hub, exp]

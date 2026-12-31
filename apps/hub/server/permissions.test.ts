@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildDefaultPermissions, PermissionManager } from "./permissions.js";
+import {
+  buildDefaultPermissions,
+  PermissionManager,
+  type StoredAccessPolicy,
+} from "./permissions.js";
 import { createMemoryStore } from "./store.js";
 import type { MemberPermissions } from "./types.js";
 
@@ -88,4 +92,56 @@ test("enforces member permissions while keeping admin unrestricted and persistin
   const reloaded = new PermissionManager(plugins, links, store);
   assert.equal(reloaded.canAccessPlugin(member, "proxmox-ve", "read"), true);
   assert.equal(reloaded.canSpeak(member), false);
+});
+
+test("resolves Pocket ID group roles additively and applies per-user overrides on top", () => {
+  const store = createMemoryStore<StoredAccessPolicy | MemberPermissions>();
+  const manager = new PermissionManager(plugins, links, store, undefined, "admin");
+
+  manager.syncOidcGroups([
+    { name: "admin", friendlyName: "Admins" },
+    { name: "family", friendlyName: "Family" },
+    { name: "guests", friendlyName: "Guests" },
+    { name: "gate", friendlyName: "Gate Access" },
+  ]);
+
+  const roleIds = manager.getRoles().map((r) => r.id);
+  assert.deepEqual(roleIds, ["default", "family", "gate", "guests"]);
+
+  // "family" inherits default home access; new groups start least-privilege.
+  const guest = {
+    user: { id: "u-guest", name: "Guest", role: "member" as const, groups: ["guests"] },
+    scopes: ["read", "control", "notify"] as const,
+  };
+  assert.equal(manager.pluginAccess(guest, "matter"), "none");
+  assert.equal(manager.canViewActivity(guest), false);
+
+  // Configure "guests" and "gate" via per-plugin access helper.
+  manager.setPluginAccess("frigate", { roles: { guests: "read" } });
+  manager.setPluginAccess("gate-lock", { roles: { gate: "control" } });
+
+  const guestWithGate = {
+    user: { id: "u-both", name: "Both", role: "member" as const, groups: ["guests", "gate"] },
+    scopes: ["read", "control", "notify"] as const,
+  };
+  assert.equal(manager.pluginAccess(guestWithGate, "frigate"), "read");
+  assert.equal(manager.pluginAccess(guestWithGate, "gate-lock"), "control");
+  assert.equal(manager.pluginAccess(guestWithGate, "matter"), "none");
+
+  // Per-user override can both grant and restrict regardless of group.
+  manager.setPluginAccess("gate-lock", { users: { "u-both": "none" } });
+  manager.setPluginAccess("matter", { users: { "u-both": "control" } });
+  assert.equal(manager.pluginAccess(guestWithGate, "gate-lock"), "none");
+  assert.equal(manager.pluginAccess(guestWithGate, "matter"), "control");
+
+  // Clearing an override falls back to the resolved group role.
+  manager.setPluginAccess("gate-lock", { users: { "u-both": null } });
+  assert.equal(manager.pluginAccess(guestWithGate, "gate-lock"), "control");
+
+  // Reloading from v2 store preserves roles and overrides.
+  const reloaded = new PermissionManager(plugins, links, store, undefined, "admin");
+  assert.equal(reloaded.pluginAccess(guestWithGate, "matter"), "control");
+  assert.equal(reloaded.pluginAccess(guestWithGate, "frigate"), "read");
+  assert.equal(reloaded.deleteRole("default"), false);
+  assert.equal(reloaded.deleteRole("guests"), true);
 });

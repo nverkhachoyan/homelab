@@ -1,5 +1,1 @@
-import { AccountStack } from "../../../components/AccountStack";
-
-export default function AccountLayout() {
-  return <AccountStack />;
-}
+export { Slot as default } from "expo-router";

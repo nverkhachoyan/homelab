@@ -140,6 +140,13 @@ export const MIGRATIONS: readonly Migration[] = [
         ON device_push_tokens (session_id);
     `,
   },
+  {
+    version: 4,
+    name: "user_oidc_groups",
+    sql: `
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS oidc_groups TEXT[] NOT NULL DEFAULT '{}';
+    `,
+  },
 ];
 
 export async function runMigrations(
