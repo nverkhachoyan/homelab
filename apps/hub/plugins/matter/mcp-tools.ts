@@ -6,8 +6,9 @@ import type { scheduleSchema } from "./server.js";
 import type { BlindsCommand, LightCommand, ScheduledBlinds } from "./types.js";
 
 interface BlindsDevice {
-  blinds: Pick<Blinds, "id" | "control" | "getStatus">;
+  blinds: Pick<Blinds, "id" | "getStatus">;
   scheduler: Pick<Scheduler, "update">;
+  control(command: BlindsCommand): Promise<unknown>;
 }
 
 interface MatterToolsOptions<Device extends BlindsDevice> {
@@ -89,7 +90,7 @@ export function createMatterTools<Device extends BlindsDevice>({
         const device = findBlinds(id);
         const command: BlindsCommand =
           action === "position" ? { action, openPercent: openPercent as number } : { action };
-        await device.blinds.control(command);
+        await device.control(command);
         return JSON.stringify(describe(device));
       },
     }),

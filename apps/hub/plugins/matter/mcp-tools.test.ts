@@ -31,10 +31,9 @@ function setup() {
     blinds: {
       id: status.id,
       getStatus: () => status,
-      control: async (command: BlindsCommand) => {
-        calls.push(["blinds", command]);
-        return status;
-      },
+    },
+    control: async (command: BlindsCommand) => {
+      calls.push(["blinds", command]);
     },
     scheduler: {
       update: (schedule: BlindsSchedule) => {
