@@ -956,7 +956,9 @@ test("enforces role-based plugin/system permissions and admin user management AP
     memberStatus.plugins.map((p) => p.id),
     ["matter", "frigate"],
   );
-  assert.deepEqual(memberStatus.alerts, [{ plugin: "matter", message: "Blind offline" }]);
+  assert.deepEqual(memberStatus.alerts, [
+    { id: "matter:Blind offline", plugin: "matter", message: "Blind offline" },
+  ]);
   assert.equal(memberStatus.mqttConnected, null);
   assert.equal(memberStatus.capabilities?.admin, false);
   assert.equal(memberStatus.capabilities?.system, false);

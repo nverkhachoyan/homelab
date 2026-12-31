@@ -27,7 +27,7 @@ function occurrence(at: string, now: Date, dayOffset: number): Date {
 
 export class Scheduler {
   private state: ScheduleState;
-  private failedAt?: string;
+  private failed?: { at: string; since: string };
 
   constructor(private readonly options: SchedulerOptions) {
     this.state = { enabled: false, moves: [], ...options.store.read() };
@@ -40,7 +40,7 @@ export class Scheduler {
 
   /** Starts from now, so a time that has just passed does not move the blinds. */
   update({ enabled, moves }: BlindsSchedule): void {
-    this.failedAt = undefined;
+    this.failed = undefined;
     this.save({
       enabled,
       moves: moves.toSorted((a, b) => a.at.localeCompare(b.at)),
@@ -55,10 +55,12 @@ export class Scheduler {
     return next ? { at: next.date.toISOString(), openPercent: next.openPercent } : null;
   }
 
-  getAlerts(): string[] {
-    return this.failedAt
-      ? [`${this.options.name}: the scheduled ${this.failedAt} move did not get through.`]
-      : [];
+  getAlerts(): Array<{ message: string; since: string }> {
+    if (!this.failed) return [];
+    const { at, since } = this.failed;
+    return [
+      { message: `${this.options.name}: the scheduled ${at} move did not get through.`, since },
+    ];
   }
 
   /** Makes the latest move that is due and has not been made yet. */
@@ -76,11 +78,13 @@ export class Scheduler {
       await moveTo(due.openPercent);
       log.info(`${name}: scheduled ${due.at} move to ${due.openPercent}% open`);
       if (this.state !== before) return;
-      this.failedAt = undefined;
+      this.failed = undefined;
       this.save({ ...this.state, handledUntil: due.date.toISOString() });
     } catch (err) {
       log.warn(`${name}: scheduled ${due.at} move failed: ${errorMessage(err)}`);
-      if (this.state === before) this.failedAt = due.at;
+      if (this.state === before) {
+        this.failed = { at: due.at, since: due.date.toISOString() };
+      }
     }
   }
 

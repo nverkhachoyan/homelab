@@ -59,7 +59,10 @@ test("keeps trying when the blinds do not answer, and reports it", async () => {
   clock.reachable = false;
   await scheduler.check();
   assert.deepEqual(scheduler.getAlerts(), [
-    "Bedroom: the scheduled 19:00 move did not get through.",
+    {
+      message: "Bedroom: the scheduled 19:00 move did not get through.",
+      since: new Date("2027-01-05T19:00:00").toISOString(),
+    },
   ]);
   clock.reachable = true;
   await checkAt("2027-01-05T19:01:00");

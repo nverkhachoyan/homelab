@@ -6,6 +6,7 @@ import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import type { ActivityLog } from "./activity.js";
 import { createAdminRoutes } from "./admin-routes.js";
+import { AlertDismissals, alertId } from "./alert-dismissals.js";
 import { type AuthMethod, checkCookieCsrf, createAuthenticator, hasScope } from "./auth.js";
 import { createAuthRoutes } from "./auth-routes.js";
 import type { AuthScope, HubConfig } from "./config.js";
@@ -29,6 +30,7 @@ import type {
   HubStatus,
   NotifyMode,
   PhoneAlert,
+  StatusAlert,
 } from "./types.js";
 
 /** Keeps proxies and tunnels from dropping an event stream that is quiet. */
@@ -47,6 +49,8 @@ const pushTokenSchema = z.object({
   platform: z.enum(["ios", "android"]),
   deviceName: z.string().trim().min(1).max(120).optional(),
 });
+
+const dismissSchema = z.object({ id: z.string().min(1) });
 
 const deletePushTokenSchema = z.object({ token: z.string().min(1).max(256) });
 
@@ -69,6 +73,7 @@ interface AppOptions {
   permissions?: PermissionManager;
   pushTokens?: PushTokenStore;
   phoneAlerts?: PhoneAlerts;
+  dismissals?: AlertDismissals;
   isMqttConnected(): boolean | null;
   isShuttingDown?(): boolean;
   systemAlerts?(): HubAlert[];
@@ -117,6 +122,7 @@ export function createApp({
   permissions,
   pushTokens,
   phoneAlerts = new PhoneAlerts(),
+  dismissals = new AlertDismissals(),
   isMqttConnected,
   isShuttingDown,
   systemAlerts,
@@ -209,6 +215,16 @@ export function createApp({
     return next();
   });
 
+  /** The alerts a person may see, dismissed or not. */
+  const visibleAlerts = (principal: Principal) => {
+    const canSystem = perms.canViewSystem(principal);
+    return collectHubAlerts(host, canSystem ? systemAlerts : undefined).filter(
+      ({ plugin, quiet }) =>
+        !quiet &&
+        (plugin === "system" ? canSystem : perms.canAccessPlugin(principal, plugin, "read")),
+    );
+  };
+
   app.get("/api/status", (c) => {
     const user = c.get("user");
     const principal = getPrincipal(c);
@@ -216,11 +232,12 @@ export function createApp({
     const visiblePlugins = host.plugins.filter(({ id }) =>
       perms.canAccessPlugin(principal, id, "read"),
     );
-    const visibleIds = new Set(visiblePlugins.map(({ id }) => id));
-    const allAlerts = collectHubAlerts(host, canSystem ? systemAlerts : undefined);
-    const visibleAlerts = allAlerts.filter(
-      ({ plugin, quiet }) => !quiet && (plugin === "system" ? canSystem : visibleIds.has(plugin)),
+    const alerts = visibleAlerts(principal).map((alert) =>
+      user ? { ...alert, id: alertId(alert) } : alert,
     );
+    const isDismissed = ({ id }: StatusAlert) =>
+      Boolean(user && id && dismissals.isDismissed(user.id, id));
+    const dismissedPlugins = new Set(alerts.filter(isDismissed).map(({ plugin }) => plugin));
     const status: HubStatus = {
       title,
       links: perms.filterLinks(principal, links),
@@ -230,10 +247,27 @@ export function createApp({
       uptimeSeconds: Math.floor((Date.now() - startedAtMs) / 1000),
       quietHours: { range: "", active: false },
       mqttConnected: canSystem ? isMqttConnected() : null,
-      plugins: visiblePlugins.map(({ id, error, parts }) => ({ id, error, pill: parts.pill?.() })),
-      alerts: visibleAlerts,
+      plugins: visiblePlugins.map(({ id, error, parts }) => ({
+        id,
+        error,
+        pill: parts.pill?.(),
+        ...(dismissedPlugins.has(id) ? { alertsDismissed: true } : {}),
+      })),
+      alerts: alerts.filter((alert) => !isDismissed(alert)),
     };
     return c.json(status);
+  });
+
+  app.post("/api/alerts/dismiss", async (c) => {
+    const user = c.get("user");
+    if (!user) return c.json({ error: "dismissing alerts needs a signed-in user" }, 400);
+    const { id } = await readBody(c, dismissSchema);
+    // One that is already resolved needs no dismissing.
+    if (visibleAlerts(getPrincipal(c)).some((alert) => alertId(alert) === id)) {
+      dismissals.dismiss(user.id, id);
+      events?.emit("invalidate", { topic: "status" });
+    }
+    return c.json({ ok: true });
   });
 
   app.use("/api/admin/*", requireScope("admin"));

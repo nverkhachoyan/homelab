@@ -2,6 +2,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { ActivityLog, notificationToActivity } from "./activity.js";
+import { AlertDismissals } from "./alert-dismissals.js";
 import { collectHubAlerts, createApp } from "./app.js";
 import { createCertMonitor } from "./certs.js";
 import { loadConfig } from "./config.js";
@@ -95,6 +96,7 @@ const permissions = new PermissionManager(
 );
 
 const phoneAlerts = new PhoneAlerts(openStore("phone-alerts"));
+const dismissals = new AlertDismissals(openStore("dismissed-alerts"));
 
 const pushTokens = db && new PostgresPushTokenStore(db);
 const mobilePush =
@@ -107,7 +109,11 @@ const mobilePush =
   });
 
 const alertWatcher = new AlertWatcher(
-  () => collectHubAlerts(host, systemAlerts),
+  () => {
+    const alerts = collectHubAlerts(host, systemAlerts);
+    dismissals.forgetResolved(alerts);
+    return alerts;
+  },
   push,
   config.title,
   {
@@ -136,6 +142,7 @@ const app = createApp({
   permissions,
   pushTokens,
   phoneAlerts,
+  dismissals,
   isMqttConnected: () => mqtt?.connected ?? null,
   isShuttingDown: () => shuttingDown,
   systemAlerts,
