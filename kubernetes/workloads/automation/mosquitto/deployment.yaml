@@ -35,6 +35,7 @@ spec:
               password_file /mosquitto/config/passwd
               persistence true
               persistence_location /mosquitto/data/
+              autosave_interval 300
               log_dest stdout
               CONF
               touch /mosquitto/config/passwd
@@ -106,4 +107,5 @@ spec:
         - name: config
           emptyDir: {}
         - name: data
-          emptyDir: {}
+          persistentVolumeClaim:
+            claimName: mosquitto-data-pvc-lp

@@ -145,7 +145,7 @@ no valid push key for that platform: check it with `eas credentials`.
 | `frigate` | Frigate over MQTT, and optionally its HTTP API | Can announce a doorbell. [Video](#frigate-video) |
 | `gate-lock` | A TTLock Bluetooth lock | Needs the program in `bridge/`, and an ESP32 if that runs too far from the lock. [Setup](plugins/gate-lock/README.md) |
 | `homekit-thermostat` | A HomeKit thermostat on your network | Fahrenheit only. [Pairing](plugins/homekit-thermostat/README.md) |
-| `kubernetes` | In-cluster Kubernetes (`k3s`) nodes, pods, and root disk space | Uses a read-only ServiceAccount |
+| `kubernetes` | In-cluster Kubernetes (`k3s`) nodes, pods, and disk space | Uses a read-only ServiceAccount |
 | `matter` | Matter lights and blinds, through a Matter server | [Adding devices](plugins/matter/README.md) |
 | `media` | Jellyfin, Real-Debrid, and optionally Jellyseerr / Radarr / Sonarr / Decypharr | |
 | `notion-tasks` | A Notion tasks database | Expects the property names in `tasks.ts` |

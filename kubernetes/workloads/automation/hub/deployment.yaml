@@ -142,7 +142,7 @@ spec:
               memory: "48Mi"
             limits:
               cpu: "250m"
-              memory: "256Mi"
+              memory: "512Mi"
           startupProbe:
             httpGet:
               path: /healthz
@@ -179,6 +179,9 @@ spec:
               mountPath: /mnt/debrid
               mountPropagation: HostToContainer
               readOnly: true
+            - name: data-disk
+              mountPath: /mnt/longhorn
+              readOnly: true
       volumes:
         - name: data
           persistentVolumeClaim:
@@ -192,3 +195,8 @@ spec:
           hostPath:
             path: /mnt/debrid
             type: DirectoryOrCreate
+        # 100 GB data disk, mounted only so the kubernetes plugin can read its usage.
+        - name: data-disk
+          hostPath:
+            path: /mnt/longhorn
+            type: Directory
