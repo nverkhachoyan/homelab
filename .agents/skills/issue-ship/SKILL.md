@@ -30,7 +30,7 @@ Ships one GitHub issue cleanly from `main` to squash merge, whether it is a stan
 2. Check whether the issue belongs to a **parent epic** (via `gh api "repos/nverkhachoyan/homelab-cluster/issues/<n>/parent"` or an explicit epic link in the issue body/comments):
    - **If linked to an epic:** read the epic in full too (for hard invariants, ordering, and checklist). Skip unrelated closed epics unless explicitly referenced as required context.
    - **If standalone:** proceed with the issue alone.
-3. Read the relevant repo docs (`README.md`, `docs/architecture.md`, `apps/hub/README.md`, `proxmox/README.md`, `.github/workflows/build-hub.yml`, and `AGENTS.md` if present) for conventions, checks, and invariants.
+3. Read the relevant repo docs (`README.md`, `docs/architecture.md`, `apps/hub/README.md`, `proxmox/README.md`, `ansible/README.md`, `.github/workflows/build-hub.yml`, and `AGENTS.md` if present) for conventions, checks, and invariants.
 4. Ensure local `main` is clean and up to date (`git status`, `git pull --ff-only` on `main`), then create a focused branch (e.g. `fix/<short-slug>`, `feat/<short-slug>`, `refactor/<short-slug>`, `chore/<short-slug>`).
 5. Record quick before-metrics for the touched area (file/dir/line counts) so you can report exact deltas afterward.
 
@@ -57,12 +57,13 @@ Ships one GitHub issue cleanly from `main` to squash merge, whether it is a stan
      ```sh
      kubernetes/scripts/validate.sh
      ```
-   - **`proxmox/`** (per `proxmox/README.md` and `proxmox/ansible/README.md`):
+   - **`proxmox/`** (per `proxmox/README.md`):
      ```sh
-     # OpenTofu (.tf)
      (cd proxmox && tofu fmt -check -recursive && tmp="$(mktemp -d)" && trap 'rm -rf "$tmp"' EXIT && TF_DATA_DIR="$tmp" tofu init -backend=false -input=false && TF_DATA_DIR="$tmp" tofu validate)
-     # Ansible playbooks
-     (cd proxmox/ansible && uvx --from ansible-core ansible-playbook <playbook>.yml --syntax-check)
+     ```
+   - **`ansible/`** (per `ansible/README.md`):
+     ```sh
+     (cd ansible && uvx --from ansible-core ansible-playbook <playbook>.yml --syntax-check)
      ```
 2. **Match verification to the touched surface.** Node unit tests do not prove Expo web rendering, `.ios.tsx` native UI, WebRTC/Frigate playback, live OIDC/push flows, or physical device behavior. If the issue touches client UI or runtime behavior, verify against the matching surface (e.g. `DEV_BYPASS_AUTH=true pnpm dev:server` + `pnpm dev:web` in `apps/hub` with `hub.yaml` or `HUB_CONFIG` set, or a device/simulator check when available) and include concrete command/output evidence in the PR body. If a surface (such as iOS/Android hardware, live MQTT devices, or cluster rollout) cannot be verified in this session, say so explicitly in the PR body rather than claiming full verification.
 

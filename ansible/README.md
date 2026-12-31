@@ -1,9 +1,9 @@
-# Proxmox Node Configuration (Ansible)
+# Host Configuration (Ansible)
 
 OpenTofu in `proxmox/` manages what the Proxmox API exposes: VMs, SDN and
-storage. This directory manages the node operating systems underneath, which
-the API can't reach: files under `/etc`, kernel command line options, host
-services.
+storage. This directory manages the operating systems and services underneath
+and alongside it: Proxmox nodes (files under `/etc`, kernel command line
+options, host services), guest VMs like Frigate, and the Raspberry Pi.
 
 Settings here survive reboots and package upgrades on their own. Re-run the
 playbook after reinstalling a node or adding a new one, or to check for drift.
@@ -14,7 +14,7 @@ Run from a machine on the home LAN with root SSH access to the nodes. Ansible
 doesn't need to be installed; `uvx` runs it on demand:
 
 ```sh
-cd proxmox/ansible
+cd ansible
 uvx --from ansible-core ansible-playbook site.yml --check --diff   # preview
 uvx --from ansible-core ansible-playbook site.yml                  # apply
 uvx --from ansible-core ansible-playbook site.yml --limit athena   # one node
@@ -166,7 +166,7 @@ After the reboot, the available types are listed under
 `/sys/bus/pci/devices/0000:00:02.0/mdev_supported_types/`. On zeus (256 MB
 aperture) that's `i915-GVTg_V5_4` (1 instance) and `i915-GVTg_V5_8` (2). The
 k3s VM uses `V5_4` for Jellyfin Quick Sync through the `igpu` mapping in
-`../hardware-mappings.tf`.
+`../proxmox/hardware-mappings.tf`.
 
 ### `nut_server` (zeus) and `nut_client` (the other nodes)
 

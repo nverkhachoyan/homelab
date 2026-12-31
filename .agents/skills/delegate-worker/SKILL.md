@@ -15,9 +15,9 @@ model (such as Sonnet, flash, or open-weight) as **Scout + Implementer** to keep
 costs low without paying a flagship cleanup tax.
 
 Rely on the current repository's own docs (`README.md`, `docs/architecture.md`,
-`apps/hub/README.md`, `proxmox/README.md`, `.github/workflows/build-hub.yml`,
-and `AGENTS.md` if present) and local skills for project-specific invariants,
-verification commands, and shipping rules.
+`apps/hub/README.md`, `proxmox/README.md`, `ansible/README.md`,
+`.github/workflows/build-hub.yml`, and `AGENTS.md` if present) and local skills
+for project-specific invariants, verification commands, and shipping rules.
 
 ## Division of labor
 

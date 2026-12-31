@@ -10,14 +10,14 @@ An aggressive, opinionated pass over project Markdown files. Delete docs that do
 
 ## Scope
 
-- **Include:** tracked project docs (`git ls-files '*.md'`) covering root docs (`README.md`, `AGENTS.md` if present), `docs/**`, `apps/hub/README.md`, `apps/hub/plugins/**/README.md`, `kubernetes/**/README.md`, and `proxmox/**/README.md`.
+- **Include:** tracked project docs (`git ls-files '*.md'`) covering root docs (`README.md`, `AGENTS.md` if present), `docs/**`, `apps/hub/README.md`, `apps/hub/plugins/**/README.md`, `kubernetes/**/README.md`, `proxmox/README.md`, and `ansible/README.md`.
 - **Exclude by default:** `node_modules/`, build outputs (`dist/`, `.expo/`, `.esphome/`, `.venv/`, generated `android/`/`ios/` dirs), and `.agents/skills/` (reusable skill definitions) unless the user asks to audit them too.
 - **No code or manifest changes** beyond fixing a broken doc pointer in a comment if a referenced doc or heading is deleted/renamed.
 
 ## Core Principles
 
 1. **Code and manifests are the source of truth.** Cut prose that narrates code or rots on every refactor: exhaustive helper/constant inventories, screen-by-screen UI walkthroughs, historical test logs, and PR numbers.
-2. **One owner per fact.** State each rule, command, endpoint, or architecture invariant once in its owning doc (`docs/architecture.md` for cluster topology/networking/endpoints, `apps/hub/README.md` for hub development/plugins, `proxmox/README.md` and `proxmox/ansible/README.md` for infra); link briefly from everywhere else instead of repeating paragraphs that drift into contradiction.
+2. **One owner per fact.** State each rule, command, endpoint, or architecture invariant once in its owning doc (`docs/architecture.md` for cluster topology/networking/endpoints, `apps/hub/README.md` for hub development/plugins, `proxmox/README.md` and `ansible/README.md` for infra); link briefly from everywhere else instead of repeating paragraphs that drift into contradiction.
 3. **Present-tense reference, not a diary.** Rewrite dated research memos or migration logs ("Done in Dec 2026", "Recommendation:") into concise present-tense docs of how the system actually works today.
 4. **Scannable beats narrative.** Use tables, short bullets, and fenced code blocks. Break up any paragraph longer than 4 lines; treat 200+ word bullets as automatic rewrite targets.
 5. **Keep always-loaded docs lean.** Root `README.md` and any `AGENTS.md` should stay crisp and high-signal; push detailed setup/runbooks into area READMEs or `docs/`.
@@ -34,7 +34,7 @@ Before proposing or editing anything:
    - Check lint/test enforcement (`apps/hub/biome.json`, `apps/hub/server/plugin-boundaries.test.ts`) vs what docs claim is enforced.
    - Flag mechanically enforceable prose rules (candidates to encode as types or tests via the `correct` skill so the prose can be deleted).
    - Check relative links and image `src` paths exist on disk.
-   - Check plugin lists, routes, env vars, and endpoints against `apps/hub/plugins/`, `apps/hub/hub.example.yaml`, `kubernetes/`, and `proxmox/`.
+   - Check plugin lists, routes, env vars, and endpoints against `apps/hub/plugins/`, `apps/hub/hub.example.yaml`, `kubernetes/`, `proxmox/`, and `ansible/`.
    - Flag leaked secrets, personal local paths, private device IDs, or hardcoded agent-specific tool names in this public repo.
 
 ## Phase 2: Plan First (for Multi-File Passes)

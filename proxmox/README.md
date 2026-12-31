@@ -2,7 +2,8 @@
 
 This directory manages Proxmox VM lifecycle with the `bpg/proxmox` provider.
 It is a brownfield import of the running Proxmox guests and the SDN resources
-they need in the `olympus` cluster.
+they need in the `olympus` cluster. Node OS, guest VM, and Raspberry Pi
+configuration lives in [`../ansible/`](../ansible/README.md).
 
 Credentials are intentionally not stored here. With direnv, `.envrc` loads the
 ignored repo-local `.env` file automatically. You can also export the variables
@@ -26,8 +27,6 @@ State is stored in S3:
 - `inventory.tf`: merged VM inventory map
 - `inventory-*.tf`: grouped VM inventory by role; split these further if a role
   grows too large to scan comfortably
-- `ansible/`: node operating system configuration that the Proxmox API can't
-  manage (kernel command line, files under `/etc`); see `ansible/README.md`
 
 ## Refactoring Safely
 

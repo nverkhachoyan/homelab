@@ -16,7 +16,7 @@ When agents repeat a mistake, change the repo so the next agent cannot make it. 
 
 ## 1. Identify mistake classes
 
-If the user named a mistake, start there. Otherwise inspect recent commits/reverts, PR review comments, `docs/architecture.md`, `apps/hub/README.md`, `proxmox/README.md`, and `AGENTS.md` (if present). Group recurring failures into distinct classes (a pattern that happened 2+ times, or a high-cost single bug like a crash, broken migration, auth bypass, secret leak, or bad deploy).
+If the user named a mistake, start there. Otherwise inspect recent commits/reverts, PR review comments, `docs/architecture.md`, `apps/hub/README.md`, `proxmox/README.md`, `ansible/README.md`, and `AGENTS.md` (if present). Group recurring failures into distinct classes (a pattern that happened 2+ times, or a high-cost single bug like a crash, broken migration, auth bypass, secret leak, or bad deploy).
 
 ## 2. Pick the highest level that holds
 

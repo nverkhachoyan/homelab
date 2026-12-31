@@ -1,5 +1,5 @@
 #!/bin/sh
-# Managed by Ansible (proxmox/ansible, role nut_client).
+# Managed by Ansible (ansible, role nut_client).
 # Called by upssched when a timer from upssched.conf expires.
 case "$1" in
   onbatt-shutdown)

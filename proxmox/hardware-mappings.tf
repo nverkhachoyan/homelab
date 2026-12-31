@@ -8,7 +8,7 @@ resource "proxmox_hardware_mapping_pci" "igpu" {
   comment          = "Intel HD Graphics 530 iGPU, split into GVT-g virtual GPUs"
   mediated_devices = true
 
-  # Only zeus has GVT-g enabled (proxmox/ansible gvt_hosts group).
+  # Only zeus has GVT-g enabled (ansible gvt_hosts group).
   map = [
     {
       node         = "zeus"

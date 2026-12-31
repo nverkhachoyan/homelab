@@ -7,7 +7,7 @@
 
 - name: Run NUT as a network client
   ansible.builtin.copy:
-    content: "# Managed by Ansible (proxmox/ansible, role nut_client).\nMODE=netclient\n"
+    content: "# Managed by Ansible (ansible, role nut_client).\nMODE=netclient\n"
     dest: /etc/nut/nut.conf
     owner: root
     group: nut

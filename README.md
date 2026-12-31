@@ -4,9 +4,10 @@ Single-node k3s media & automation cluster on Proxmox.
 
 ## Layout
 
+- `ansible/` — Ansible playbooks for Proxmox nodes, guest VMs (Frigate), and the Raspberry Pi (Matter, gate lock)
 - `apps/hub/` — TypeScript home dashboard and automation hub built from plugins (Alexa, Frigate, thermostat, solar, backups and more), see [its README](apps/hub/README.md)
 - `kubernetes/` — k3s platform (`metallb`, `traefik`, `cloudflared`, `intel-gpu-plugin`), workloads (`media`, `automation`), and deploy scripts
-- `proxmox/` — OpenTofu VM definitions and Ansible host/Frigate playbooks
+- `proxmox/` — OpenTofu VM definitions, SDN, and PCI hardware mappings
 - `docs/architecture.md` — Compact overview of the stack, storage, networking, and endpoints
 
 ## Quickstart
@@ -19,4 +20,4 @@ kubernetes/scripts/validate.sh
 kubernetes/scripts/deploy.sh
 ```
 
-See [docs/architecture.md](docs/architecture.md) for stack details, [proxmox/README.md](proxmox/README.md) for OpenTofu, [proxmox/ansible/README.md](proxmox/ansible/README.md) for Ansible/Frigate, and [kubernetes/workloads/decypharr/README.md](kubernetes/workloads/decypharr/README.md) for Real-Debrid setup.
+See [docs/architecture.md](docs/architecture.md) for stack details, [proxmox/README.md](proxmox/README.md) for OpenTofu, [ansible/README.md](ansible/README.md) for Ansible, and [kubernetes/workloads/decypharr/README.md](kubernetes/workloads/decypharr/README.md) for Real-Debrid setup.

@@ -4,7 +4,7 @@ Compact reference for the cluster layout, workloads, storage, and networking.
 
 ## Infrastructure (Proxmox)
 
-Five-node Proxmox cluster (`zeus` `.11`, `poseidon` `.12`, `athena` `.13`, `hera` `.14`, `apollo` `.15` on `192.168.1.0/24`) managed via OpenTofu (`proxmox/`) and Ansible (`proxmox/ansible/`):
+Five-node Proxmox cluster (`zeus` `.11`, `poseidon` `.12`, `athena` `.13`, `hera` `.14`, `apollo` `.15` on `192.168.1.0/24`) managed via OpenTofu (`proxmox/`) and Ansible (`ansible/`):
 
 - **`zeus` (`192.168.1.11`)**: `k3s-server-01` (`192.168.1.21`, 4 vCPU, 16 GB RAM, Intel GVT-g vGPU `i915-GVTg_V5_4` for Quick Sync), NUT UPS server, and `pfsense` (retired and powered off after moving to the UniFi Dream Router 7).
 - **`poseidon` (`192.168.1.12`)**: `frigate` NVR VM (`192.168.1.22`, whole-iGPU passthrough for OpenVINO detection, doorbell webhook + face recognition, accessible at `frigate.nverk.me` via Cloudflare Tunnel + Access Service Token with direct TCP/UDP `8555` port forward + `stun:8555` for remote WebRTC/two-way talk, and over Tailscale).
@@ -52,10 +52,10 @@ Real-Debrid-only streaming pipeline—no local torrenting or NFS:
   - Monitors the 5-node Proxmox VE cluster (`hub@pve!hub`, read-only `PVEAuditor`), the in-cluster k3s node/pods/root disk (read-only `hub-reader` ServiceAccount), the `zeus` NUT UPS (`cyberpower`), and the media pipeline (Jellyfin, Real-Debrid, Jellyseerr, Radarr, Sonarr, and Decypharr's `/mnt/debrid/rd` mount).
   - Trusts only the certificates in `kubernetes/workloads/automation/hub/device-certs.pem` for the router, PVS6, Enphase IQ Gateway, backup server, Proxmox VE cluster CA, and Frigate. Update that file when one of them changes.
   - Controls the blinds and bed light through the Matter server on `matter-pi`, without Alexa or the internet.
-- **`matter-pi`** (`192.168.1.16`, Raspberry Pi 4): Runs the Matter server outside the cluster, set up by `proxmox/ansible/matter.yml`.
+- **`matter-pi`** (`192.168.1.16`, Raspberry Pi 4): Runs the Matter server outside the cluster, set up by `ansible/matter.yml`.
   - The server has no login, so its firewall accepts port 5580 only from `k3s-server-01`. Every pod there shares that address.
   - Thread devices still connect through the Echo's Thread radio, so the Echo must stay on until the Pi has its own.
-- **`gate-lock`** (`apps/hub/plugins/gate-lock/bridge`, on `matter-pi`): Locks and unlocks the TTLock gate lock over Bluetooth, through an ESP32 near the gate (`192.168.1.17`), without TTLock's cloud. Set up by `proxmox/ansible/gate_lock.yml`.
+- **`gate-lock`** (`apps/hub/plugins/gate-lock/bridge`, on `matter-pi`): Locks and unlocks the TTLock gate lock over Bluetooth, through an ESP32 near the gate (`192.168.1.17`), without TTLock's cloud. Set up by `ansible/gate_lock.yml`.
   - Topics: `gate-lock/command`, `gate-lock/result`, `gate-lock/state` (retained) and `gate-lock/bridge` (retained `online`/`offline`).
   - Commands are signed with `GATE_LOCK_SECRET`, work once and expire within a minute, because other devices share the broker.
   - The lock's key is only on the Pi. The hub never has it.
@@ -72,7 +72,7 @@ Real-Debrid-only streaming pipeline—no local torrenting or NFS:
 
 ## Backups
 
-Proxmox Backup Server runs on `athena` (`https://192.168.1.13:8007`) with a 110 GB volume, set up by `proxmox/ansible/backups.yml`:
+Proxmox Backup Server runs on `athena` (`https://192.168.1.13:8007`) with a 110 GB volume, set up by `ansible/backups.yml`:
 - `k3s-server-01`, `akademos` and `frigate` are backed up nightly at 02:30; Frigate's recordings disk is excluded.
 - The Matter server's pairing keys are copied from `matter-pi` nightly at 02:00 as `host/matter-pi`. Without them every Matter device has to be paired again.
 - Keeps 7 daily, 4 weekly and 3 monthly backups. Backups are verified every Sunday.

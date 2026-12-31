@@ -18,14 +18,15 @@ Turns a bug report, feature request, chore, or investigation into a single concr
 
 ## 1. Explore first
 
-1. Read the repository's docs and CI workflows (`README.md`, `docs/architecture.md`, `apps/hub/README.md`, `proxmox/README.md`, `.github/workflows/build-hub.yml`, `kubernetes/scripts/validate.sh`, and any `AGENTS.md` / `.github/ISSUE_TEMPLATE/` if present).
+1. Read the repository's docs and CI workflows (`README.md`, `docs/architecture.md`, `apps/hub/README.md`, `proxmox/README.md`, `ansible/README.md`, `.github/workflows/build-hub.yml`, `kubernetes/scripts/validate.sh`, and any `AGENTS.md` / `.github/ISSUE_TEMPLATE/` if present).
 2. Inspect the actual codebase at `HEAD` (`git rev-parse --short HEAD`) rather than guessing file paths, symbol names, or behavior.
 3. Search open and closed issues first (`gh issue list --state all`) to avoid duplicating or colliding with existing work.
 4. Identify the **invariants** the change must preserve (live Postgres migrations, API contracts, plugin SDK boundaries in `apps/hub/server/plugin-boundaries.test.ts`, auth/OIDC/CSRF/permissions, Expo web/iOS/Android parity, cluster safety, public-repo secret hygiene) and the **verification surface** required to prove it:
    - `apps/hub`: `pnpm lint && pnpm -r typecheck && pnpm -r build && pnpm -r test` (Node test runner + PGlite)
    - `apps/hub/plugins/gate-lock/bridge`: `uv run --frozen python -m unittest`
    - `kubernetes/`: `kubernetes/scripts/validate.sh`
-   - `proxmox/`: `cd proxmox && tofu fmt -check -recursive` + `TF_DATA_DIR="$(mktemp -d)"` with `tofu init -backend=false -input=false && tofu validate` (per `proxmox/README.md`), and `cd proxmox/ansible && uvx --from ansible-core ansible-playbook <playbook>.yml --syntax-check`
+   - `proxmox/`: `cd proxmox && tofu fmt -check -recursive` + `TF_DATA_DIR="$(mktemp -d)"` with `tofu init -backend=false -input=false && tofu validate` (per `proxmox/README.md`)
+   - `ansible/`: `cd ansible && uvx --from ansible-core ansible-playbook <playbook>.yml --syntax-check` (per `ansible/README.md`)
    - Runtime surfaces: local `DEV_BYPASS_AUTH=true pnpm dev:server` + `pnpm dev:web` (in `apps/hub`, with `hub.yaml` or `HUB_CONFIG` set), or mobile iOS/Android verification when UI/native code changes.
 5. **For a bug, reproduce it before filing** where you can: follow the steps from a fresh start, measure or capture the failing output, and run a control without the trigger. Record which surfaces were reproduced vs not tested. If you can't reproduce it, say so and ask before filing.
 

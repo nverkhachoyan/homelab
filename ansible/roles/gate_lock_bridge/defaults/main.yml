@@ -1,6 +1,6 @@
 gate_lock_bridge_dir: /opt/gate-lock
 gate_lock_bridge_config: /etc/gate-lock
-gate_lock_bridge_source: "{{ playbook_dir }}/../../apps/hub/plugins/gate-lock/bridge"
+gate_lock_bridge_source: "{{ playbook_dir }}/../apps/hub/plugins/gate-lock/bridge"
 gate_lock_bridge_mqtt_url: mqtt://192.168.1.21:31883
 gate_lock_bridge_mqtt_password: "{{ lookup('ansible.builtin.env', 'MQTT_HUB_PASSWORD') }}"
 gate_lock_bridge_secret: "{{ lookup('ansible.builtin.env', 'GATE_LOCK_SECRET') }}"

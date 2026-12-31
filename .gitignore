@@ -19,4 +19,4 @@ test_dns_per_node.sh
 crash.log
 crash.*.log
 
-proxmox/ansible/.cache/
+ansible/.cache/

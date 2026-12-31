@@ -57,7 +57,7 @@ not replace it. Resetting and pairing the lock again does.
 
 ## Bridge
 
-`bridge/` is set up by `proxmox/ansible/gate_lock.yml`. It reaches the lock through the relay, or with
+`bridge/` is set up by `ansible/gate_lock.yml`. It reaches the lock through the relay, or with
 its own Bluetooth if it has no relay address and is close enough.
 
 - Connecting takes a few seconds, so opening a page with the gate on it asks for it, if the last reading

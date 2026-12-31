@@ -18,13 +18,13 @@ Turns a codebase audit, refactor goal, or agreed direction into a GitHub Epic wi
 
 ## 1. Explore first
 
-1. Read the repository's docs and CI workflows (`README.md`, `docs/architecture.md`, `apps/hub/README.md`, `proxmox/README.md`, `.github/workflows/build-hub.yml`, `kubernetes/scripts/validate.sh`, and any `AGENTS.md` / `.github/ISSUE_TEMPLATE/` if present) for conventions, checks, and architecture constraints.
+1. Read the repository's docs and CI workflows (`README.md`, `docs/architecture.md`, `apps/hub/README.md`, `proxmox/README.md`, `ansible/README.md`, `.github/workflows/build-hub.yml`, `kubernetes/scripts/validate.sh`, and any `AGENTS.md` / `.github/ISSUE_TEMPLATE/` if present) for conventions, checks, and architecture constraints.
 2. Inspect the actual repository at `HEAD` (`git rev-parse --short HEAD`) rather than relying on memory or old closed epics. Capture baseline metrics where helpful (file/dir/line counts, hotspot sizes, caller counts).
 3. Search open and closed issues first (`gh issue list --state all`) to avoid duplicating existing work.
 4. Identify the **hard invariants** every sub-issue must preserve:
    - **Hub server & persistence:** zero-downtime Drizzle migrations against live PostgreSQL, existing web/mobile API contracts, plugin SDK boundaries (`apps/hub/server/plugin-boundaries.test.ts`), auth/OIDC/CSRF/permission enforcement, and graceful shutdown.
    - **Hub client (`apps/hub/client`):** Expo web export + iOS/Android parity (`.ios.tsx` exports matching base files).
-   - **Infrastructure (`kubernetes/`, `proxmox/`):** `kubernetes/scripts/validate.sh` passing, safe rollout/rollback steps, and no destructive cluster/Proxmox changes without explicit operator steps.
+   - **Infrastructure (`kubernetes/`, `proxmox/`, `ansible/`):** `kubernetes/scripts/validate.sh` passing, safe rollout/rollback steps, and no destructive cluster/Proxmox changes without explicit operator steps.
    - **Public-repo hygiene:** never include secrets, tokens, or private local paths in issues.
 5. **When starting from a written direction or spec doc:**
    - Check what changed since its commit (`git log --oneline <commit>..HEAD`) and re-read every file it names at `HEAD` (a doc can be wrong even at its own commit).

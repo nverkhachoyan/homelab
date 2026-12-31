@@ -33,10 +33,11 @@ It's the first of four skills that run in order:
 - **Scope limits** the person gives (time, what's off the table). Record them in the README.
 
 Before anything else, read the repository's own docs (`README.md`,
-`docs/architecture.md`, `apps/hub/README.md`, `proxmox/README.md`, and any
-`AGENTS.md` / `CLAUDE.md` if present). They're the constraints the ideas have
-to meet. Keep secrets, private tokens, and personal host details out of any
-document that might be committed to this public repository.
+`docs/architecture.md`, `apps/hub/README.md`, `proxmox/README.md`,
+`ansible/README.md`, and any `AGENTS.md` / `CLAUDE.md` if present). They're the
+constraints the ideas have to meet. Keep secrets, private tokens, and personal
+host details out of any document that might be committed to this public
+repository.
 
 ## 2. Documents
 
