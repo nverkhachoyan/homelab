@@ -19,8 +19,10 @@ import type { AuthMeResponse } from "./types.js";
 
 const log = createLogger("auth");
 const TX_COOKIE_NAME = "hub_oidc_tx";
+const TX_HKDF_INFO = "homelab-hub:oidc-tx-cookie:v1";
 const TX_TTL_SECONDS = 600;
 const HANDOFF_TTL_MS = 60_000;
+const DEFAULT_RATE_LIMIT = { max: 30, windowMs: 60_000 };
 
 interface OidcTransaction {
   state: string;
@@ -36,12 +38,23 @@ const exchangeSchema = z.object({
   deviceName: z.string().trim().min(1).max(120).optional(),
 });
 
+export interface AuthRateLimitConfig {
+  max: number;
+  windowMs: number;
+}
+
 export interface AuthRoutesOptions {
   oidc?: OidcConfig;
   oidcClient?: OidcClient;
   authStore?: AuthStore;
   onUserSignedIn?(groups: readonly string[]): void;
   authenticate(headers: Headers): Promise<AuthResult>;
+  rateLimit?: AuthRateLimitConfig;
+  now?: () => number;
+}
+
+export function deriveTxSigningKey(clientSecret: string): Buffer {
+  return Buffer.from(crypto.hkdfSync("sha256", clientSecret, "", TX_HKDF_INFO, 32));
 }
 
 function timingSafeEqualString(a: string, b: string): boolean {
@@ -51,19 +64,23 @@ function timingSafeEqualString(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-function signTransaction(tx: OidcTransaction, secret: string): string {
+function signTransaction(tx: OidcTransaction, key: Buffer): string {
   const encoded = Buffer.from(JSON.stringify(tx), "utf8").toString("base64url");
-  const sig = crypto.createHmac("sha256", secret).update(encoded).digest("base64url");
+  const sig = crypto.createHmac("sha256", key).update(encoded).digest("base64url");
   return `${encoded}.${sig}`;
 }
 
-function verifyTransaction(value: string | undefined, secret: string): OidcTransaction | null {
+function verifyTransaction(
+  value: string | undefined,
+  key: Buffer,
+  nowMs: number = Date.now(),
+): OidcTransaction | null {
   if (!value) return null;
   const dot = value.indexOf(".");
   if (dot <= 0) return null;
   const encoded = value.slice(0, dot);
   const sig = value.slice(dot + 1);
-  const expected = crypto.createHmac("sha256", secret).update(encoded).digest("base64url");
+  const expected = crypto.createHmac("sha256", key).update(encoded).digest("base64url");
   if (!timingSafeEqualString(sig, expected)) return null;
   try {
     const parsed = JSON.parse(
@@ -75,7 +92,7 @@ function verifyTransaction(value: string | undefined, secret: string): OidcTrans
       typeof parsed.codeVerifier !== "string" ||
       typeof parsed.returnTo !== "string" ||
       typeof parsed.exp !== "number" ||
-      parsed.exp <= Date.now()
+      parsed.exp <= nowMs
     ) {
       return null;
     }
@@ -83,6 +100,35 @@ function verifyTransaction(value: string | undefined, secret: string): OidcTrans
   } catch {
     return null;
   }
+}
+
+function createRateLimiter(config: AuthRateLimitConfig, now: () => number) {
+  const buckets = new Map<string, { count: number; resetAt: number }>();
+
+  return function allow(key: string): boolean {
+    const nowMs = now();
+    // Periodically evict expired entries to keep memory bounded.
+    if (buckets.size > 1000) {
+      for (const [k, entry] of buckets) {
+        if (entry.resetAt <= nowMs) buckets.delete(k);
+      }
+    }
+    const existing = buckets.get(key);
+    if (!existing || existing.resetAt <= nowMs) {
+      buckets.set(key, { count: 1, resetAt: nowMs + config.windowMs });
+      return true;
+    }
+    if (existing.count >= config.max) return false;
+    existing.count += 1;
+    return true;
+  };
+}
+
+function clientKey(c: Context, bucket: string): string {
+  const cfIp = c.req.header("cf-connecting-ip")?.trim();
+  const forwarded = c.req.header("x-forwarded-for")?.split(",")[0]?.trim();
+  const ip = cfIp || forwarded || "local";
+  return `${bucket}:${ip}`;
 }
 
 function sanitizeReturnTo(raw: string | undefined): string {
@@ -173,11 +219,15 @@ export function createAuthRoutes({
   authStore,
   onUserSignedIn,
   authenticate,
+  rateLimit = DEFAULT_RATE_LIMIT,
+  now = Date.now,
 }: AuthRoutesOptions) {
   const app = new Hono();
   const oidcEnabled = Boolean(oidc && authStore);
   const client = oidc ? (oidcClient ?? createOidcClient(oidc)) : undefined;
+  const txKey = oidc ? deriveTxSigningKey(oidc.clientSecret) : undefined;
   const secure = isSecureOrigin(oidc);
+  const allowRequest = createRateLimiter(rateLimit, now);
 
   app.get("/me", async (c) => {
     const auth = await authenticate(c.req.raw.headers);
@@ -193,8 +243,11 @@ export function createAuthRoutes({
   });
 
   app.get("/login", async (c) => {
-    if (!oidc || !client || !authStore) {
+    if (!oidc || !client || !authStore || !txKey) {
       return c.json({ error: "OIDC authentication is not configured" }, 404);
+    }
+    if (!allowRequest(clientKey(c, "login"))) {
+      return c.json({ error: "too many requests" }, 429);
     }
     const rawRedirectUri = c.req.query("redirectUri");
     const redirectUri = validateMobileRedirectUri(rawRedirectUri, oidc.mobileRedirectSchemes);
@@ -212,7 +265,7 @@ export function createAuthRoutes({
       codeVerifier,
       returnTo,
       ...(redirectUri ? { redirectUri } : {}),
-      exp: Date.now() + TX_TTL_SECONDS * 1000,
+      exp: now() + TX_TTL_SECONDS * 1000,
     };
 
     const authUrl = await client.buildAuthorizationUrl({
@@ -224,7 +277,7 @@ export function createAuthRoutes({
 
     c.header(
       "Set-Cookie",
-      formatCookie(TX_COOKIE_NAME, signTransaction(tx, oidc.clientSecret), {
+      formatCookie(TX_COOKIE_NAME, signTransaction(tx, txKey), {
         maxAge: TX_TTL_SECONDS,
         path: "/api/auth",
         secure,
@@ -234,7 +287,7 @@ export function createAuthRoutes({
   });
 
   app.get("/callback", async (c) => {
-    if (!oidc || !client || !authStore) {
+    if (!oidc || !client || !authStore || !txKey) {
       return c.json({ error: "OIDC authentication is not configured" }, 404);
     }
     const clearTx = formatCookie(TX_COOKIE_NAME, "", {
@@ -245,7 +298,7 @@ export function createAuthRoutes({
     c.header("Set-Cookie", clearTx, { append: true });
 
     const cookies = parseCookieHeader(c.req.header("cookie"));
-    const tx = verifyTransaction(cookies.get(TX_COOKIE_NAME), oidc.clientSecret);
+    const tx = verifyTransaction(cookies.get(TX_COOKIE_NAME), txKey, now());
     const fail = (code: string) => redirectWithError(c, code, tx?.redirectUri);
 
     const oidcError = c.req.query("error");
@@ -316,6 +369,9 @@ export function createAuthRoutes({
   app.post("/exchange", async (c) => {
     if (!oidc || !authStore) {
       return c.json({ error: "OIDC authentication is not configured" }, 404);
+    }
+    if (!allowRequest(clientKey(c, "exchange"))) {
+      return c.json({ error: "too many requests" }, 429);
     }
     const body = await readBody(c, exchangeSchema);
     const consumed = await authStore.consumeHandoffCode(body.code);

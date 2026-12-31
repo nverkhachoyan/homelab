@@ -1,4 +1,4 @@
-import { and, desc, eq, ilike, or, type SQL } from "drizzle-orm";
+import { and, desc, eq, ilike, ne, notInArray, or, type SQL } from "drizzle-orm";
 import type { HubDb } from "./db/client.js";
 import { activityEvents } from "./db/schema.js";
 import { errorMessage } from "./errors.js";
@@ -31,6 +31,8 @@ export interface ActivityListOptions {
   category?: ActivityCategory;
   source?: string;
   q?: string;
+  excludeSystemCategory?: boolean;
+  excludeSources?: readonly string[];
 }
 
 function rowToEntry(row: typeof activityEvents.$inferSelect): ActivityEntry {
@@ -158,8 +160,11 @@ export class ActivityLog {
   list(options: ActivityListOptions = {}): ActivityEntry[] {
     const limit = Math.max(1, Math.min(MAX_MEMORY_ENTRIES, options.limit ?? 50));
     const q = options.q?.trim().toLowerCase();
+    const excluded = options.excludeSources?.length ? new Set(options.excludeSources) : undefined;
     return this.entries
       .filter((entry) => {
+        if (options.excludeSystemCategory && entry.category === "system") return false;
+        if (excluded?.has(entry.source)) return false;
         if (options.category && entry.category !== options.category) return false;
         if (options.source && entry.source !== options.source) return false;
         if (q) {
@@ -179,6 +184,12 @@ export class ActivityLog {
     const limit = Math.max(1, Math.min(MAX_DB_QUERY_LIMIT, options.limit ?? 100));
     const conditions: SQL[] = [];
 
+    if (options.excludeSystemCategory) {
+      conditions.push(ne(activityEvents.category, "system"));
+    }
+    if (options.excludeSources && options.excludeSources.length > 0) {
+      conditions.push(notInArray(activityEvents.source, [...options.excludeSources]));
+    }
     if (options.category) {
       conditions.push(eq(activityEvents.category, options.category));
     }

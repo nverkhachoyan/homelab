@@ -370,7 +370,8 @@ test("answers each request in an MCP batch", async () => {
   ]);
 });
 
-test("keeps a failing plugin route from affecting other routes", async () => {
+test("keeps a failing plugin route from affecting other routes", async (t) => {
+  const errLog = t.mock.method(console, "error", () => {});
   const { request } = await setup({
     plugins: {
       flaky: {
@@ -379,7 +380,7 @@ test("keeps a failing plugin route from affecting other routes", async () => {
             throw new Error("device unreachable");
           });
           app.get("/status/:code", (c) => {
-            const status = Number(c.req.param("code")) as 400 | 404 | 422;
+            const status = Number(c.req.param("code")) as 400 | 404 | 422 | 502;
             throw new HTTPException(status, { message: `failed with ${status}` });
           });
           app.get("/ok", (c) => c.json({ ok: true }));
@@ -390,9 +391,10 @@ test("keeps a failing plugin route from affecting other routes", async () => {
   });
 
   const failed = await request("/api/plugins/flaky/fail");
-  assert.equal(failed.status, 502);
-  assert.deepEqual(await failed.json(), { error: "device unreachable" });
-  for (const status of [400, 404, 422]) {
+  assert.equal(failed.status, 500);
+  assert.deepEqual(await failed.json(), { error: "internal server error" });
+  assert.equal(errLog.mock.callCount(), 1);
+  for (const status of [400, 404, 422, 502]) {
     const response = await request(`/api/plugins/flaky/status/${status}`);
     assert.equal(response.status, status);
     assert.deepEqual(await response.json(), { error: `failed with ${status}` });
@@ -884,6 +886,138 @@ test("returns failed mobile sign-ins to the app instead of the web page", async 
 
   const withoutTransaction = await app.request("/api/auth/callback?error=access_denied");
   assert.equal(withoutTransaction.headers.get("location"), "/?authError=access_denied");
+});
+
+test("sets security headers, enforces body limits, validates queries, and rate-limits auth endpoints", async (t) => {
+  const { db } = await openTestDb(t);
+  const authStore = new PostgresAuthStore(db);
+  const oidcClient: OidcClient = {
+    async buildAuthorizationUrl({ state }) {
+      return `https://auth.example.com/authorize?state=${state}`;
+    },
+    async exchangeCode() {
+      return { sub: "u1", name: "User", role: "member", groups: [] };
+    },
+  };
+  const { hub: config } = parseConfig(`
+apiToken: secret
+database:
+  url: postgres://hub:pw@postgres:5432/hub
+oidc:
+  issuer: https://auth.example.com
+  clientId: hub-client
+  clientSecret: hub-secret
+  publicUrl: https://hub.example.com
+`);
+  const notifier = new Notifier();
+  const activity = new ActivityLog({ db });
+  const host = new PluginHost({
+    events: new EventBus(),
+    mqtt: null,
+    store: () => createMemoryStore(),
+    notify: (req) => notifier.send(req),
+  });
+  const app = createApp({
+    config,
+    host,
+    notifier,
+    activity,
+    authStore,
+    oidcClient,
+    authRateLimit: { max: 2, windowMs: 60_000 },
+    isMqttConnected: () => null,
+    webDir: "/nonexistent",
+  });
+
+  // Security headers
+  const health = await app.request("/healthz");
+  assert.equal(health.status, 200);
+  assert.equal(health.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(health.headers.get("x-frame-options"), "SAMEORIGIN");
+
+  // Query validation rejects malformed limit / category.
+  const headers = { authorization: "Bearer secret" };
+  assert.equal((await app.request("/api/activity?limit=abc", { headers })).status, 400);
+  assert.equal((await app.request("/api/activity?category=invalid", { headers })).status, 400);
+  assert.equal((await app.request("/api/notifications?limit=0", { headers })).status, 400);
+
+  // Body limit rejects >1 MiB payloads.
+  const oversized = JSON.stringify({ message: "a".repeat(1024 * 1024 + 64) });
+  const tooLarge = await app.request("/speak", {
+    method: "POST",
+    headers: { ...headers, "content-type": "application/json" },
+    body: oversized,
+  });
+  assert.equal(tooLarge.status, 413);
+
+  // Rate limiting on /api/auth/login and /api/auth/exchange.
+  const ipHeaders = { "x-forwarded-for": "203.0.113.10" };
+  assert.equal((await app.request("/api/auth/login", { headers: ipHeaders })).status, 302);
+  assert.equal((await app.request("/api/auth/login", { headers: ipHeaders })).status, 302);
+  assert.equal((await app.request("/api/auth/login", { headers: ipHeaders })).status, 429);
+
+  for (let i = 0; i < 2; i += 1) {
+    const res = await app.request("/api/auth/exchange", {
+      method: "POST",
+      headers: { ...ipHeaders, "content-type": "application/json" },
+      body: JSON.stringify({ code: "bad" }),
+    });
+    assert.equal(res.status, 401);
+  }
+  const limitedExchange = await app.request("/api/auth/exchange", {
+    method: "POST",
+    headers: { ...ipHeaders, "content-type": "application/json" },
+    body: JSON.stringify({ code: "bad" }),
+  });
+  assert.equal(limitedExchange.status, 429);
+});
+
+test("pushes non-admin activity visibility into SQL so limit returns authorized events", async (t) => {
+  const { db } = await openTestDb(t);
+  const authStore = new PostgresAuthStore(db);
+  const member = await authStore.upsertUserFromOidc({
+    sub: "sub-member",
+    name: "Family",
+    role: "member",
+  });
+  const memberSess = await authStore.createSession({
+    userId: member.id,
+    kind: "bearer",
+    ttlMs: 3_600_000,
+  });
+
+  let tick = Date.parse("2026-12-30T10:00:00Z");
+  const activity = new ActivityLog({
+    db,
+    now: () => {
+      tick += 1000;
+      return tick;
+    },
+  });
+  // Older allowed events from matter
+  activity.record("matter", { category: "home", title: "Allowed 1", tone: "ok" });
+  activity.record("matter", { category: "home", title: "Allowed 2", tone: "ok" });
+  // Newer restricted events from proxmox-ve and system
+  activity.record("proxmox-ve", { category: "system", title: "Restricted 1", tone: "warn" });
+  activity.record("proxmox-ve", { category: "home", title: "Restricted 2", tone: "warn" });
+  activity.record("system", { category: "system", title: "Restricted 3", tone: "warn" });
+  await activity.flush();
+
+  const { app } = await setup({
+    authStore,
+    activity,
+    plugins: { matter: {}, "proxmox-ve": {} },
+  });
+
+  const res = await app.request("/api/activity?limit=2", {
+    headers: { authorization: `Bearer ${memberSess.token}` },
+  });
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as { events: Array<{ title: string }> };
+  assert.deepEqual(
+    body.events.map((e) => e.title),
+    ["Allowed 2", "Allowed 1"],
+  );
 });
 
 test("enforces role-based plugin/system permissions and admin user management API", async (t) => {

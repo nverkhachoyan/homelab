@@ -1,8 +1,15 @@
-import { definePlugin, z } from "../../server/sdk.js";
+import { definePlugin, readQuery, z } from "../../server/sdk.js";
 import { createSolarTools } from "./mcp-tools.js";
 import { SolarMonitor } from "./monitor.js";
 
 const POLL_INTERVAL_MS = 5 * 60_000;
+
+const historyQuerySchema = z.object({
+  days: z.preprocess(
+    (value) => (value === undefined || value === "" ? undefined : value),
+    z.coerce.number().int().min(1).optional(),
+  ),
+});
 
 const enphaseSettings = z.strictObject({
   url: z.url(),
@@ -28,11 +35,8 @@ export default definePlugin({
         app
           .get("/status", (c) => c.json(monitor.getStatus()))
           .get("/history", (c) => {
-            const rawDays = c.req.query("days");
-            const parsedDays = rawDays ? Number.parseInt(rawDays, 10) : NaN;
-            return c.json(
-              monitor.getHistory(new Date(), Number.isFinite(parsedDays) ? parsedDays : undefined),
-            );
+            const { days } = readQuery(c, historyQuerySchema);
+            return c.json(monitor.getHistory(new Date(), days));
           }),
       alerts: () => monitor.getAlerts(),
       tools: createSolarTools(monitor),

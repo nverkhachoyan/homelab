@@ -1,4 +1,4 @@
-import { definePlugin, readBody, z } from "../../server/sdk.js";
+import { definePlugin, readBody, readQuery, z } from "../../server/sdk.js";
 import { createHapClient, type PairingData } from "./hap-client.js";
 import { ThermostatHistory } from "./history.js";
 import { createThermostatTools } from "./mcp-tools.js";
@@ -7,6 +7,13 @@ import type { ThermostatEvent, ThermostatHistoryResponse } from "./types.js";
 
 const REFRESH_INTERVAL_MS = 60_000;
 const HISTORY_LIMIT = 100;
+
+const historyQuerySchema = z.object({
+  limit: z.preprocess(
+    (value) => (value === undefined || value === "" ? undefined : value),
+    z.coerce.number().int().min(1).default(HISTORY_LIMIT),
+  ),
+});
 
 export const controlSchema = z
   .object({
@@ -90,9 +97,7 @@ export default definePlugin({
           c.json(await thermostat.control(await readBody(c, controlSchema))),
         );
         app.get("/history", async (c) => {
-          const rawLimit = c.req.query("limit");
-          const parsedLimit = rawLimit ? Number.parseInt(rawLimit, 10) : NaN;
-          const limit = Number.isFinite(parsedLimit) ? parsedLimit : HISTORY_LIMIT;
+          const { limit } = readQuery(c, historyQuerySchema);
           const history: ThermostatHistoryResponse = {
             events: await thermostat.getHistoryAsync(limit),
           };

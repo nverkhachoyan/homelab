@@ -54,16 +54,17 @@ export function checkCookieCsrf(req: Request, oidc?: Pick<OidcConfig, "publicUrl
     } catch {
       // ignore invalid URL
     }
-  }
-  try {
-    allowedOrigins.add(new URL(req.url).origin);
-  } catch {
-    // ignore invalid URL
-  }
-  const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
-  const proto = req.headers.get("x-forwarded-proto") ?? "https";
-  if (host) {
-    allowedOrigins.add(`${proto}://${host}`);
+  } else {
+    try {
+      allowedOrigins.add(new URL(req.url).origin);
+    } catch {
+      // ignore invalid URL
+    }
+    const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
+    const proto = req.headers.get("x-forwarded-proto") ?? "https";
+    if (host) {
+      allowedOrigins.add(`${proto}://${host}`);
+    }
   }
 
   const origin = req.headers.get("origin");

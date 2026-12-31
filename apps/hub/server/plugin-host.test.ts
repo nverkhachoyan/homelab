@@ -100,11 +100,13 @@ test("one broken plugin does not affect the others", async () => {
   assert.equal((await request("/api/plugins/greeter/hello")).status, 404);
 });
 
-test("turns plugin failures into JSON errors", async () => {
+test("turns plugin failures into JSON errors", async (t) => {
+  const errLog = t.mock.method(console, "error", () => {});
   const { request } = await setup({ greeter: { name: "Sam" } });
   const response = await request("/api/plugins/greeter/fail");
-  assert.equal(response.status, 502);
-  assert.deepEqual(await response.json(), { error: "device unreachable" });
+  assert.equal(response.status, 500);
+  assert.deepEqual(await response.json(), { error: "internal server error" });
+  assert.equal(errLog.mock.callCount(), 1);
 });
 
 test("sends a plugin's notifications to the plugin that can speak", async () => {

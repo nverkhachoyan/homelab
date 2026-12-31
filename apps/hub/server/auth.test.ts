@@ -309,4 +309,29 @@ test("authenticates database cookie and bearer sessions and validates CSRF origi
     checkCookieCsrf(new Request("https://hub.example.com/api/test", { method: "POST" }), oidc),
     false,
   );
+  // Spoofed forwarded headers must not bypass CSRF when oidc.publicUrl is configured.
+  assert.equal(
+    checkCookieCsrf(
+      new Request("http://127.0.0.1:8080/api/test", {
+        method: "POST",
+        headers: {
+          origin: "https://evil.example.com",
+          "x-forwarded-host": "evil.example.com",
+          "x-forwarded-proto": "https",
+        },
+      }),
+      oidc,
+    ),
+    false,
+  );
+  assert.equal(
+    checkCookieCsrf(
+      new Request("http://127.0.0.1:8080/api/test", {
+        method: "POST",
+        headers: { origin: "http://127.0.0.1:8080" },
+      }),
+      oidc,
+    ),
+    false,
+  );
 });
