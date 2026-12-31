@@ -270,14 +270,25 @@ test("importLegacyJsonData skips malformed records and leaves marker unset on un
   );
   fs.writeFileSync(path.join(dir, "null-file.json"), "null");
   fs.writeFileSync(path.join(dir, "corrupt.json"), "{broken");
+  fs.writeFileSync(path.join(dir, "role-permissions.json"), JSON.stringify({ role: "imported" }));
 
   const first = await importLegacyJsonData(db, dir);
   assert.equal(first.skipped, false);
   assert.equal(first.activity, 1);
   assert.equal(first.thermostatEvents, 1);
-  assert.equal(first.kvKeys, 0);
+  assert.equal(first.kvKeys, 1);
 
-  // Repair the corrupt file; because marker was not written, the next run imports it and sets marker.
+  // Simulate migrateKvHubState removing role-permissions from kv_store after migration.
+  await db.delete(kvStore).where(eq(kvStore.key, "role-permissions"));
+
+  // Re-running while corrupt.json is still broken must NOT re-import already-imported files.
+  const retryWhileCorrupt = await importLegacyJsonData(db, dir);
+  assert.equal(retryWhileCorrupt.skipped, false);
+  assert.equal(retryWhileCorrupt.kvKeys, 0);
+  const restored = await db.select().from(kvStore).where(eq(kvStore.key, "role-permissions"));
+  assert.equal(restored.length, 0);
+
+  // Repair the corrupt file; only the previously unreadable file is imported and marker is written.
   fs.writeFileSync(path.join(dir, "corrupt.json"), JSON.stringify({ fixed: true }));
   const second = await importLegacyJsonData(db, dir);
   assert.equal(second.skipped, false);

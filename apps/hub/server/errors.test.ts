@@ -5,6 +5,7 @@ import { sanitizeReturnTo } from "./auth-routes.js";
 import { errorMessage } from "./errors.js";
 import { isUuid } from "./id.js";
 import { createLogger } from "./logger.js";
+import { createShutdownHandler } from "./shutdown.js";
 import { WriteQueue } from "./write-queue.js";
 
 test("errorMessage unwraps DrizzleQueryError without leaking SQL or parameters", () => {
@@ -87,4 +88,68 @@ test("sanitizeReturnTo blocks open redirects via protocol-relative, backslash, a
   assert.equal(sanitizeReturnTo("/\t/evil.com"), "/");
   assert.equal(sanitizeReturnTo("/\n/evil.com"), "/");
   assert.equal(sanitizeReturnTo("/\r/evil.com"), "/");
+  // Dot-segment collapse must not produce protocol-relative URLs.
+  assert.equal(sanitizeReturnTo("/.//evil.com"), "/");
+  assert.equal(sanitizeReturnTo("/..//evil.com/x"), "/");
+  assert.equal(sanitizeReturnTo("/%2e//evil.com"), "/");
+  assert.equal(sanitizeReturnTo("/a/..//evil.com"), "/");
+});
+
+test("createShutdownHandler runs stopServices after drain timeout and enforces hard exit backstop", async (t) => {
+  t.mock.method(console, "log", () => {});
+  t.mock.method(console, "warn", () => {});
+  t.mock.method(console, "error", () => {});
+
+  // 1. Stalled open connection: drain timeout forces closeAllConnections and still runs stopServices().
+  let closeAllCalled = false;
+  let stopCalls = 0;
+  let exitCode: number | undefined;
+  const exited = new Promise<void>((resolve) => {
+    const shutdown = createShutdownHandler({
+      server: {
+        close: () => {
+          // Never resolves on its own (simulates a stalled request).
+        },
+        closeAllConnections: () => {
+          closeAllCalled = true;
+        },
+      },
+      log: createLogger("test-shutdown"),
+      drainTimeoutMs: 20,
+      forceTimeoutMs: 200,
+      stopServices: async () => {
+        stopCalls += 1;
+      },
+      exit: (code) => {
+        exitCode = code;
+        resolve();
+      },
+    });
+    shutdown("SIGTERM");
+  });
+  await exited;
+  assert.equal(closeAllCalled, true);
+  assert.equal(stopCalls, 1);
+  assert.equal(exitCode, 1);
+
+  // 2. Hung stopServices(): hard forceTimeout still triggers exit(1).
+  let hardExitCode: number | undefined;
+  const hardExited = new Promise<void>((resolve) => {
+    const shutdown = createShutdownHandler({
+      server: {
+        close: (cb) => cb(),
+      },
+      log: createLogger("test-shutdown"),
+      drainTimeoutMs: 10,
+      forceTimeoutMs: 30,
+      stopServices: () => new Promise<void>(() => {}),
+      exit: (code) => {
+        hardExitCode = code;
+        resolve();
+      },
+    });
+    shutdown("SIGINT");
+  });
+  await hardExited;
+  assert.equal(hardExitCode, 1);
 });

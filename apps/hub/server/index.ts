@@ -28,6 +28,7 @@ import { PluginHost } from "./plugin-host.js";
 import { PluginSettingsManager } from "./plugin-settings.js";
 import { syncPocketId } from "./pocket-id.js";
 import { AlertWatcher, createPushSink } from "./push.js";
+import { createShutdownHandler } from "./shutdown.js";
 import { createFileStore, type Store } from "./store.js";
 import type {
   ActivityEntry,
@@ -38,7 +39,6 @@ import type {
 
 const PRUNE_INTERVAL_MS = 6 * 60 * 60_000;
 const POCKET_ID_SYNC_INTERVAL_MS = 15 * 60_000;
-const SHUTDOWN_TIMEOUT_MS = 15_000;
 const log = createLogger("hub");
 const dbLog = createLogger("db");
 const pocketIdLog = createLogger("pocket-id");
@@ -259,9 +259,14 @@ async function main() {
     log.info(`listening on :${port}`, { port });
   });
 
-  let stopPromise: Promise<void> | undefined;
-  const stopServices = () => {
-    stopPromise ??= (async () => {
+  const shutdown = createShutdownHandler({
+    server,
+    log,
+    onStart: () => {
+      shuttingDown = true;
+      events.emit("shutdown", {});
+    },
+    stopServices: async () => {
       clearInterval(pruneTimer);
       clearInterval(pocketIdSyncTimer);
       mqtt?.stop();
@@ -281,28 +286,9 @@ async function main() {
         dismissals.flush(),
       ]);
       await dbClient?.close();
-    })();
-    return stopPromise;
-  };
-
-  function shutdown(signal: string) {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    log.info(`received ${signal}, shutting down`, { signal });
-    events.emit("shutdown", {});
-    const forceExit = setTimeout(() => {
-      log.error("forced exit after shutdown timeout");
-      process.exit(1);
-    }, SHUTDOWN_TIMEOUT_MS);
-    forceExit.unref();
-    server.close(() => {
-      void stopServices().finally(() => {
-        clearTimeout(forceExit);
-        process.exit(0);
-      });
-    });
-    if ("closeIdleConnections" in server) server.closeIdleConnections();
-  }
+    },
+    exit: (code) => process.exit(code),
+  });
 
   process.on("SIGINT", () => shutdown("SIGINT"));
   process.on("SIGTERM", () => shutdown("SIGTERM"));

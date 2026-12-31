@@ -63,8 +63,8 @@ function isRetryableSendError(err: unknown, urgent: boolean): boolean {
   if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) {
     return urgent;
   }
-  // Retry network/transport errors (TypeError from fetch, ECONNRESET, etc.), not Zod schema errors.
-  return !(err instanceof z.ZodError);
+  // Retry network/transport errors, not malformed response bodies or schema mismatches.
+  return !(err instanceof z.ZodError) && !(err instanceof SyntaxError);
 }
 
 function delay(ms: number): Promise<void> {

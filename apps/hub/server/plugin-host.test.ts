@@ -258,3 +258,44 @@ test("stop awaits all async plugin stop hooks and isolates failures", async (t) 
   assert.deepEqual(stopped.sort(), ["asyncOk", "syncOk"]);
   assert.equal(warn.mock.callCount(), 1);
 });
+
+test("cleans up event and MQTT subscriptions when plugin setup throws", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const events = new EventBus();
+  let eventFired = 0;
+  const unsubscribed: string[] = [];
+  const mqtt = {
+    subscribe: () => {},
+    unsubscribe: (filter: string) => {
+      unsubscribed.push(filter);
+    },
+    publish: () => {},
+  };
+
+  const host = new PluginHost(
+    {
+      events,
+      mqtt,
+      store: () => createMemoryStore(),
+      notify: async () => ({ status: "sent" }),
+    },
+    async () =>
+      definePlugin({
+        settings: z.object({}),
+        setup({ events: pluginEvents, mqtt: pluginMqtt }) {
+          pluginEvents.on("invalidate", () => {
+            eventFired += 1;
+          });
+          pluginMqtt.subscribe("frigate/events", () => {});
+          throw new Error("setup failed halfway");
+        },
+      }) as Plugin,
+  );
+
+  await host.loadAll({ halfBroken: {} });
+  assert.match(host.plugins[0]?.error ?? "", /setup failed halfway/);
+  assert.deepEqual(unsubscribed, ["frigate/events"]);
+  events.emit("invalidate", { topic: "status" });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(eventFired, 0);
+});

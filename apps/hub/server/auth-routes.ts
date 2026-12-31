@@ -171,7 +171,10 @@ export function sanitizeReturnTo(raw: string | undefined): string {
   try {
     const parsed = new URL(raw, "https://hub.invalid");
     if (parsed.origin !== "https://hub.invalid") return "/";
-    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    const normalized = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    // Re-check after dot-segment normalization (e.g. `/.//evil.com` -> `//evil.com`).
+    if (!normalized.startsWith("/") || normalized.startsWith("//")) return "/";
+    return normalized;
   } catch {
     return "/";
   }

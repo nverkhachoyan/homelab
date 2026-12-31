@@ -22,6 +22,7 @@ import {
 
 const log = createLogger("legacy-import");
 const MARKER_KEY = "_legacy_json_imported_at";
+const PARTIAL_FILES_KEY = "_legacy_json_imported_files";
 
 const ACTIVITY_CATEGORIES = new Set<ActivityCategory>(["home", "security", "system", "notify"]);
 const ACTIVITY_TONES = new Set<Tone>(["ok", "warn", "err", "muted"]);
@@ -344,60 +345,77 @@ export async function importLegacyJsonData(
     return summary;
   }
 
+  const [partialRow] = await db
+    .select({ value: kvStore.value })
+    .from(kvStore)
+    .where(eq(kvStore.key, PARTIAL_FILES_KEY));
+  const alreadyImported = new Set<string>(
+    Array.isArray(partialRow?.value)
+      ? partialRow.value.filter((item): item is string => typeof item === "string")
+      : [],
+  );
+
   const files = fs.readdirSync(dataDir).filter((name) => name.endsWith(".json"));
   let readErrors = 0;
   let droppedRecords = 0;
+  const newlyImported: string[] = [];
 
-  const readOrTrack = (file: string): unknown => {
-    const result = readJsonFile(file);
+  const readPendingFile = (filename: string): { skip: true } | { skip: false; value: unknown } => {
+    if (alreadyImported.has(filename)) return { skip: true };
+    const result = readJsonFile(path.join(dataDir, filename));
     if (!result.ok) {
       readErrors += 1;
-      return undefined;
+      return { skip: true };
     }
-    return result.value;
+    if (result.exists) newlyImported.push(filename);
+    return { skip: false, value: result.value };
   };
 
   await db.transaction(async (tx) => {
-    const activityRes = await importActivity(tx, readOrTrack(path.join(dataDir, "activity.json")));
-    summary.activity = activityRes.count;
-    droppedRecords += activityRes.dropped;
+    const activityFile = readPendingFile("activity.json");
+    if (!activityFile.skip) {
+      const activityRes = await importActivity(tx, activityFile.value);
+      summary.activity = activityRes.count;
+      droppedRecords += activityRes.dropped;
+    }
 
-    const notifRes = await importNotifications(
-      tx,
-      readOrTrack(path.join(dataDir, "notifications.json")),
-    );
-    summary.notifications = notifRes.count;
-    droppedRecords += notifRes.dropped;
+    const notifFile = readPendingFile("notifications.json");
+    if (!notifFile.skip) {
+      const notifRes = await importNotifications(tx, notifFile.value);
+      summary.notifications = notifRes.count;
+      droppedRecords += notifRes.dropped;
+    }
 
-    const thermoRes = await importThermostatEvents(
-      tx,
-      readOrTrack(path.join(dataDir, "homekit-thermostat-history.json")),
-    );
-    summary.thermostatEvents = thermoRes.count;
-    droppedRecords += thermoRes.dropped;
+    const thermoFile = readPendingFile("homekit-thermostat-history.json");
+    if (!thermoFile.skip) {
+      const thermoRes = await importThermostatEvents(tx, thermoFile.value);
+      summary.thermostatEvents = thermoRes.count;
+      droppedRecords += thermoRes.dropped;
+    }
 
-    const solar = await importSolarHistory(
-      tx,
-      readOrTrack(path.join(dataDir, "sunpower-history.json")),
-    );
-    summary.solarDays = solar.days;
-    summary.solarSamples = solar.samples;
-    droppedRecords += solar.dropped;
+    const solarFile = readPendingFile("sunpower-history.json");
+    if (!solarFile.skip) {
+      const solar = await importSolarHistory(tx, solarFile.value);
+      summary.solarDays = solar.days;
+      summary.solarSamples = solar.samples;
+      droppedRecords += solar.dropped;
+    }
 
     for (const filename of files) {
       if (DEDICATED_FILES.has(filename)) continue;
-      const value = readOrTrack(path.join(dataDir, filename));
-      if (value === undefined || value === null) continue;
+      const kvFile = readPendingFile(filename);
+      if (kvFile.skip || kvFile.value === undefined || kvFile.value === null) continue;
       const key = filename.slice(0, -5);
       const inserted = await tx
         .insert(kvStore)
-        .values({ key, value, updatedAt: new Date() })
+        .values({ key, value: kvFile.value, updatedAt: new Date() })
         .onConflictDoNothing({ target: kvStore.key })
         .returning({ key: kvStore.key });
       summary.kvKeys += inserted.length;
     }
 
     if (readErrors === 0) {
+      await tx.delete(kvStore).where(eq(kvStore.key, PARTIAL_FILES_KEY));
       await tx
         .insert(kvStore)
         .values({
@@ -406,6 +424,19 @@ export async function importLegacyJsonData(
           updatedAt: new Date(),
         })
         .onConflictDoNothing({ target: kvStore.key });
+    } else if (newlyImported.length > 0) {
+      const merged = [...new Set([...alreadyImported, ...newlyImported])].sort();
+      await tx
+        .insert(kvStore)
+        .values({
+          key: PARTIAL_FILES_KEY,
+          value: merged,
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: kvStore.key,
+          set: { value: merged, updatedAt: new Date() },
+        });
     }
   });
 
