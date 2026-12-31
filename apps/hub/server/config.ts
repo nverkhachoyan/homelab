@@ -1,10 +1,43 @@
 import fs from "node:fs";
+import net from "node:net";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 
 export const AUTH_SCOPES = ["notify", "mcp", "read", "control", "admin"] as const;
 export type AuthScope = (typeof AUTH_SCOPES)[number];
+export const TRUST_PROXY_MODES = ["none", "forwarded", "cloudflare"] as const;
+export type TrustProxyMode = (typeof TRUST_PROXY_MODES)[number];
 export const DEFAULT_SESSION_TTL_DAYS = 60;
+
+export interface ParsedCidr {
+  address: string;
+  prefix?: number;
+  family: "ipv4" | "ipv6";
+}
+
+export function parseCidrEntry(raw: string): ParsedCidr | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const parts = trimmed.split("/");
+  if (parts.length > 2) return null;
+  const [address, prefixRaw] = parts;
+  const version = net.isIP(address);
+  if (version === 0) return null;
+  const family = version === 4 ? "ipv4" : "ipv6";
+  if (prefixRaw === undefined) return { address, family };
+  if (!/^\d+$/.test(prefixRaw)) return null;
+  const prefix = Number(prefixRaw);
+  const maxPrefix = family === "ipv4" ? 32 : 128;
+  if (!Number.isInteger(prefix) || prefix < 0 || prefix > maxPrefix) return null;
+  return { address, prefix, family };
+}
+
+const cidrSchema = z
+  .string()
+  .trim()
+  .refine((value) => parseCidrEntry(value) !== null, {
+    message: "must be a valid IP address or CIDR block",
+  });
 
 const tokenEntrySchema = z.strictObject({
   token: z.string().min(1),
@@ -62,6 +95,8 @@ const configSchema = z
       })
       .optional(),
     cloudflareAccess: z.strictObject({ teamDomain: z.string(), audience: z.string() }).optional(),
+    trustProxy: z.enum(TRUST_PROXY_MODES).default("none"),
+    trustedProxyCidrs: z.array(cidrSchema).default([]),
     database: databaseSchema.optional(),
     oidc: oidcSchema.optional(),
   })

@@ -1,6 +1,8 @@
 service:
   spec:
     type: LoadBalancer
+    # Safe on single-node k3s-server-01; preserves real LAN client IPs instead of SNAT'ing to 10.42.0.1.
+    externalTrafficPolicy: Local
 ports:
   web:
     port: 8000
@@ -8,6 +10,10 @@ ports:
       default: true
     exposedPort: 80
     protocol: TCP
+    forwardedHeaders:
+      # Trust X-Forwarded-For from in-cluster cloudflared pods while stripping forged headers from LAN clients.
+      trustedIPs:
+        - "10.42.0.0/16"
   websecure:
     port: 8443
     expose:

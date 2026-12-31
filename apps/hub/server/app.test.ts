@@ -862,7 +862,17 @@ test("rejects Expo Go redirects unless the exp scheme is configured", async (t) 
 
 test("hands a code back to Expo Go when the exp scheme is configured", async (t) => {
   const { login, callback } = await setupMobileAuth(t, "[hub, exp]");
-  assert.equal((await login("https://evil.example.com/callback")).status, 400);
+  for (const invalid of [
+    "https://evil.example.com/callback",
+    "hub://AUTH/callback",
+    "hub://auth:8080/callback",
+    "hub://auth/x/../callback",
+    "hub://auth/callback?x=1",
+    "hub://evil.com/steal",
+    "exp://evil.com/other",
+  ]) {
+    assert.equal((await login(invalid)).status, 400, invalid);
+  }
 
   const location = await callback(EXPO_GO_REDIRECT, (state) => `code=provider-code&state=${state}`);
   assert.ok(location.startsWith(`${EXPO_GO_REDIRECT}?code=`), location);
@@ -983,6 +993,259 @@ oidc:
     body: JSON.stringify({ code: "bad" }),
   });
   assert.equal(limitedExchange.status, 429);
+});
+
+test("enforces auth rate-limit client IP extraction according to trustProxy and trustedProxyCidrs", async (t) => {
+  const { db } = await openTestDb(t);
+  const authStore = new PostgresAuthStore(db);
+  const oidcClient: OidcClient = {
+    async buildAuthorizationUrl({ state }) {
+      return `https://auth.example.com/authorize?state=${state}`;
+    },
+    async exchangeCode() {
+      return { sub: "u1", name: "User", role: "member", groups: [] };
+    },
+  };
+
+  const buildApp = (proxyYaml: string) => {
+    const { hub: config } = parseConfig(`
+apiToken: secret
+${proxyYaml}
+database:
+  url: postgres://hub:pw@postgres:5432/hub
+oidc:
+  issuer: https://auth.example.com
+  clientId: hub-client
+  clientSecret: hub-secret
+  publicUrl: https://hub.example.com
+`);
+    const notifier = new Notifier();
+    const host = new PluginHost({
+      events: new EventBus(),
+      mqtt: null,
+      store: () => createMemoryStore(),
+      notify: (req) => notifier.send(req),
+    });
+    return createApp({
+      config,
+      host,
+      notifier,
+      authStore,
+      oidcClient,
+      authRateLimit: { max: 1, windowMs: 60_000 },
+      isMqttConnected: () => null,
+      webDir: "/nonexistent",
+    });
+  };
+
+  const peerEnv = (remoteAddress: string) => ({ incoming: { socket: { remoteAddress } } });
+  const loginFrom = (
+    app: ReturnType<typeof createApp>,
+    headers: Record<string, string>,
+    remoteAddress?: string,
+  ) =>
+    app.request("/api/auth/login", { headers }, remoteAddress ? peerEnv(remoteAddress) : undefined);
+
+  // 1. Default trustProxy: none ignores CF-Connecting-IP and X-Forwarded-For completely.
+  const noneApp = buildApp("");
+  assert.equal(
+    (
+      await loginFrom(
+        noneApp,
+        { "cf-connecting-ip": "1.1.1.1", "x-forwarded-for": "2.2.2.2" },
+        "::ffff:192.168.1.50",
+      )
+    ).status,
+    302,
+  );
+  assert.equal(
+    (
+      await loginFrom(
+        noneApp,
+        { "cf-connecting-ip": "3.3.3.3", "x-forwarded-for": "4.4.4.4" },
+        "192.168.1.50",
+      )
+    ).status,
+    429,
+  );
+  assert.equal((await loginFrom(noneApp, {}, "192.168.1.51")).status, 302);
+
+  // 2. trustProxy: forwarded (no trustedProxyCidrs) uses rightmost XFF and ignores CF-Connecting-IP.
+  const forwardedApp = buildApp("trustProxy: forwarded");
+  assert.equal(
+    (
+      await loginFrom(forwardedApp, {
+        "cf-connecting-ip": "1.1.1.1",
+        "x-forwarded-for": "9.9.9.9, 203.0.113.10",
+      })
+    ).status,
+    302,
+  );
+  // Changing spoofed leftmost XFF and spoofed CF-Connecting-IP hits the same bucket (203.0.113.10).
+  assert.equal(
+    (
+      await loginFrom(forwardedApp, {
+        "cf-connecting-ip": "8.8.8.8",
+        "x-forwarded-for": "7.7.7.7, 203.0.113.10",
+      })
+    ).status,
+    429,
+  );
+  // Different rightmost IP gets a fresh bucket.
+  assert.equal(
+    (await loginFrom(forwardedApp, { "x-forwarded-for": "9.9.9.9, 203.0.113.11" })).status,
+    302,
+  );
+
+  // 3. trustProxy: forwarded + trustedProxyCidrs (production Traefik + cloudflared + LAN topology).
+  const prodApp = buildApp(`
+trustProxy: forwarded
+trustedProxyCidrs:
+  - 10.42.0.0/16
+`);
+  // Cloudflare attacker forging leftmost XFF; Traefik appends cloudflared pod IP 10.42.0.15.
+  assert.equal(
+    (
+      await loginFrom(
+        prodApp,
+        { "x-forwarded-for": "9.9.9.9, 198.51.100.7, 10.42.0.15" },
+        "::ffff:10.42.0.12",
+      )
+    ).status,
+    302,
+  );
+  assert.equal(
+    (
+      await loginFrom(
+        prodApp,
+        { "x-forwarded-for": "10.42.0.99, 198.51.100.7, 10.42.0.15" },
+        "10.42.0.12",
+      )
+    ).status,
+    429,
+  );
+  // Second Cloudflare user behind same cloudflared pod gets its own bucket (not collapsed to 10.42.0.15).
+  assert.equal(
+    (await loginFrom(prodApp, { "x-forwarded-for": "203.0.113.42, 10.42.0.15" }, "10.42.0.12"))
+      .status,
+    302,
+  );
+  // LAN client through Traefik cannot spoof CF-Connecting-IP.
+  assert.equal(
+    (
+      await loginFrom(
+        prodApp,
+        { "cf-connecting-ip": "1.1.1.1", "x-forwarded-for": "192.168.1.50" },
+        "10.42.0.12",
+      )
+    ).status,
+    302,
+  );
+  assert.equal(
+    (
+      await loginFrom(
+        prodApp,
+        { "cf-connecting-ip": "2.2.2.2", "x-forwarded-for": "192.168.1.50" },
+        "10.42.0.12",
+      )
+    ).status,
+    429,
+  );
+  // Direct untrusted peer (outside 10.42.0.0/16) cannot spoof X-Forwarded-For.
+  assert.equal(
+    (await loginFrom(prodApp, { "x-forwarded-for": "1.1.1.1" }, "192.168.1.99")).status,
+    302,
+  );
+  assert.equal(
+    (await loginFrom(prodApp, { "x-forwarded-for": "2.2.2.2" }, "192.168.1.99")).status,
+    429,
+  );
+  assert.equal(
+    (await loginFrom(prodApp, { "x-forwarded-for": "1.1.1.1" }, "192.168.1.100")).status,
+    302,
+  );
+  // Malformed rightmost XFF falls back to peerIp.
+  assert.equal(
+    (await loginFrom(prodApp, { "x-forwarded-for": "1.2.3.4, not-an-ip" }, "10.42.0.12")).status,
+    302,
+  );
+  assert.equal(
+    (await loginFrom(prodApp, { "x-forwarded-for": "5.6.7.8, not-an-ip" }, "10.42.0.12")).status,
+    429,
+  );
+  assert.equal(
+    (await loginFrom(prodApp, { "x-forwarded-for": "1.2.3.4, not-an-ip" }, "10.42.0.13")).status,
+    302,
+  );
+  // All-trusted XFF (e.g. in-cluster pod) resolves to leftmost trusted hop rather than collapsing to Traefik.
+  assert.equal(
+    (await loginFrom(prodApp, { "x-forwarded-for": "10.42.0.98" }, "10.42.0.12")).status,
+    302,
+  );
+  assert.equal(
+    (await loginFrom(prodApp, { "x-forwarded-for": "10.42.0.99" }, "10.42.0.12")).status,
+    302,
+  );
+
+  // 4. trustProxy: cloudflare uses CF-Connecting-IP, falls back to rightmost XFF, then peerIp.
+  const cfApp = buildApp(`
+trustProxy: cloudflare
+trustedProxyCidrs:
+  - 10.42.0.0/16
+`);
+  assert.equal(
+    (
+      await loginFrom(
+        cfApp,
+        { "cf-connecting-ip": "198.51.100.20", "x-forwarded-for": "203.0.113.1" },
+        "10.42.0.12",
+      )
+    ).status,
+    302,
+  );
+  assert.equal(
+    (
+      await loginFrom(
+        cfApp,
+        { "cf-connecting-ip": "198.51.100.20", "x-forwarded-for": "203.0.113.2" },
+        "10.42.0.12",
+      )
+    ).status,
+    429,
+  );
+  // Fallback to rightmost non-trusted XFF when CF-Connecting-IP is missing or malformed.
+  assert.equal(
+    (
+      await loginFrom(
+        cfApp,
+        {
+          "cf-connecting-ip": "not-an-ip",
+          "x-forwarded-for": "9.9.9.9, 198.51.100.21, 10.42.0.15",
+        },
+        "10.42.0.12",
+      )
+    ).status,
+    302,
+  );
+  assert.equal(
+    (
+      await loginFrom(
+        cfApp,
+        { "x-forwarded-for": "8.8.8.8, 198.51.100.21, 10.42.0.15" },
+        "10.42.0.12",
+      )
+    ).status,
+    429,
+  );
+  // Untrusted direct peer cannot spoof CF-Connecting-IP either when trustedProxyCidrs is set.
+  assert.equal(
+    (await loginFrom(cfApp, { "cf-connecting-ip": "1.1.1.1" }, "192.168.1.99")).status,
+    302,
+  );
+  assert.equal(
+    (await loginFrom(cfApp, { "cf-connecting-ip": "2.2.2.2" }, "192.168.1.99")).status,
+    429,
+  );
 });
 
 test("pushes non-admin activity visibility into SQL so limit returns authorized events", async (t) => {
