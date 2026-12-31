@@ -106,6 +106,18 @@ test("syncPocketId parses disabled users and flags truncated user lists", async 
     },
   );
   assert.equal(noPagination.complete, false);
+  assert.ok(Date.now() - noPagination.fetchedAt.getTime() >= 55_000);
+
+  const missingTotalPages = await syncPocketId(
+    { issuer: "https://auth.example.com", apiKey: "pk-key", adminGroup: "admin" },
+    async (input) => {
+      const url = String(input);
+      if (url.includes("user-groups"))
+        return Response.json({ data: [], pagination: { totalPages: 1 } });
+      return Response.json({ data: [{ id: "sub-1", userGroups: [] }], pagination: {} });
+    },
+  );
+  assert.equal(missingTotalPages.complete, false);
 
   const emptyMiddlePage = await syncPocketId(
     { issuer: "https://auth.example.com", apiKey: "pk-key", adminGroup: "admin" },

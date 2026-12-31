@@ -1531,4 +1531,38 @@ database:
     slidMe.headers.get("set-cookie") ?? "",
     new RegExp(`hub_session=${session.token};.*Max-Age=864000;.*HttpOnly; SameSite=Lax; Secure`),
   );
+
+  // Advance another 2 hours: GET /api/auth/sessions also emits refreshed Set-Cookie.
+  nowMs += 2 * 60 * 60_000;
+  const slidSessions = await app.request("/api/auth/sessions", { headers: cookieHeader });
+  assert.equal(slidSessions.status, 200);
+  assert.match(
+    slidSessions.headers.get("set-cookie") ?? "",
+    new RegExp(`hub_session=${session.token};.*Max-Age=864000;.*HttpOnly; SameSite=Lax; Secure`),
+  );
+
+  // Deleting another session after sliding refreshes the current cookie; deleting current clears it.
+  const otherSession = await authStore.createSession({
+    userId: user.id,
+    kind: "bearer",
+    ttlMs: 10 * dayMs,
+  });
+  nowMs += 2 * 60 * 60_000;
+  const delOther = await app.request(`/api/auth/sessions/${otherSession.sessionId}`, {
+    method: "DELETE",
+    headers: { ...cookieHeader, origin: "https://hub.example.com" },
+  });
+  assert.equal(delOther.status, 200);
+  assert.match(
+    delOther.headers.get("set-cookie") ?? "",
+    new RegExp(`hub_session=${session.token};.*Max-Age=864000;.*HttpOnly; SameSite=Lax; Secure`),
+  );
+
+  nowMs += 2 * 60 * 60_000;
+  const delSelf = await app.request(`/api/auth/sessions/${session.sessionId}`, {
+    method: "DELETE",
+    headers: { ...cookieHeader, origin: "https://hub.example.com" },
+  });
+  assert.equal(delSelf.status, 200);
+  assert.match(delSelf.headers.get("set-cookie") ?? "", /^hub_session=;.*Max-Age=0;/);
 });

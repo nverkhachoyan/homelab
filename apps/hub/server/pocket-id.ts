@@ -5,6 +5,8 @@ import type { UserRole } from "./types.js";
 const TIMEOUT_MS = 10_000;
 const PAGE_LIMIT = 100;
 const MAX_PAGES = 20;
+/** Margin subtracted from fetchedAt to tolerate slight clock skew between hub and Postgres. */
+const CLOCK_SKEW_MARGIN_MS = 60_000;
 
 // Pocket ID v3 moved admin endpoints under /api/admin/; keep v2 paths as 404 fallbacks.
 const GROUP_PATHS = ["api/admin/user-groups", "api/admin/groups", "api/user-groups"] as const;
@@ -12,7 +14,7 @@ const USER_PATHS = ["api/admin/users", "api/users"] as const;
 
 const paginationSchema = z
   .object({
-    totalPages: z.number().int().nonnegative().default(1),
+    totalPages: z.number().int().nonnegative().optional(),
   })
   .optional();
 
@@ -67,7 +69,7 @@ async function fetchPaginated<T>(
   baseUrl: string,
   path: string,
   apiKey: string,
-  schema: z.ZodType<{ data: T[]; pagination?: { totalPages: number } }>,
+  schema: z.ZodType<{ data: T[]; pagination?: { totalPages?: number } }>,
   fetchImpl: typeof fetch,
 ): Promise<{ items: T[]; truncated: boolean }> {
   const items: T[] = [];
@@ -88,11 +90,11 @@ async function fetchPaginated<T>(
     }
     const parsed = schema.parse(await res.json());
     items.push(...parsed.data);
-    if (!parsed.pagination) {
+    const totalPages = parsed.pagination?.totalPages;
+    if (totalPages === undefined) {
       truncated = true;
       break;
     }
-    const totalPages = parsed.pagination.totalPages;
     if (page >= totalPages) break;
     if (parsed.data.length === 0 || page === MAX_PAGES) {
       truncated = true;
@@ -106,7 +108,7 @@ async function fetchFirstAvailable<T>(
   baseUrl: string,
   paths: readonly string[],
   apiKey: string,
-  schema: z.ZodType<{ data: T[]; pagination?: { totalPages: number } }>,
+  schema: z.ZodType<{ data: T[]; pagination?: { totalPages?: number } }>,
   fetchImpl: typeof fetch,
 ): Promise<{ items: T[]; truncated: boolean }> {
   let lastError: unknown;
@@ -132,7 +134,7 @@ export async function syncPocketId(
     throw new Error("Pocket ID API key is not configured");
   }
   const baseUrl = oidc.apiUrl ?? oidc.issuer;
-  const fetchedAt = new Date();
+  const fetchedAt = new Date(Date.now() - CLOCK_SKEW_MARGIN_MS);
   const [rawGroupsResult, rawUsersResult] = await Promise.all([
     fetchFirstAvailable(baseUrl, GROUP_PATHS, oidc.apiKey, groupsResponseSchema, fetchImpl),
     fetchFirstAvailable(baseUrl, USER_PATHS, oidc.apiKey, usersResponseSchema, fetchImpl),
