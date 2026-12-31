@@ -36,6 +36,7 @@ require_env NOTION_API_TOKEN
 require_env NOTIFY_API_TOKEN
 require_env MQTT_FRIGATE_PASSWORD
 require_env MQTT_HUB_PASSWORD
+require_env FRIGATE_PASSWORD
 require_env UNIFI_API_KEY
 require_env SOLAR_PASSWORD
 require_env ENPHASE_TOKEN
@@ -89,6 +90,7 @@ apply_secret automation automation-secrets \
   --from-file=backup_token=<(printf '%s' "$BACKUP_TOKEN") \
   --from-file=pve_hub_token=<(printf '%s' "$PVE_HUB_TOKEN") \
   --from-file=gate_lock_secret=<(printf '%s' "$GATE_LOCK_SECRET") \
+  --from-file=frigate_password=<(printf '%s' "$FRIGATE_PASSWORD") \
   --from-file=ntfy_token=<(printf '%s' "$NTFY_TOKEN") \
   --from-file=ntfy_auth_users=<(printf 'admin:%s:admin' "$NTFY_ADMIN_HASH") \
   --from-file=ntfy_auth_tokens=<(printf 'admin:%s:hub' "$NTFY_TOKEN") \
