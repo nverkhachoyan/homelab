@@ -23,15 +23,14 @@ const automationSchema = z
 export default definePlugin({
   settings: z.strictObject({ name: z.string().default("Diffuser") }),
 
-  setup({ settings, mqtt, log, store, events, every, notify, recordActivity }) {
+  setup({ settings, mqtt, log, store, events, every, notify, recordActivity, invalidate }) {
     const automation = new ScentAutomation(store("automation"));
-    const changed = () => events.emit("invalidate", { topic: "vangogh-diffuser" });
     const diffuser = new Diffuser({
       name: settings.name,
       mqtt,
       automation,
       log,
-      onChange: changed,
+      onChange: invalidate,
       recordActivity,
     });
     const oilReminder = new OilReminder({
@@ -71,7 +70,7 @@ export default definePlugin({
         });
         app.patch("/automation", async (c) => {
           const saved = automation.update(await readBody(c, automationSchema));
-          changed();
+          invalidate();
           return c.json(saved);
         });
       },

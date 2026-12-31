@@ -1,4 +1,4 @@
-import { definePlugin, readBody, readQuery, upstream, z } from "../../server/sdk.js";
+import { definePlugin, optionalQuery, readBody, readQuery, upstream, z } from "../../server/sdk.js";
 import { createHapClient, type PairingData } from "./hap-client.js";
 import { ThermostatHistory } from "./history.js";
 import { createThermostatTools } from "./mcp-tools.js";
@@ -9,10 +9,7 @@ const REFRESH_INTERVAL_MS = 60_000;
 const HISTORY_LIMIT = 100;
 
 const historyQuerySchema = z.object({
-  limit: z.preprocess(
-    (value) => (value === undefined || value === "" ? undefined : value),
-    z.coerce.number().int().min(1).default(HISTORY_LIMIT),
-  ),
+  limit: optionalQuery(z.coerce.number().int().min(1)).default(HISTORY_LIMIT),
 });
 
 export const controlSchema = z
@@ -65,7 +62,7 @@ export default definePlugin({
     deviceId: z.string(),
   }),
 
-  async setup({ settings, store, db, log, events, every, recordActivity }) {
+  async setup({ settings, store, db, log, events, every, recordActivity, invalidate }) {
     const pairing = store<PairingData>("pairing").read();
     if (!pairing) throw new Error("Not paired yet, see the plugin's README");
 
@@ -85,7 +82,7 @@ export default definePlugin({
       log,
       createClient: () => createHapClient(settings, pairing),
       onHvacStarted: (action) => events.emit("hvac-started", { action }),
-      onChange: () => events.emit("invalidate", { topic: "homekit-thermostat" }),
+      onChange: invalidate,
     });
     every(REFRESH_INTERVAL_MS, () => thermostat.refresh());
 

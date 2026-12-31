@@ -16,13 +16,13 @@ export default definePlugin({
       .default("cyberpower"),
   }),
 
-  setup({ settings, log, events, every, notify }) {
+  setup({ settings, log, every, notify, invalidate }) {
     const ups = new UpsMonitor({
       name: settings.name,
       log,
       query: () => queryUpsd(settings),
       notify,
-      onChange: () => events.emit("invalidate", { topic: "nut-ups" }),
+      onChange: invalidate,
     });
     every(POLL_INTERVAL_MS, () => ups.poll());
 
