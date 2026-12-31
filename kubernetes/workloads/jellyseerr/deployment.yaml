@@ -17,6 +17,9 @@ spec:
         app: jellyseerr
     spec:
       securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
         fsGroup: 1000 # Forces the mounted volume to be owned by group 1000
@@ -43,19 +46,28 @@ spec:
             limits:
               cpu: "500m"
               memory: "512Mi"
+          startupProbe:
+            httpGet:
+              path: /api/v1/status
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 36
           readinessProbe:
-            tcpSocket:
+            httpGet:
+              path: /api/v1/status
               port: http
             initialDelaySeconds: 10
             periodSeconds: 10
-            timeoutSeconds: 2
+            timeoutSeconds: 5
             failureThreshold: 6
           livenessProbe:
-            tcpSocket:
+            httpGet:
+              path: /api/v1/status
               port: http
             initialDelaySeconds: 30
             periodSeconds: 20
-            timeoutSeconds: 2
+            timeoutSeconds: 5
             failureThreshold: 6
           securityContext:
             allowPrivilegeEscalation: false
