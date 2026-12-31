@@ -57,31 +57,6 @@ test("accepts optional mqtt.clientId", () => {
   );
 });
 
-test("accepts optional ntfy and webhook push sinks", () => {
-  const { hub: ntfy } = parseConfig(
-    "apiToken: secret\npush:\n  type: ntfy\n  url: https://ntfy.example/topic\n  token: tok\n",
-  );
-  assert.deepEqual(ntfy.push, {
-    type: "ntfy",
-    url: "https://ntfy.example/topic",
-    token: "tok",
-    title: "Homelab Hub",
-  });
-
-  const { hub: hook } = parseConfig(
-    "apiToken: secret\npush:\n  type: webhook\n  url: https://hooks.example/alert\n",
-  );
-  assert.deepEqual(hook.push, {
-    type: "webhook",
-    url: "https://hooks.example/alert",
-  });
-
-  assert.throws(
-    () => parseConfig("apiToken: secret\npush:\n  type: unknown\n  url: https://x.test\n"),
-    /push/,
-  );
-});
-
 test("validates database and oidc configuration", () => {
   assert.throws(
     () =>

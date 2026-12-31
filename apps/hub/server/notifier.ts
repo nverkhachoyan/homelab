@@ -4,7 +4,6 @@ import { notifications } from "./db/schema.js";
 import { errorMessage } from "./errors.js";
 import { createLogger } from "./logger.js";
 import type { Speaker } from "./plugin.js";
-import type { PushSink } from "./push.js";
 import type { Store } from "./store.js";
 import type { NotificationLogEntry, NotifyRequest, NotifyResponse } from "./types.js";
 import { WriteQueue } from "./write-queue.js";
@@ -32,7 +31,6 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string)
 export interface NotifierOptions {
   store?: Store<NotificationLogEntry[]>;
   db?: HubDb;
-  push?: PushSink;
   speakerTimeoutMs?: number;
   onChange?: () => void;
   onRecord?: (entry: NotificationLogEntry) => void;
@@ -57,7 +55,6 @@ export class Notifier {
   private entries: NotificationLogEntry[] = [];
   private readonly store?: Store<NotificationLogEntry[]>;
   private readonly db?: HubDb;
-  private readonly push?: PushSink;
   private readonly speakerTimeoutMs: number;
   private readonly onChange?: () => void;
   private readonly onRecord?: (entry: NotificationLogEntry) => void;
@@ -66,7 +63,6 @@ export class Notifier {
   constructor(options: NotifierOptions = {}) {
     this.store = options.store;
     this.db = options.db;
-    this.push = options.push;
     this.speakerTimeoutMs = options.speakerTimeoutMs ?? DEFAULT_SPEAKER_TIMEOUT_MS;
     this.onChange = options.onChange;
     this.onRecord = options.onRecord;
@@ -128,10 +124,8 @@ export class Notifier {
     request: NotifyRequest & { source: string; skipSpeaker?: boolean },
   ): Promise<NotifyResponse> {
     const { mode, message, source, urgent = false, skipSpeaker = false } = request;
-    const canSpeak = !skipSpeaker && Boolean(this.speaker);
-    const canPush = urgent && Boolean(this.push);
 
-    if (skipSpeaker && !canPush) {
+    if (skipSpeaker) {
       const device = request.device?.trim() || this.speaker?.defaultDevice || "speaker";
       this.record({
         mode,
@@ -144,63 +138,25 @@ export class Notifier {
       });
       return { status: "skipped" };
     }
-    if (!canSpeak && !canPush) throw new Error("No enabled plugin can speak");
+    if (!this.speaker) throw new Error("No enabled plugin can speak");
 
-    const device = canSpeak
-      ? request.device?.trim() || this.speaker?.defaultDevice || "push"
-      : "push";
+    const device = request.device?.trim() || this.speaker.defaultDevice;
     const entry = { mode, message, urgent, source, device };
 
-    const speakPromise =
-      canSpeak && this.speaker
-        ? withTimeout(
-            this.speaker.speak(mode, message, device),
-            this.speakerTimeoutMs,
-            `speaker timed out after ${this.speakerTimeoutMs}ms`,
-          )
-        : null;
-    const pushPromise = canPush && this.push ? this.push.send({ message, urgent, source }) : null;
-
-    let speakerError: unknown;
-    let speakerDelivered = false;
-    let pushError: unknown;
-    let pushDelivered = false;
-
-    const [speakOutcome, pushOutcome] = await Promise.allSettled([
-      speakPromise ?? Promise.resolve(null),
-      pushPromise ?? Promise.resolve(null),
-    ]);
-
-    if (speakPromise) {
-      if (speakOutcome.status === "fulfilled") {
-        speakerDelivered = true;
-      } else {
-        speakerError = speakOutcome.reason;
-        log.error(`${source} ${mode} failed: ${errorMessage(speakerError)}`);
-      }
-    }
-
-    if (pushPromise) {
-      if (pushOutcome.status === "fulfilled") {
-        pushDelivered = true;
-      } else {
-        pushError = pushOutcome.reason;
-        log.warn(`push delivery failed for ${source} ${mode}: ${errorMessage(pushError)}`);
-      }
-    }
-
-    if (!speakerDelivered && !pushDelivered) {
-      const err = speakerError ?? pushError;
+    try {
+      await withTimeout(
+        this.speaker.speak(mode, message, device),
+        this.speakerTimeoutMs,
+        `speaker timed out after ${this.speakerTimeoutMs}ms`,
+      );
+    } catch (err) {
+      log.error(`${source} ${mode} failed: ${errorMessage(err)}`);
       this.record({ ...entry, status: "error", reason: errorMessage(err) });
       throw err;
     }
 
-    const reason =
-      speakerError !== undefined
-        ? `speaker failed (delivered via push): ${errorMessage(speakerError)}`
-        : undefined;
     log.info(`sent ${mode}${urgent ? " (urgent)" : ""}: ${message}`);
-    this.record({ ...entry, status: "sent", ...(reason ? { reason } : {}) });
+    this.record({ ...entry, status: "sent" });
     return { status: "sent" };
   }
 

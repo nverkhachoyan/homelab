@@ -322,28 +322,17 @@ test("admins choose separately whether to hear of urgent problems and of others"
   );
 });
 
-test("new alerts reach admins once, however often ntfy has to retry", async (t) => {
-  t.mock.method(console, "warn", () => {});
+test("new alerts reach admins once per occurrence", async () => {
   const { mobile, calls } = setupRouting();
   let alerts: HubAlert[] = [{ plugin: "nut-ups", message: "On battery", urgent: true }];
-  let ntfyAttempts = 0;
-  const watcher = new AlertWatcher(
-    () => alerts,
-    {
-      send: async () => {
-        ntfyAttempts += 1;
-        if (ntfyAttempts === 1) throw new Error("ntfy is down");
-      },
-    },
-    "Hub",
-    { pushToMobile: (alert) => mobile.pushAlertToAdmins(alert) },
-  );
+  const watcher = new AlertWatcher(() => alerts, {
+    pushToMobile: (alert) => mobile.pushAlertToAdmins(alert),
+  });
   const check = async () => {
     await watcher.check();
     await new Promise((resolve) => setImmediate(resolve));
   };
   for (let round = 0; round < 3; round += 1) await check();
-  assert.equal(ntfyAttempts, 2);
   assert.equal(calls.length, 1);
   assert.deepEqual(
     calls[0].messages.map(({ to, title, body, priority, data }) => [
@@ -363,20 +352,19 @@ test("new alerts reach admins once, however often ntfy has to retry", async (t) 
   assert.equal(calls.length, 2);
 });
 
-test("a failing mobile push leaves ntfy alone, and works without ntfy", async (t) => {
+test("a failing mobile push logs a warning without breaking alert transitions", async (t) => {
   const warn = t.mock.method(console, "warn", () => {});
-  const sent: string[] = [];
+  const transitions: string[] = [];
   const alerts = () => [{ plugin: "media", message: "Down" }];
-  const pushToMobile = () => Promise.reject(new Error("expo is down"));
-  const watcher = new AlertWatcher(alerts, { send: async () => void sent.push("ntfy") }, "Hub", {
-    pushToMobile,
+  const watcher = new AlertWatcher(alerts, {
+    pushToMobile: () => Promise.reject(new Error("expo is down")),
+    onTransition: ({ kind, alert }) => void transitions.push(`${kind}:${alert.message}`),
   });
   await watcher.check();
   await watcher.check();
-  assert.deepEqual(sent, ["ntfy"]);
-  await new AlertWatcher(alerts, undefined, "Hub", { pushToMobile }).check();
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(warn.mock.callCount(), 2);
+  assert.deepEqual(transitions, ["raised:Down"]);
+  assert.equal(warn.mock.callCount(), 1);
 });
 
 test("retries transient Expo 5xx and 429 send failures without retrying 400 errors", async (t) => {

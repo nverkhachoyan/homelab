@@ -30,11 +30,6 @@ oidc:
   apiUrl: http://pocket-id.auth.svc.cluster.local:1411
   apiKey: ${POCKET_ID_API_KEY}
 
-push:
-  type: ntfy
-  url: http://ntfy:8080/homelab
-  token: ${NTFY_TOKEN}
-
 plugins:
   notion-tasks:
     databaseId: 2760f4bc-1b52-806b-9055-e46a94a8b5cc

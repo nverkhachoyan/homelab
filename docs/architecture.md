@@ -34,12 +34,11 @@ Real-Debrid-only streaming pipeline—no local torrenting or NFS:
 
 ### Automation (`namespace: automation`)
 - **Mosquitto**: Authenticated MQTT broker (`mosquitto:1883` in-cluster, `NodePort 31883` at `192.168.1.21:31883` for Frigate).
-- **`ntfy`**: Self-hosted push notification server (`ntfy.nverk.me`, `auth-default-access: deny-all`, `upstream-base-url: https://ntfy.sh` for iOS APNs poll wake-ups). `homelab-hub` pushes urgent notifications and new alerts to `http://ntfy:8080/homelab` using `NTFY_TOKEN`.
 - **`homelab-hub`** (`apps/hub`): Node 24 + TypeScript + Hono API (`ghcr.io/nverkhachoyan/homelab-hub`, auto-built via `.github/workflows/build-hub.yml`):
   - A small core loads plugins from `apps/hub/plugins/`. `kubernetes/workloads/automation/hub/hub.yaml` lists the enabled plugins and their settings; secrets come from `automation-secrets`. See `apps/hub/README.md`.
   - The dashboard is a universal Expo app (`apps/hub/client`, with each plugin's cards in `ui.tsx`). The image build exports it with `expo export --platform web` to `dist/web`, which Hono serves; the runtime image holds only the server's own dependencies. It replaced the former Vite dashboard.
   - iOS and Android builds of the same app come from EAS (`apps/hub/client/eas.json`: `development`, `preview`, `production`). For TestFlight, run `pnpm dlx eas-cli build --profile production --platform ios --auto-submit` in `apps/hub/client`.
-  - Devices register Expo push tokens at `/api/devices/push-token`, kept in Postgres (`device_push_tokens`, migration 3) and removed with their session or user. Through `exp.host`, new alerts go to admins, and doorbell and person events to users who may view `frigate`. The gate lock only writes to the activity list. Everyone turns off what they do not want in the app. `ntfy` works as before.
+  - Devices register Expo push tokens at `/api/devices/push-token`, kept in Postgres (`device_push_tokens`, migration 3) and removed with their session or user. Through `exp.host`, new alerts go to admins, and doorbell and person events to users who may view `frigate`. The gate lock only writes to the activity list. Everyone turns off what they do not want in the app.
   - Passes WebRTC offers on to Frigate's go2rtc at `/api/plugins/frigate/cameras/<name>/webrtc` for users who may view `frigate`, and refuses offers that could send sound. Two-way talk goes through `…/<name>/talk`, for the same users. Both need the plugin's `url` setting.
   - Serves `notify.nverk.me` (`/speak`, `/announce`, `/mcp`) and `hub.nverk.me` (dashboard, `/api/status`, `/api/plugins/<id>/…`).
   - Uses `alexa-remote2` with a persisted cookie (`alexa-auth` in Postgres `kv_store`) for Echo TTS/announcements.
@@ -67,7 +66,7 @@ Real-Debrid-only streaming pipeline—no local torrenting or NFS:
 
 ## Storage (`k3s-server-01`)
 
-- **32 GB root disk (`/`)**: OS and k3s `local-path-wffc` PVCs for app configs (`jellyfin`, `jellyseerr`, `radarr`, `sonarr`, `prowlarr`, `decypharr`, `hub`, `ntfy`, `postgres`, `pocket-id`).
+- **32 GB root disk (`/`)**: OS and k3s `local-path-wffc` PVCs for app configs (`jellyfin`, `jellyseerr`, `radarr`, `sonarr`, `prowlarr`, `decypharr`, `hub`, `postgres`, `pocket-id`).
 - **100 GB data disk (`/mnt/longhorn/`)**: Shared local symlink tree (`/mnt/longhorn/media`, mounted at `/data`), Decypharr read cache (`/mnt/longhorn/decypharr-cache`, 40 GB cap), and Jellyfin transcode cache (`/mnt/longhorn/jellyfin-cache`).
 
 ## Backups
@@ -88,6 +87,5 @@ Proxmox Backup Server runs on `athena` (`https://192.168.1.13:8007`) with a 110 
 | `notify.nverk.me`, `hub.nverk.me` | `homelab-hub` | Pocket ID OIDC passkey login + Postgres sliding sessions (`HttpOnly` cookie for web, `Bearer` session via `/api/auth/exchange` for the Expo mobile app), plus scoped Bearer token (`NOTIFY_API_TOKEN`: `notify`, `mcp`), except `/healthz` |
 | `auth.nverk.me` | `pocket-id` | Passkey-only, invite-only OIDC identity provider backed by PostgreSQL |
 | `frigate.nverk.me` | Frigate VM (`192.168.1.22:8971`) | Cloudflare Tunnel + Access Service Token (`Service Auth`) for Fregata iOS app; TCP/UDP `8555` forwarded on Dream Router 7 for remote WebRTC + two-way doorbell talk |
-| `ntfy.nverk.me` | `ntfy` | Private push notifications (`deny-all`, auth via `NTFY_TOKEN` or `admin` login; iOS APNs wake-ups via `ntfy.sh`) |
 | `192.168.1.21:31883` (LAN) | Mosquitto | Frigate MQTT ingest |
 | `kubectl -n media port-forward svc/decypharr 8282:8282` | Decypharr | Cluster-internal UI |

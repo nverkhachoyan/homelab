@@ -48,7 +48,6 @@ for app in decypharr jellyfin jellyseerr prowlarr radarr sonarr; do
   kubectl -n media rollout status "deployment/${app}" --timeout=300s
 done
 kubectl -n automation rollout status deployment/mosquitto --timeout=300s
-kubectl -n automation rollout status deployment/ntfy --timeout=300s
 kubectl -n automation rollout status deployment/hub --timeout=300s
 
 echo "Deploy complete."

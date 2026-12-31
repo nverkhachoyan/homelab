@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Notifier } from "./notifier.js";
 import type { Speaker } from "./plugin.js";
-import type { PushMessage } from "./push.js";
 import { createMemoryStore } from "./store.js";
 import type { NotificationLogEntry, NotifyMode } from "./types.js";
 
@@ -202,55 +201,8 @@ test("persists notification history to store and reloads it on restart", async (
   );
 });
 
-test("delivers urgent notifications to both speaker and push sink, and skips push for non-urgent", async () => {
-  const pushed: PushMessage[] = [];
-  const notifier = new Notifier({
-    push: { send: async (msg) => void pushed.push(msg) },
-  });
-  const { speaker, calls } = fakeSpeaker();
-  notifier.speaker = speaker;
-
-  await notifier.send({ mode: "speak", message: "routine", source: "http" });
-  assert.equal(calls.length, 1);
-  assert.equal(pushed.length, 0);
-
-  await notifier.send({ mode: "announce", message: "water leak", urgent: true, source: "sensor" });
-  assert.equal(calls.length, 2);
-  assert.deepEqual(pushed, [{ message: "water leak", urgent: true, source: "sensor" }]);
-});
-
-test("delivers urgent notifications via push even when no speaker is configured or speaker fails", async (t) => {
-  t.mock.method(console, "error", () => {});
-  const pushed: PushMessage[] = [];
-  const push = { send: async (msg: PushMessage) => void pushed.push(msg) };
-
-  const pushOnly = new Notifier({ push });
-  assert.deepEqual(
-    await pushOnly.send({ mode: "announce", message: "power out", urgent: true, source: "ups" }),
-    { status: "sent" },
-  );
-  assert.equal(pushOnly.getLog()[0].device, "push");
-
-  const brokenSpeaker = new Notifier({ push });
-  brokenSpeaker.speaker = fakeSpeaker({ rejectWith: new Error("alexa down") }).speaker;
-  assert.deepEqual(
-    await brokenSpeaker.send({
-      mode: "announce",
-      message: "doorbell",
-      urgent: true,
-      source: "cam",
-    }),
-    { status: "sent" },
-  );
-  assert.match(brokenSpeaker.getLog()[0].reason ?? "", /speaker failed.*alexa down/);
-  assert.equal(pushed.length, 2);
-});
-
-test("skipSpeaker skips voice for non-urgent messages while still delivering urgent pushes", async () => {
-  const pushed: PushMessage[] = [];
-  const notifier = new Notifier({
-    push: { send: async (msg) => void pushed.push(msg) },
-  });
+test("skipSpeaker skips voice and logs skipped status", async () => {
+  const notifier = new Notifier();
   const { speaker, calls } = fakeSpeaker();
   notifier.speaker = speaker;
 
@@ -264,43 +216,27 @@ test("skipSpeaker skips voice for non-urgent messages while still delivering urg
     { status: "skipped" },
   );
   assert.equal(calls.length, 0);
-  assert.equal(pushed.length, 0);
   assert.equal(notifier.getLog()[0].status, "skipped");
-
-  assert.deepEqual(
-    await notifier.send({
-      mode: "announce",
-      message: "power outage",
-      urgent: true,
-      source: "nut-ups",
-      skipSpeaker: true,
-    }),
-    { status: "sent" },
-  );
-  assert.equal(calls.length, 0);
-  assert.equal(pushed.length, 1);
-  assert.equal(notifier.getLog()[0].device, "push");
+  assert.equal(notifier.getLog()[0].reason, "voice muted");
 });
 
-test("urgent push delivers even when the speaker hangs past its timeout", async (t) => {
+test("speaker timeout rejects and logs an error", async (t) => {
   t.mock.method(console, "error", () => {});
-  const pushed: PushMessage[] = [];
-  const notifier = new Notifier({
-    push: { send: async (msg) => void pushed.push(msg) },
-    speakerTimeoutMs: 25,
-  });
+  const notifier = new Notifier({ speakerTimeoutMs: 25 });
   notifier.speaker = {
     defaultDevice: "kitchen",
     speak: () => new Promise<void>(() => {}),
   };
 
-  const res = await notifier.send({
-    mode: "announce",
-    message: "doorbell",
-    urgent: true,
-    source: "frigate",
-  });
-  assert.deepEqual(res, { status: "sent" });
-  assert.equal(pushed.length, 1);
+  await assert.rejects(
+    notifier.send({
+      mode: "announce",
+      message: "doorbell",
+      urgent: true,
+      source: "frigate",
+    }),
+    /timed out/,
+  );
+  assert.equal(notifier.getLog()[0].status, "error");
   assert.match(notifier.getLog()[0].reason ?? "", /timed out/);
 });

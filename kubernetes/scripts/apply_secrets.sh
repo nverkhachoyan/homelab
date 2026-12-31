@@ -43,8 +43,6 @@ require_env ENPHASE_TOKEN
 require_env BACKUP_TOKEN
 require_env PVE_HUB_TOKEN
 require_env GATE_LOCK_SECRET
-require_env NTFY_TOKEN
-require_env NTFY_ADMIN_HASH
 require_env POSTGRES_PASSWORD
 require_env HUB_DB_PASSWORD
 require_env POCKET_ID_DB_PASSWORD
@@ -91,9 +89,6 @@ apply_secret automation automation-secrets \
   --from-file=pve_hub_token=<(printf '%s' "$PVE_HUB_TOKEN") \
   --from-file=gate_lock_secret=<(printf '%s' "$GATE_LOCK_SECRET") \
   --from-file=frigate_password=<(printf '%s' "$FRIGATE_PASSWORD") \
-  --from-file=ntfy_token=<(printf '%s' "$NTFY_TOKEN") \
-  --from-file=ntfy_auth_users=<(printf 'admin:%s:admin' "$NTFY_ADMIN_HASH") \
-  --from-file=ntfy_auth_tokens=<(printf 'admin:%s:hub' "$NTFY_TOKEN") \
   --from-file=hub_db_url=<(printf '%s' "$HUB_DB_URL") \
   --from-file=hub_oidc_client_id=<(printf '%s' "${HUB_OIDC_CLIENT_ID:-}") \
   --from-file=hub_oidc_client_secret=<(printf '%s' "${HUB_OIDC_CLIENT_SECRET:-}") \

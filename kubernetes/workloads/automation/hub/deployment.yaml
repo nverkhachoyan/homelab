@@ -103,11 +103,6 @@ spec:
                 secretKeyRef:
                   name: automation-secrets
                   key: pve_hub_token
-            - name: NTFY_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: automation-secrets
-                  key: ntfy_token
             - name: HUB_DB_URL
               valueFrom:
                 secretKeyRef:

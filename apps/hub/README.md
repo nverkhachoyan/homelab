@@ -113,7 +113,7 @@ Everyone gets all of these until they turn some off under Phone alerts in the ac
 `GET` and `PATCH /api/alert-settings`. The gate lock sends nothing: what happens to it is only in the activity list.
 For silence at night, use the phone's own Focus or Do Not Disturb.
 
-They are sent through Expo's push service, alongside `push:`. Expo sees their text, camera names and
+They are sent through Expo's push service. Expo sees their text, camera names and
 event ids, but no images. Set `EXPO_ACCESS_TOKEN` if the Expo project requires one. Signing out,
 revoking a session or disabling a user stops them for that device.
 
@@ -132,9 +132,8 @@ no valid push key for that platform: check it with `eas credentials`.
 - `${NAME}` is replaced by an environment variable, so secrets stay out of the file.
 - Each plugin's settings are the `settings` schema at the top of its `server.ts`.
 - A plugin with wrong settings shows an error on the dashboard. The rest of the hub keeps working.
-- Set `push:` (`type: ntfy` or `type: webhook`) to forward urgent notifications and new dashboard
-  alerts off-LAN. Notification history is persisted in PostgreSQL (or `<dataDir>/notifications.json`
-  when no database is configured).
+- Notification history is persisted in PostgreSQL (or `<dataDir>/notifications.json` when no
+  database is configured).
 - Pinned certificates in `NODE_EXTRA_CA_CERTS` are checked automatically and raise a hub alert
   within 30 days of expiration.
 

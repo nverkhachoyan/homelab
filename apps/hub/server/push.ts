@@ -1,33 +1,11 @@
-import type { PushConfig } from "./config.js";
 import { errorMessage } from "./errors.js";
 import { createLogger } from "./logger.js";
 import type { Store } from "./store.js";
 import type { HubAlert } from "./types.js";
 
-export type { PushConfig };
-
-const TIMEOUT_MS = 10_000;
 /** Grace window after startup so persisted alerts from slow-settling plugins are not re-sent. */
 const DEFAULT_SETTLE_MS = 15 * 60_000;
 const log = createLogger("push");
-
-export interface PushMessage {
-  title?: string;
-  message: string;
-  urgent: boolean;
-  source: string;
-}
-
-export interface PushSink {
-  send(payload: PushMessage): Promise<void>;
-}
-
-/** RFC 2047 UTF-8 encoding for ntfy headers containing non-ASCII characters. */
-function encodeHeader(value: string): string {
-  const clean = value.replace(/[\r\n]+/g, " ").trim();
-  if (/^[\x20-\x7e]*$/.test(clean)) return clean;
-  return `=?UTF-8?B?${Buffer.from(clean, "utf8").toString("base64")}?=`;
-}
 
 /** Normalizes changing countdowns, percentages and amounts so recurring alerts do not re-push every tick. */
 export function alertKey({ plugin, message }: HubAlert): string {
@@ -41,56 +19,12 @@ export function alertKey({ plugin, message }: HubAlert): string {
   return `${plugin}:${normalized}`;
 }
 
-export function createPushSink(config: PushConfig, fetchImpl: typeof fetch = fetch): PushSink {
-  return {
-    async send(payload) {
-      if (config.type === "ntfy") {
-        const headers: Record<string, string> = {
-          Title: encodeHeader(payload.title || config.title),
-          Priority: payload.urgent ? "high" : "default",
-          Tags: payload.urgent ? "warning" : "bell",
-        };
-        if (config.token) headers.Authorization = `Bearer ${config.token}`;
-        const response = await fetchImpl(config.url, {
-          method: "POST",
-          headers,
-          body: payload.message,
-          redirect: "error",
-          signal: AbortSignal.timeout(TIMEOUT_MS),
-        });
-        if (!response.ok) throw new Error(`ntfy returned HTTP ${response.status}`);
-        return;
-      }
-
-      const headers: Record<string, string> = {
-        "content-type": "application/json",
-        ...config.headers,
-      };
-      if (config.token) headers.Authorization = `Bearer ${config.token}`;
-      const response = await fetchImpl(config.url, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          title: payload.title ?? "Homelab Hub",
-          message: payload.message,
-          urgent: payload.urgent,
-          source: payload.source,
-          timestamp: new Date().toISOString(),
-        }),
-        redirect: "error",
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-      });
-      if (!response.ok) throw new Error(`webhook returned HTTP ${response.status}`);
-    },
-  };
-}
-
 export interface AlertTransition {
   kind: "raised" | "resolved";
   alert: HubAlert;
 }
 
-/** Watches active hub alerts and forwards newly-raised alerts to the push sink once per transition. */
+/** Watches active hub alerts and forwards newly-raised alerts to mobile push once per transition. */
 export class AlertWatcher {
   private readonly active: Set<string>;
   private readonly restoredUnseen: Set<string>;
@@ -102,15 +36,11 @@ export class AlertWatcher {
   private readonly store?: Store<string[]>;
   private readonly onTransition?: (transition: AlertTransition) => void;
   private readonly pushToMobile?: (alert: HubAlert) => Promise<void>;
-  /** Keeps retries of a failed sink from repeating the mobile push. */
-  private readonly mobilePushed = new Set<string>();
   private timer?: ReturnType<typeof setInterval>;
   private inFlight?: Promise<void>;
 
   constructor(
     private readonly collectAlerts: () => HubAlert[],
-    private readonly sink: PushSink | undefined,
-    private readonly title: string,
     options: {
       intervalMs?: number;
       settleMs?: number;
@@ -174,10 +104,6 @@ export class AlertWatcher {
       this.restoredUnseen.delete(key);
     }
 
-    for (const key of this.mobilePushed) {
-      if (!currentKeys.has(key)) this.mobilePushed.delete(key);
-    }
-
     for (const key of [...this.active]) {
       if (!currentKeys.has(key)) {
         if (!settled && this.restoredUnseen.has(key)) continue;
@@ -195,28 +121,10 @@ export class AlertWatcher {
       if (this.active.has(key)) continue;
       this.active.add(key);
       changed = true;
-      if (!alert.quiet && !this.mobilePushed.has(key)) {
-        this.mobilePushed.add(key);
+      if (!alert.quiet) {
         void this.pushToMobile?.(alert).catch((err: unknown) => {
           log.warn(`mobile push failed for ${alert.plugin}: ${errorMessage(err)}`);
         });
-      }
-      if (this.sink && !alert.quiet) {
-        try {
-          await this.sink.send({
-            title: `${this.title}: ${alert.plugin}`,
-            message: alert.message,
-            urgent: true,
-            source: alert.plugin,
-          });
-        } catch (err) {
-          // Allow retry on the next tick if delivery failed.
-          this.active.delete(key);
-          this.activeAlerts.delete(key);
-          changed = true;
-          log.warn(`failed to push alert from ${alert.plugin}: ${errorMessage(err)}`);
-          continue;
-        }
       }
       this.onTransition?.({ kind: "raised", alert });
     }

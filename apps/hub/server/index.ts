@@ -27,7 +27,7 @@ import { PhoneAlerts } from "./phone-alerts.js";
 import { PluginHost } from "./plugin-host.js";
 import { PluginSettingsManager } from "./plugin-settings.js";
 import { syncPocketId } from "./pocket-id.js";
-import { AlertWatcher, createPushSink } from "./push.js";
+import { AlertWatcher } from "./push.js";
 import { createShutdownHandler } from "./shutdown.js";
 import { createFileStore, type Store } from "./store.js";
 import type {
@@ -86,7 +86,6 @@ async function main() {
 
   const mqtt = config.mqtt ? new MqttConnection(config.mqtt) : null;
   const events = new EventBus();
-  const push = config.push ? createPushSink(config.push) : undefined;
   const activity = new ActivityLog({
     store: db
       ? undefined
@@ -111,7 +110,6 @@ async function main() {
       ? undefined
       : createFileStore<NotificationLogEntry[]>(path.join(config.dataDir, "notifications.json")),
     db,
-    push,
     onChange: () => events.emit("invalidate", { topic: "notifications" }),
     onRecord: (entry) => recordActivityIfEnabled(entry.source, notificationToActivity(entry)),
   });
@@ -211,8 +209,6 @@ async function main() {
       dismissals.forgetResolved(alerts);
       return alerts;
     },
-    push,
-    config.title,
     {
       store: openStore<string[]>("active-alerts"),
       pushToMobile: async (alert) => mobilePush?.pushAlertToAdmins(alert),

@@ -52,12 +52,6 @@ mqtt:
 #   # Add exp only on a development hub, to sign in from Expo Go (exp://<ip>:8081/--/auth/callback).
 #   mobileRedirectSchemes: [hub, exp]
 
-# Optional: forward urgent notifications and new dashboard alerts off-LAN via ntfy or a webhook.
-# push:
-#   type: ntfy
-#   url: https://ntfy.sh/my-homelab-alerts
-#   token: ${NTFY_TOKEN}
-
 # A plugin runs only if it is listed here. Cards appear in this order.
 plugins:
   media:
