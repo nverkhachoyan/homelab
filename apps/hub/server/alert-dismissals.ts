@@ -4,7 +4,6 @@ import { userAlertDismissals } from "./db/schema.js";
 import { isUuid } from "./id.js";
 import { createLogger } from "./logger.js";
 import { alertKey } from "./push.js";
-import type { Store } from "./store.js";
 import type { HubAlert } from "./types.js";
 import { WriteQueue } from "./write-queue.js";
 
@@ -20,7 +19,7 @@ export function alertId(alert: HubAlert): string {
 
 /** What each person does not want to see any more, until it happens again. */
 export class AlertDismissals {
-  private saved: Record<string, string[]>;
+  private saved: Record<string, string[]> = {};
   private readonly now: () => number;
   private readonly startedAt: number;
   private readonly db?: HubDb;
@@ -28,12 +27,8 @@ export class AlertDismissals {
   private pendingPrune = false;
   private pruneVersion = 0;
 
-  constructor(
-    private readonly store?: Store<Record<string, string[]>>,
-    { now = Date.now, db }: { now?: () => number; db?: HubDb } = {},
-  ) {
+  constructor({ now = Date.now, db }: { now?: () => number; db?: HubDb } = {}) {
     this.db = db;
-    this.saved = db ? {} : (store?.read() ?? {});
     this.now = now;
     this.startedAt = now();
   }
@@ -71,8 +66,6 @@ export class AlertDismissals {
             target: [userAlertDismissals.userId, userAlertDismissals.alertId],
           });
       });
-    } else {
-      this.store?.write(this.saved);
     }
   }
 
@@ -104,8 +97,6 @@ export class AlertDismissals {
         }
         if (this.pruneVersion === version) this.pendingPrune = false;
       });
-    } else if (hasResolved) {
-      this.store?.write(this.saved);
     }
   }
 }

@@ -2,15 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ActivityLog, notificationToActivity } from "./activity.js";
 import { openTestDb } from "./db/test-db.js";
-import { createMemoryStore } from "./store.js";
-import type { ActivityEntry, NotificationLogEntry } from "./types.js";
+import type { NotificationLogEntry } from "./types.js";
 
-test("records, filters, caps, and persists activity entries", () => {
-  const store = createMemoryStore<ActivityEntry[]>();
+test("records, filters, caps, and persists activity entries", async (t) => {
+  const { db } = await openTestDb(t);
   let changes = 0;
   let tick = Date.parse("2026-12-27T12:00:00Z");
   const activity = new ActivityLog({
-    store,
+    db,
     onChange: () => {
       changes += 1;
     },
@@ -43,8 +42,10 @@ test("records, filters, caps, and persists activity entries", () => {
   assert.equal(activity.list({ category: "security" }).length, 1);
   assert.equal(activity.list({ source: "homekit-thermostat" })[0].detail, "74°F → 72°F (Hub)");
 
-  // Reloading from store keeps persisted entries intact.
-  const reloaded = new ActivityLog({ store });
+  // Reloading from the database keeps persisted entries intact.
+  await activity.flush();
+  const reloaded = new ActivityLog({ db });
+  await reloaded.load();
   assert.equal(reloaded.list().length, 3);
   assert.equal(reloaded.list()[2].title, "HVAC started cooling");
 
@@ -54,6 +55,7 @@ test("records, filters, caps, and persists activity entries", () => {
   }
   assert.equal(reloaded.list({ limit: 200 }).length, 100);
   assert.equal(reloaded.list()[0].title, "Event 109");
+  await reloaded.flush();
 });
 
 test("seeds empty activity log from existing notification history", () => {

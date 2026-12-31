@@ -29,11 +29,9 @@ test("an alert keeps its id while its numbers change, but not when it happens ag
 test("a dismissal lasts until the alert is resolved", () => {
   const alert = { plugin: "matter", message: "Bedroom is unreachable." };
   const id = alertId(alert);
-  const store = createMemoryStore<Record<string, string[]>>();
   let now = 0;
-  new AlertDismissals(store).dismiss("max", id);
-
-  const dismissals = new AlertDismissals(store, { now: () => now });
+  const dismissals = new AlertDismissals({ now: () => now });
+  dismissals.dismiss("max", id);
   now = MINUTE;
   dismissals.forgetResolved([]);
   assert.ok(dismissals.isDismissed("max", id), "nothing is known yet right after a start");
@@ -42,11 +40,10 @@ test("a dismissal lasts until the alert is resolved", () => {
   assert.ok(dismissals.isDismissed("max", id));
   dismissals.forgetResolved([]);
   assert.equal(dismissals.isDismissed("max", id), false);
-  assert.deepEqual(store.read(), {});
 });
 
 async function setup(t: TestContext) {
-  const { hub: config } = parseConfig("apiToken: secret");
+  const { hub: config } = parseConfig("apiToken: secret\ndatabase: { url: postgres://unused }");
   const { db } = await openTestDb(t);
   const authStore = new PostgresAuthStore(db);
   const notifier = new Notifier();
@@ -135,7 +132,7 @@ test("forgetResolved retries Postgres deletion after a transient delete failure"
   const auth = new PostgresAuthStore(db);
   const user = await auth.upsertUserFromOidc({ sub: "u1", name: "Ada", role: "admin" });
   let now = 0;
-  const dismissals = new AlertDismissals(undefined, { db, now: () => now });
+  const dismissals = new AlertDismissals({ db, now: () => now });
   const alert = { plugin: "matter", message: "Offline." };
   const id = alertId(alert);
 
@@ -161,7 +158,7 @@ test("forgetResolved retries Postgres deletion after a transient delete failure"
   dismissals.forgetResolved([]);
   await dismissals.flush();
 
-  const reloaded = new AlertDismissals(undefined, { db, now: () => now });
+  const reloaded = new AlertDismissals({ db, now: () => now });
   await reloaded.load();
   assert.equal(reloaded.isDismissed(user.id, id), false);
 });

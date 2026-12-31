@@ -80,11 +80,12 @@ const configSchema = z
   .strictObject({
     title: z.string().default("Homelab Hub"),
     port: z.number().default(8080),
-    dataDir: z.string().default("/data"),
     apiToken: z.string().min(1).optional(),
     tokens: z.record(z.string().min(1), tokenEntrySchema).optional(),
     /** Not used any more. Still accepted, so that an old hub.yaml does not keep the hub from starting. */
     quietHours: z.unknown().optional(),
+    /** Not used any more, everything is in PostgreSQL. Still accepted for the same reason. */
+    dataDir: z.unknown().optional(),
     links: z.array(z.strictObject({ label: z.string(), url: z.url() })).default([]),
     mqtt: z
       .strictObject({
@@ -97,7 +98,7 @@ const configSchema = z
     cloudflareAccess: z.strictObject({ teamDomain: z.string(), audience: z.string() }).optional(),
     trustProxy: z.enum(TRUST_PROXY_MODES).default("none"),
     trustedProxyCidrs: z.array(cidrSchema).default([]),
-    database: databaseSchema.optional(),
+    database: databaseSchema,
     oidc: oidcSchema.optional(),
   })
   .refine(
@@ -106,10 +107,7 @@ const configSchema = z
         config.apiToken || (config.tokens && Object.keys(config.tokens).length) || config.oidc,
       ),
     { message: "configure apiToken, tokens, or oidc" },
-  )
-  .refine((config) => !config.oidc || Boolean(config.database), {
-    message: "configure database when oidc is enabled",
-  });
+  );
 
 export type HubConfig = z.output<typeof configSchema>;
 export type OidcConfig = z.output<typeof oidcSchema>;

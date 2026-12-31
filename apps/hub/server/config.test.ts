@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fillSecrets, parseConfig } from "./config.js";
 
+/** Every config needs a database. */
+const parse = (text: string) => parseConfig(`${text}\ndatabase: { url: postgres://unused }`);
+
 test("fills secrets from the environment at any depth", () => {
   assert.deepEqual(fillSecrets({ a: ["Bearer ${TOKEN}", 1], b: null }, { TOKEN: "x" }), {
     a: ["Bearer x", 1],
@@ -12,31 +15,28 @@ test("fills secrets from the environment at any depth", () => {
 });
 
 test("leaves plugin secrets to the plugins, so one missing secret cannot stop the hub", () => {
-  const { hub, plugins } = parseConfig(
+  const { hub, plugins } = parse(
     "apiToken: secret\nplugins:\n  solar:\n    password: ${NOT_SET}\n  empty:\n",
   );
   assert.equal(hub.port, 8080);
   assert.deepEqual(plugins, { solar: { password: "${NOT_SET}" }, empty: null });
 });
 
-test("starts with a file from before quiet hours were removed", () => {
-  assert.equal(parseConfig('apiToken: a\nquietHours: "22-8"').hub.port, 8080);
+test("starts with a file from before quiet hours and dataDir were removed", () => {
+  assert.equal(parse('apiToken: a\nquietHours: "22-8"\ndataDir: ./data').hub.port, 8080);
 });
 
 test("rejects unknown and malformed settings", () => {
-  assert.throws(() => parseConfig("apiToken: a\nquiethours: 22-8"), /quiethours/);
-  assert.throws(() => parseConfig("apiToken: a\nport: high"), /port/);
-  assert.throws(() => parseConfig(""), /apiToken/);
-  assert.throws(() => parseConfig("tokens: {}"), /apiToken/);
-  assert.throws(() => parseConfig("tokens:\n  notify:\n    token: a\n    scopes: []"), /scopes/);
-  assert.throws(
-    () => parseConfig("tokens:\n  notify:\n    token: a\n    scopes: [bogus]"),
-    /scopes/,
-  );
+  assert.throws(() => parse("apiToken: a\nquiethours: 22-8"), /quiethours/);
+  assert.throws(() => parse("apiToken: a\nport: high"), /port/);
+  assert.throws(() => parse(""), /apiToken/);
+  assert.throws(() => parse("tokens: {}"), /apiToken/);
+  assert.throws(() => parse("tokens:\n  notify:\n    token: a\n    scopes: []"), /scopes/);
+  assert.throws(() => parse("tokens:\n  notify:\n    token: a\n    scopes: [bogus]"), /scopes/);
 });
 
 test("accepts named scoped tokens with or without apiToken", () => {
-  const { hub } = parseConfig(
+  const { hub } = parse(
     "tokens:\n  notify:\n    token: tok-1\n    scopes: [notify, mcp]\n  reader:\n    token: tok-2\n    scopes: [read]\n",
   );
   assert.equal(hub.apiToken, undefined);
@@ -47,28 +47,18 @@ test("accepts named scoped tokens with or without apiToken", () => {
 });
 
 test("accepts optional mqtt.clientId", () => {
-  const { hub } = parseConfig(
+  const { hub } = parse(
     "apiToken: secret\nmqtt:\n  url: mqtt://localhost:1883\n  clientId: hub-local\n",
   );
   assert.equal(hub.mqtt?.clientId, "hub-local");
   assert.throws(
-    () => parseConfig('apiToken: secret\nmqtt:\n  url: mqtt://localhost:1883\n  clientId: ""\n'),
+    () => parse('apiToken: secret\nmqtt:\n  url: mqtt://localhost:1883\n  clientId: ""\n'),
     /clientId/,
   );
 });
 
 test("validates database and oidc configuration", () => {
-  assert.throws(
-    () =>
-      parseConfig(`
-oidc:
-  issuer: https://auth.example.com
-  clientId: cid
-  clientSecret: csec
-  publicUrl: https://hub.example.com
-`),
-    /database/,
-  );
+  assert.throws(() => parseConfig("apiToken: secret"), /database/);
 
   const { hub } = parseConfig(`
 database:
@@ -79,8 +69,8 @@ oidc:
   clientSecret: csec
   publicUrl: https://hub.example.com
 `);
-  assert.equal(hub.database?.url, "postgres://hub:pw@postgres:5432/hub");
-  assert.deepEqual(hub.database?.retention, {
+  assert.equal(hub.database.url, "postgres://hub:pw@postgres:5432/hub");
+  assert.deepEqual(hub.database.retention, {
     activityDays: 90,
     notificationsDays: 90,
     thermostatEventsDays: 365,
@@ -98,7 +88,7 @@ database:
     activityDays: 30
     solarSamplesDays: 14
 `);
-  assert.deepEqual(customRetention.database?.retention, {
+  assert.deepEqual(customRetention.database.retention, {
     activityDays: 30,
     notificationsDays: 90,
     thermostatEventsDays: 365,
@@ -107,17 +97,17 @@ database:
 });
 
 test("validates trustProxy and trustedProxyCidrs settings", () => {
-  const { hub: defaults } = parseConfig("apiToken: secret");
+  const { hub: defaults } = parse("apiToken: secret");
   assert.equal(defaults.trustProxy, "none");
   assert.deepEqual(defaults.trustedProxyCidrs, []);
 
   for (const mode of ["none", "forwarded", "cloudflare"] as const) {
-    const { hub } = parseConfig(`apiToken: secret\ntrustProxy: ${mode}\n`);
+    const { hub } = parse(`apiToken: secret\ntrustProxy: ${mode}\n`);
     assert.equal(hub.trustProxy, mode);
   }
-  assert.throws(() => parseConfig("apiToken: secret\ntrustProxy: all\n"), /trustProxy/);
+  assert.throws(() => parse("apiToken: secret\ntrustProxy: all\n"), /trustProxy/);
 
-  const { hub: withCidrs } = parseConfig(`
+  const { hub: withCidrs } = parse(`
 apiToken: secret
 trustProxy: forwarded
 trustedProxyCidrs:
@@ -139,7 +129,7 @@ trustedProxyCidrs:
     "",
   ]) {
     assert.throws(
-      () => parseConfig(`apiToken: secret\ntrustedProxyCidrs: [${JSON.stringify(bad)}]\n`),
+      () => parse(`apiToken: secret\ntrustedProxyCidrs: [${JSON.stringify(bad)}]\n`),
       /trustedProxyCidrs/,
       bad,
     );

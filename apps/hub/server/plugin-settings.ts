@@ -3,7 +3,6 @@ import { z } from "zod";
 import type { HubDb } from "./db/client.js";
 import { pluginSettings } from "./db/schema.js";
 import { createLogger } from "./logger.js";
-import type { Store } from "./store.js";
 import type { PluginSettings } from "./types.js";
 import { WriteQueue } from "./write-queue.js";
 
@@ -27,28 +26,14 @@ export const pluginSettingsPatchSchema = z
   })
   .partial();
 
-const storedMapSchema = z.record(z.string().min(1), pluginSettingsPatchSchema);
-
 export class PluginSettingsManager {
-  private settings: Record<string, PluginSettings>;
+  private settings: Record<string, PluginSettings> = {};
   private readonly writes = new WriteQueue(log);
 
   constructor(
-    private readonly store?: Store<Record<string, Partial<PluginSettings>>>,
     private readonly onChange?: () => void,
     private readonly db?: HubDb,
-  ) {
-    this.settings = {};
-    if (!this.db) {
-      const saved = this.store?.read();
-      const parsed = saved ? storedMapSchema.safeParse(saved) : null;
-      if (parsed?.success) {
-        for (const [id, entry] of Object.entries(parsed.data)) {
-          this.settings[id] = { ...DEFAULT_PLUGIN_SETTINGS, ...entry };
-        }
-      }
-    }
-  }
+  ) {}
 
   async load(): Promise<void> {
     if (!this.db) return;
@@ -101,8 +86,6 @@ export class PluginSettingsManager {
             },
           });
       });
-    } else {
-      this.store?.write(this.settings);
     }
     this.onChange?.();
     return { ...next };

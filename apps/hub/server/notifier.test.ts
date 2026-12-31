@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { openTestDb } from "./db/test-db.js";
 import { Notifier } from "./notifier.js";
 import type { Speaker } from "./plugin.js";
-import { createMemoryStore } from "./store.js";
 import type { NotificationLogEntry, NotifyMode } from "./types.js";
 
 interface SpeakCall {
@@ -187,14 +187,16 @@ test("mutating the array returned by getLog does not affect later calls", async 
   assert.equal(fresh[0].message, "one");
 });
 
-test("persists notification history to store and reloads it on restart", async () => {
-  const store = createMemoryStore<NotificationLogEntry[]>();
-  const first = new Notifier({ store });
+test("persists notification history and reloads it on restart", async (t) => {
+  const { db } = await openTestDb(t);
+  const first = new Notifier({ db });
   first.speaker = fakeSpeaker().speaker;
   await first.send({ mode: "speak", message: "first", source: "http" });
   await first.send({ mode: "announce", message: "second", urgent: true, source: "mcp" });
 
-  const reloaded = new Notifier({ store });
+  await first.flush();
+  const reloaded = new Notifier({ db });
+  await reloaded.load();
   assert.deepEqual(
     reloaded.getLog().map((entry) => entry.message),
     ["second", "first"],

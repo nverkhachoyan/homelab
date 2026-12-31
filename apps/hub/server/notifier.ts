@@ -4,7 +4,6 @@ import { notifications } from "./db/schema.js";
 import { errorMessage } from "./errors.js";
 import { createLogger } from "./logger.js";
 import type { Speaker } from "./plugin.js";
-import type { Store } from "./store.js";
 import type { NotificationLogEntry, NotifyRequest, NotifyResponse } from "./types.js";
 import { WriteQueue } from "./write-queue.js";
 
@@ -29,7 +28,6 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string)
 }
 
 export interface NotifierOptions {
-  store?: Store<NotificationLogEntry[]>;
   db?: HubDb;
   speakerTimeoutMs?: number;
   onChange?: () => void;
@@ -53,7 +51,6 @@ function rowToNotification(row: typeof notifications.$inferSelect): Notification
 export class Notifier {
   speaker?: Speaker;
   private entries: NotificationLogEntry[] = [];
-  private readonly store?: Store<NotificationLogEntry[]>;
   private readonly db?: HubDb;
   private readonly speakerTimeoutMs: number;
   private readonly onChange?: () => void;
@@ -61,22 +58,10 @@ export class Notifier {
   private readonly writes = new WriteQueue(log);
 
   constructor(options: NotifierOptions = {}) {
-    this.store = options.store;
     this.db = options.db;
     this.speakerTimeoutMs = options.speakerTimeoutMs ?? DEFAULT_SPEAKER_TIMEOUT_MS;
     this.onChange = options.onChange;
     this.onRecord = options.onRecord;
-    if (!this.db) {
-      const saved = this.store?.read();
-      if (Array.isArray(saved)) {
-        this.entries = saved
-          .filter(
-            (entry): entry is NotificationLogEntry =>
-              Boolean(entry) && typeof entry === "object" && typeof entry.message === "string",
-          )
-          .slice(0, MAX_LOG_ENTRIES);
-      }
-    }
   }
 
   /** Preloads the latest notification entries from Postgres. */
@@ -186,12 +171,6 @@ export class Notifier {
           })
           .onConflictDoNothing({ target: notifications.id });
       });
-    } else {
-      try {
-        this.store?.write(this.entries);
-      } catch (err) {
-        log.warn(`could not persist notification log: ${errorMessage(err)}`);
-      }
     }
     this.onRecord?.(saved);
     this.onChange?.();

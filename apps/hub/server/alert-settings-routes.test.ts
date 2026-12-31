@@ -19,7 +19,7 @@ const PLUGINS: Record<string, PluginParts> = {
 };
 
 async function setup(t: TestContext) {
-  const { hub: config } = parseConfig("apiToken: secret");
+  const { hub: config } = parseConfig("apiToken: secret\ndatabase: { url: postgres://unused }");
   const { db } = await openTestDb(t);
   const authStore = new PostgresAuthStore(db);
   const notifier = new Notifier();

@@ -56,7 +56,7 @@ const PLUGINS: Record<string, Plugin> = {
 };
 
 async function setup(plugins: Record<string, unknown>) {
-  const { hub: config } = parseConfig("apiToken: secret");
+  const { hub: config } = parseConfig("apiToken: secret\ndatabase: { url: postgres://unused }");
   const notifier = new Notifier();
   const host = new PluginHost(
     {

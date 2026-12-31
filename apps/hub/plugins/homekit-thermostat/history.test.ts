@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createMemoryStore } from "../../server/sdk.js";
 import { detectEvents, ThermostatHistory, type ThermostatState } from "./history.js";
-import type { ThermostatEvent } from "./types.js";
 
 const NOW = Date.parse("2026-06-01T20:00:00Z");
 const IDLE: ThermostatState = { mode: "heat", targetTempF: 72, action: "idle", currentTempF: 72 };
@@ -57,11 +55,10 @@ test("measures how long the system ran", () => {
   assert.equal(unknownStart.kind === "action" && unknownStart.ranSeconds, null);
 });
 
-test("keeps events across restarts, newest first", () => {
-  const store = createMemoryStore<ThermostatEvent[]>();
-  const history = new ThermostatHistory(store, console);
+test("lists events newest first", () => {
+  const history = new ThermostatHistory(console);
   history.record(IDLE, { ...IDLE, targetTempF: 70 });
   history.record({ ...IDLE, targetTempF: 70 }, { ...IDLE, targetTempF: 71 });
-  const targets = new ThermostatHistory(store, console).list(10).map((event) => event.to);
+  const targets = history.list(10).map((event) => event.to);
   assert.deepEqual(targets, [71, 70]);
 });

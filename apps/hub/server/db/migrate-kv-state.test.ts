@@ -35,12 +35,12 @@ test("core hub state managers persist to normalized Drizzle tables and cascade o
   });
 
   // 1. PluginSettingsManager
-  const settingsMgr = new PluginSettingsManager(undefined, undefined, db);
+  const settingsMgr = new PluginSettingsManager(undefined, db);
   await settingsMgr.load();
   settingsMgr.update("frigate", { showOnOverview: false, muteVoice: true });
   await settingsMgr.flush();
 
-  const reloadedSettings = new PluginSettingsManager(undefined, undefined, db);
+  const reloadedSettings = new PluginSettingsManager(undefined, db);
   await reloadedSettings.load();
   assert.equal(reloadedSettings.get("frigate").showOnOverview, false);
   assert.equal(reloadedSettings.get("frigate").muteVoice, true);
@@ -48,14 +48,7 @@ test("core hub state managers persist to normalized Drizzle tables and cascade o
 
   // 2. PermissionManager (roles + user overrides)
   const links = [{ label: "Jellyfin", url: "https://tv.example.com" }];
-  const perms = new PermissionManager(
-    ["frigate", "matter"],
-    links,
-    undefined,
-    undefined,
-    "admin",
-    db,
-  );
+  const perms = new PermissionManager(["frigate", "matter"], links, undefined, "admin", db);
   await perms.load();
   perms.syncOidcGroups([{ name: "guests", friendlyName: "Guests" }]);
   perms.setPluginAccess("matter", {
@@ -65,14 +58,7 @@ test("core hub state managers persist to normalized Drizzle tables and cascade o
   perms.setUserOverrides(bob.id, { showActivity: false });
   await perms.flush();
 
-  const reloadedPerms = new PermissionManager(
-    ["frigate", "matter"],
-    links,
-    undefined,
-    undefined,
-    "admin",
-    db,
-  );
+  const reloadedPerms = new PermissionManager(["frigate", "matter"], links, undefined, "admin", db);
   await reloadedPerms.load();
   assert.equal(
     reloadedPerms.pluginAccess({ user: alice, scopes: ["read", "control"] }, "matter"),
@@ -82,13 +68,13 @@ test("core hub state managers persist to normalized Drizzle tables and cascade o
   assert.ok((await db.select().from(accessRoles)).some((r) => r.id === "guests"));
 
   // 3. PhoneAlerts
-  const phoneAlerts = new PhoneAlerts(undefined, db);
+  const phoneAlerts = new PhoneAlerts(db);
   await phoneAlerts.load();
   phoneAlerts.update(alice.id, { "frigate/doorbell": false, "frigate/people": true });
   phoneAlerts.update(bob.id, { "frigate/doorbell": false });
   await phoneAlerts.flush();
 
-  const reloadedPhoneAlerts = new PhoneAlerts(undefined, db);
+  const reloadedPhoneAlerts = new PhoneAlerts(db);
   await reloadedPhoneAlerts.load();
   assert.equal(reloadedPhoneAlerts.isWanted(alice.id, "frigate/doorbell"), false);
   assert.equal(reloadedPhoneAlerts.isWanted(alice.id, "frigate/people"), true);
@@ -96,7 +82,7 @@ test("core hub state managers persist to normalized Drizzle tables and cascade o
 
   // 4. AlertDismissals + forgetResolved
   let now = 0;
-  const dismissals = new AlertDismissals(undefined, { now: () => now, db });
+  const dismissals = new AlertDismissals({ now: () => now, db });
   await dismissals.load();
   const keptAlert = { plugin: "matter", message: "Bedroom is unreachable." };
   const resolvedAlert = { plugin: "nut-ups", message: "Battery low." };
@@ -109,7 +95,7 @@ test("core hub state managers persist to normalized Drizzle tables and cascade o
   dismissals.forgetResolved([keptAlert]);
   await dismissals.flush();
 
-  const reloadedDismissals = new AlertDismissals(undefined, { now: () => now, db });
+  const reloadedDismissals = new AlertDismissals({ now: () => now, db });
   await reloadedDismissals.load();
   assert.equal(reloadedDismissals.isDismissed(alice.id, alertId(keptAlert)), true);
   assert.equal(reloadedDismissals.isDismissed(alice.id, alertId(resolvedAlert)), false);
@@ -279,13 +265,13 @@ test("migrateKvHubState upgrades legacy v1-v4 kv_store blobs idempotently and sk
   assert.equal(repeat.skipped, true);
 
   // Verify managers load all migrated state cleanly.
-  const settingsMgr = new PluginSettingsManager(undefined, undefined, db);
+  const settingsMgr = new PluginSettingsManager(undefined, db);
   await settingsMgr.load();
   assert.equal(settingsMgr.get("frigate").showOnOverview, false);
   assert.equal(settingsMgr.get("frigate").muteAlerts, true);
   assert.equal(settingsMgr.get("frigate").showCards, true);
 
-  const perms = new PermissionManager(["frigate", "matter"], [], undefined, undefined, "admin", db);
+  const perms = new PermissionManager(["frigate", "matter"], [], undefined, "admin", db);
   await perms.load();
   assert.deepEqual(
     perms.getRoles().map((r) => r.id),
@@ -294,12 +280,12 @@ test("migrateKvHubState upgrades legacy v1-v4 kv_store blobs idempotently and sk
   assert.equal(perms.getUserOverrides()[liveUserId]?.showSystemSection, true);
   assert.equal(perms.getUserOverrides()[orphanUuid], undefined);
 
-  const phoneAlerts = new PhoneAlerts(undefined, db);
+  const phoneAlerts = new PhoneAlerts(db);
   await phoneAlerts.load();
   assert.equal(phoneAlerts.isWanted(liveUserId, "frigate/doorbell"), false);
   assert.equal(phoneAlerts.isWanted(liveUserId, "frigate/people"), true);
 
-  const dismissals = new AlertDismissals(undefined, { db });
+  const dismissals = new AlertDismissals({ db });
   await dismissals.load();
   assert.equal(dismissals.isDismissed(liveUserId, "matter:Bedroom is unreachable."), true);
 

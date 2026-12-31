@@ -95,7 +95,7 @@ async function startHub(
   settings: Record<string, unknown> = {},
   pushToEligible?: HostServices["pushToEligible"],
 ) {
-  const { hub: config } = parseConfig("apiToken: secret");
+  const { hub: config } = parseConfig("apiToken: secret\ndatabase: { url: postgres://unused }");
   const authStore = new PostgresAuthStore(sharedDb.db);
   const events = new EventBus();
   const notifier = new Notifier();
