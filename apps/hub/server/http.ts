@@ -22,6 +22,16 @@ export function readQuery<Schema extends z.ZodType>(c: Context, schema: Schema):
   return result.data;
 }
 
+/** Runs a device or upstream call, surfacing failures as HTTP 502 while preserving explicit HttpErrors. */
+export async function upstream<T>(fn: () => Promise<T> | T): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof HTTPException) throw err;
+    throw new HTTPException(502, { message: errorMessage(err) });
+  }
+}
+
 export function errorResponse(err: Error, c: Context): Response {
   if (err instanceof HTTPException) {
     return c.json({ error: errorMessage(err) }, err.status);

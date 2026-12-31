@@ -44,7 +44,7 @@ export interface ExpoPushOptions {
 
 export class ExpoPushSink {
   private receiptTimer?: ReturnType<typeof setInterval>;
-  private checkingReceipts = false;
+  private activeReceiptCheck?: Promise<void>;
 
   constructor(
     private readonly tokens: PushTokenStore,
@@ -69,11 +69,12 @@ export class ExpoPushSink {
     this.receiptTimer.unref?.();
   }
 
-  stop(): void {
+  async stop(): Promise<void> {
     if (this.receiptTimer) {
       clearInterval(this.receiptTimer);
       this.receiptTimer = undefined;
     }
+    await this.activeReceiptCheck?.catch(() => {});
   }
 
   /** Sends to every active device that `isEligible` accepts. Failures are logged, never thrown. */
@@ -101,9 +102,8 @@ export class ExpoPushSink {
   /** Fetches receipts for due persisted tickets, unregisters invalid tokens, and cleans up. */
   async processDueReceipts(): Promise<void> {
     const ticketStore = this.options.tickets;
-    if (!ticketStore || this.checkingReceipts) return;
-    this.checkingReceipts = true;
-    try {
+    if (!ticketStore || this.activeReceiptCheck) return;
+    const run = (async () => {
       const nowMs = this.now();
       await ticketStore.pruneExpired(new Date(nowMs - TICKET_EXPIRY_MS));
 
@@ -136,8 +136,12 @@ export class ExpoPushSink {
         // Stop if we fetched fewer than a full page or none were resolved (to avoid spinning).
         if (due.length < MAX_RECEIPT_BATCH || checkedIds.length === 0) break;
       }
+    })();
+    this.activeReceiptCheck = run;
+    try {
+      await run;
     } finally {
-      this.checkingReceipts = false;
+      if (this.activeReceiptCheck === run) this.activeReceiptCheck = undefined;
     }
   }
 

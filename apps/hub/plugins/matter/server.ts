@@ -1,5 +1,5 @@
 import { HTTPException } from "hono/http-exception";
-import { definePlugin, readBody, z } from "../../server/sdk.js";
+import { definePlugin, readBody, upstream, z } from "../../server/sdk.js";
 import { Blinds } from "./blinds.js";
 import { Light } from "./lights.js";
 import { createMatterClient, OFFLINE_GRACE_MS } from "./matter-client.js";
@@ -161,7 +161,7 @@ export default definePlugin({
         app.post("/blinds/:id", async (c) => {
           const device = findDevice(c.req.param("id"));
           const command = await readBody(c, commandSchema);
-          await reporting(device.control(command));
+          await upstream(() => reporting(device.control(command)));
           recordActivity({
             category: "home",
             title:
@@ -177,7 +177,7 @@ export default definePlugin({
           const light = lights.find(({ light }) => light.id === c.req.param("id"))?.light;
           if (!light) throw new HTTPException(404, { message: "There is no light with this id" });
           const command = await readBody(c, lightCommandSchema);
-          const result = await reporting(light.control(command));
+          const result = await upstream(() => reporting(light.control(command)));
           const actionText =
             command.action === "brightness"
               ? `set to ${command.brightness}%`

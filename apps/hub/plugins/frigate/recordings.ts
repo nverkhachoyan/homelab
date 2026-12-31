@@ -1,4 +1,4 @@
-import { z } from "../../server/sdk.js";
+import { HttpError, z } from "../../server/sdk.js";
 import type { PreviewFrame, PreviewVideo, RecordedDay, RecordedRange } from "./types.js";
 
 /** Frigate saves segments of about ten seconds, with tiny gaps between them. */
@@ -28,7 +28,7 @@ export const PREVIEW_FILE = /^\d{1,12}(?:\.\d{1,9})?(?:-\d{1,12}(?:\.\d{1,9})?\.
 
 function parse<Schema extends z.ZodType>(schema: Schema, answer: unknown): z.output<Schema> {
   const { success, data } = schema.safeParse(answer);
-  if (!success) throw new Error("Frigate sent an invalid answer");
+  if (!success) throw new HttpError(502, { message: "Frigate sent an invalid answer" });
   return data;
 }
 

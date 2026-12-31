@@ -258,9 +258,8 @@ function shutdown(signal: string) {
   const stopServices = async () => {
     clearInterval(pruneTimer);
     clearInterval(pocketIdSyncTimer);
-    expoPushSink?.stop();
     alertWatcher?.stop();
-    await host.stop();
+    await Promise.allSettled([expoPushSink?.stop(), host.stop()]);
     mqtt?.stop();
     await Promise.allSettled([
       kvStore?.flush(),

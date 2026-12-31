@@ -309,3 +309,23 @@ test("migrateKvHubState upgrades legacy v1-v4 kv_store blobs idempotently and sk
     .sort();
   assert.deepEqual(remainingKeys, ["active-alerts", "alexa-auth"]);
 });
+
+test("migrateKvHubState preserves malformed kv_store blobs with a warning instead of deleting them", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const { db } = await openTestDb(t);
+
+  await db.insert(kvStore).values([
+    { key: "plugin-settings", value: { frigate: { muteAlerts: true } } },
+    { key: "phone-alerts", value: "not-a-valid-map" },
+  ]);
+
+  const summary = await migrateKvHubState(db);
+  assert.equal(summary.skipped, false);
+  assert.equal(summary.pluginSettings, 1);
+  assert.equal(summary.alertPreferences, 0);
+  assert.equal(warn.mock.callCount(), 1);
+
+  const remainingKeys = (await db.select({ key: kvStore.key }).from(kvStore)).map((r) => r.key);
+  assert.deepEqual(remainingKeys, ["phone-alerts"]);
+  assert.equal((await db.select().from(pluginSettings)).length, 1);
+});

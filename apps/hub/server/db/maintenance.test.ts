@@ -218,3 +218,52 @@ test("ExpoPushSink persists tickets across restarts, removes DeviceNotRegistered
     ["ExponentPushToken[keep]"],
   );
 });
+
+test("ExpoPushSink.stop waits for an in-flight receipt check to settle", async (t) => {
+  const { db } = await openTestDb(t);
+  const tokenStore = new PostgresPushTokenStore(db);
+  const ticketStore = new PostgresPushTicketStore(db);
+  const nowMs = Date.parse("2026-12-30T12:00:00Z");
+
+  await ticketStore.saveTickets([
+    {
+      ticketId: "ticket-inflight",
+      token: "ExponentPushToken[keep]",
+      platform: "ios",
+      sentAt: new Date(nowMs - 20 * 60_000),
+      checkAfter: new Date(nowMs - 5 * 60_000),
+    },
+  ]);
+
+  let releaseFetch!: () => void;
+  let fetchStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    fetchStarted = resolve;
+  });
+  const sink = new ExpoPushSink(tokenStore, {
+    tickets: ticketStore,
+    now: () => nowMs,
+    fetchImpl: async () => {
+      fetchStarted();
+      await new Promise<void>((resolve) => {
+        releaseFetch = resolve;
+      });
+      return Response.json({ data: { "ticket-inflight": { status: "ok" } } });
+    },
+  });
+
+  const checkPromise = sink.processDueReceipts();
+  await started;
+
+  let stopResolved = false;
+  const stopPromise = sink.stop().then(() => {
+    stopResolved = true;
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(stopResolved, false);
+
+  releaseFetch();
+  await Promise.all([checkPromise, stopPromise]);
+  assert.equal(stopResolved, true);
+  assert.equal((await db.select().from(expoPushTickets)).length, 0);
+});

@@ -11,6 +11,7 @@ import { parseConfig } from "./config.js";
 import { type AuthStore, PostgresAuthStore } from "./db/auth-store.js";
 import { openTestDb } from "./db/test-db.js";
 import { EventBus, type EventListener, type HubEvents } from "./events.js";
+import { upstream } from "./http.js";
 import { defineTool } from "./mcp/rpc.js";
 import { Notifier } from "./notifier.js";
 import type { OidcClient } from "./oidc.js";
@@ -379,6 +380,13 @@ test("keeps a failing plugin route from affecting other routes", async (t) => {
           app.get("/fail", () => {
             throw new Error("device unreachable");
           });
+          app.get("/upstream-fail", async (c) =>
+            c.json(
+              await upstream(() => {
+                throw new Error("BLE bridge is offline");
+              }),
+            ),
+          );
           app.get("/status/:code", (c) => {
             const status = Number(c.req.param("code")) as 400 | 404 | 422 | 502;
             throw new HTTPException(status, { message: `failed with ${status}` });
@@ -394,6 +402,10 @@ test("keeps a failing plugin route from affecting other routes", async (t) => {
   assert.equal(failed.status, 500);
   assert.deepEqual(await failed.json(), { error: "internal server error" });
   assert.equal(errLog.mock.callCount(), 1);
+
+  const upstreamFailed = await request("/api/plugins/flaky/upstream-fail");
+  assert.equal(upstreamFailed.status, 502);
+  assert.deepEqual(await upstreamFailed.json(), { error: "BLE bridge is offline" });
   for (const status of [400, 404, 422, 502]) {
     const response = await request(`/api/plugins/flaky/status/${status}`);
     assert.equal(response.status, status);

@@ -80,6 +80,7 @@ export async function migrateKvHubState(db: HubDb): Promise<KvStateMigrationSumm
       (await tx.select({ id: users.id }).from(users)).map((row) => row.id),
     );
     const orphanUsers = new Set<string>();
+    const migratedKeys: string[] = [];
 
     const rawSettings = byKey.get("plugin-settings");
     if (rawSettings !== undefined) {
@@ -101,6 +102,9 @@ export async function migrateKvHubState(db: HubDb): Promise<KvStateMigrationSumm
             .returning({ pluginId: pluginSettings.pluginId });
           summary.pluginSettings += inserted.length;
         }
+        migratedKeys.push("plugin-settings");
+      } else {
+        log.warn('skipping malformed kv_store key "plugin-settings"; keeping row intact');
       }
     }
 
@@ -135,6 +139,7 @@ export async function migrateKvHubState(db: HubDb): Promise<KvStateMigrationSumm
             .returning({ userId: userPermissionOverrides.userId });
           summary.userOverrides += inserted.length;
         }
+        migratedKeys.push("role-permissions");
       } else {
         const legacy = memberPermissionsSchema.safeParse(rawPermissions);
         if (legacy.success) {
@@ -149,6 +154,9 @@ export async function migrateKvHubState(db: HubDb): Promise<KvStateMigrationSumm
             .onConflictDoNothing({ target: accessRoles.id })
             .returning({ id: accessRoles.id });
           summary.roles += inserted.length;
+          migratedKeys.push("role-permissions");
+        } else {
+          log.warn('skipping malformed kv_store key "role-permissions"; keeping row intact');
         }
       }
     }
@@ -173,6 +181,9 @@ export async function migrateKvHubState(db: HubDb): Promise<KvStateMigrationSumm
             summary.alertPreferences += inserted.length;
           }
         }
+        migratedKeys.push("phone-alerts");
+      } else {
+        log.warn('skipping malformed kv_store key "phone-alerts"; keeping row intact');
       }
     }
 
@@ -196,10 +207,15 @@ export async function migrateKvHubState(db: HubDb): Promise<KvStateMigrationSumm
             summary.alertDismissals += inserted.length;
           }
         }
+        migratedKeys.push("dismissed-alerts");
+      } else {
+        log.warn('skipping malformed kv_store key "dismissed-alerts"; keeping row intact');
       }
     }
 
-    await tx.delete(kvStore).where(inArray(kvStore.key, [...NORMALIZED_KV_KEYS]));
+    if (migratedKeys.length > 0) {
+      await tx.delete(kvStore).where(inArray(kvStore.key, migratedKeys));
+    }
     summary.skippedOrphanUsers = orphanUsers.size;
   });
 

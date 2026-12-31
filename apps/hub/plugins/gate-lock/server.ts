@@ -1,4 +1,4 @@
-import { definePlugin, getUser, HttpError, z } from "../../server/sdk.js";
+import { definePlugin, getUser, HttpError, upstream, z } from "../../server/sdk.js";
 import { type CommandHistory, GateLock, LockCommandError } from "./gate-lock.js";
 
 export const settingsSchema = z.strictObject({
@@ -38,13 +38,13 @@ export default definePlugin({
         app.get("/status", (c) => c.json(lock.getStatus()));
 
         app.post("/refresh", async (c) => {
-          await lock.run("refresh");
+          await upstream(() => lock.run("refresh"));
           return c.json(lock.getStatus());
         });
 
         app.post("/lock", async (c) => {
           const by = getUser(c)?.name ?? null;
-          await lock.run("lock", by);
+          await upstream(() => lock.run("lock", by));
           recordActivity({
             category: "security",
             title: by ? `${name} locked by ${by}` : `${name} locked`,
@@ -58,14 +58,16 @@ export default definePlugin({
           // The hub has already checked that they have control access.
           if (!user) throw new HttpError(403, { message: "Sign in to unlock" });
 
-          try {
-            await lock.run("unlock", user.name);
-          } catch (err) {
-            if (err instanceof LockCommandError && err.uncertain) {
-              recordMayBeUnlocked(user.name, "the lock did not confirm");
+          await upstream(async () => {
+            try {
+              await lock.run("unlock", user.name);
+            } catch (err) {
+              if (err instanceof LockCommandError && err.uncertain) {
+                recordMayBeUnlocked(user.name, "the lock did not confirm");
+              }
+              throw err;
             }
-            throw err;
-          }
+          });
           recordActivity({
             category: "security",
             title: `${name} unlocked by ${user.name}`,

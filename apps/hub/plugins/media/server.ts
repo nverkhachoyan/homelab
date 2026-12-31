@@ -1,4 +1,4 @@
-import { definePlugin, z } from "../../server/sdk.js";
+import { definePlugin, upstream, z } from "../../server/sdk.js";
 import { ArrClient } from "./arr.js";
 import { Decypharr } from "./decypharr.js";
 import { Jellyfin } from "./jellyfin.js";
@@ -57,9 +57,9 @@ export default definePlugin({
 
     return {
       routes(app) {
-        app.get("/status", async (c) => c.json(await getStatus()));
+        app.get("/status", async (c) => c.json(await upstream(() => getStatus())));
         app.post("/scan", async (c) => {
-          await jellyfin.scanLibrary();
+          await upstream(() => jellyfin.scanLibrary());
           return c.json({ status: "started" });
         });
       },

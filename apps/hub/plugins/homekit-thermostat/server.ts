@@ -1,4 +1,4 @@
-import { definePlugin, readBody, readQuery, z } from "../../server/sdk.js";
+import { definePlugin, readBody, readQuery, upstream, z } from "../../server/sdk.js";
 import { createHapClient, type PairingData } from "./hap-client.js";
 import { ThermostatHistory } from "./history.js";
 import { createThermostatTools } from "./mcp-tools.js";
@@ -93,9 +93,10 @@ export default definePlugin({
       tools: createThermostatTools(thermostat),
       routes(app) {
         app.get("/status", (c) => c.json(thermostat.getStatus()));
-        app.post("/control", async (c) =>
-          c.json(await thermostat.control(await readBody(c, controlSchema))),
-        );
+        app.post("/control", async (c) => {
+          const request = await readBody(c, controlSchema);
+          return c.json(await upstream(() => thermostat.control(request)));
+        });
         app.get("/history", async (c) => {
           const { limit } = readQuery(c, historyQuerySchema);
           const history: ThermostatHistoryResponse = {

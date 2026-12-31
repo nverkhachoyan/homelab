@@ -1,4 +1,4 @@
-import { z } from "../../server/sdk.js";
+import { HttpError, z } from "../../server/sdk.js";
 import type {
   FrigateActivity,
   FrigateCameraSummary,
@@ -43,7 +43,7 @@ const eventSchema = z.object({
 
 function parseAnswer<Schema extends z.ZodType>(schema: Schema, answer: unknown): z.output<Schema> {
   const { success, data } = schema.safeParse(answer);
-  if (!success) throw new Error("Frigate sent an invalid answer");
+  if (!success) throw new HttpError(502, { message: "Frigate sent an invalid answer" });
   return data;
 }
 

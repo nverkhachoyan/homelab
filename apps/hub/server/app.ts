@@ -3,7 +3,6 @@ import path from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
@@ -17,7 +16,7 @@ import type { AuthStore } from "./db/auth-store.js";
 import type { PushTokenStore } from "./db/push-token-store.js";
 import { errorMessage } from "./errors.js";
 import type { EventBus, HubEvents } from "./events.js";
-import { errorResponse, readBody } from "./http.js";
+import { errorResponse, readBody, upstream } from "./http.js";
 import { createLogger } from "./logger.js";
 import { createActivityTools } from "./mcp/activity-tools.js";
 import { createMcpRoutes } from "./mcp/routes.js";
@@ -332,12 +331,7 @@ export function createApp({
         return c.json({ error: "forbidden" }, 403);
       }
       const request = await readBody(c, notifySchema);
-      try {
-        return c.json(await notifier.send({ ...request, mode, source: "http" }));
-      } catch (err) {
-        if (err instanceof HTTPException) throw err;
-        throw new HTTPException(502, { message: errorMessage(err) });
-      }
+      return c.json(await upstream(() => notifier.send({ ...request, mode, source: "http" })));
     });
   }
 
