@@ -1,0 +1,105 @@
+name: Validate infrastructure
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "kubernetes/**"
+      - "proxmox/**"
+      - "ansible/**"
+      - ".github/workflows/validate-infra.yml"
+  pull_request:
+    paths:
+      - "kubernetes/**"
+      - "proxmox/**"
+      - "ansible/**"
+      - ".github/workflows/validate-infra.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kubernetes:
+    runs-on: ubuntu-latest
+    env:
+      KUBECTL_VERSION: v1.34.13
+      KUBECTL_SHA256: b4bb494e9466a7a94bb851414548bc0d3e2f8da90757e6eccc3371e648648591
+      HELM_VERSION: v4.3.3
+      HELM_SHA256: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
+      KUBECONFORM_VERSION: v0.8.0
+      KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install kubectl, helm and kubeconform
+        run: |
+          bin="$RUNNER_TEMP/bin"
+          dl="$(mktemp -d)"
+          mkdir -p "$bin"
+          cd "$dl"
+
+          curl -fsSLo kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
+          curl -fsSLo helm.tar.gz "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          curl -fsSLo kubeconform.tar.gz "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          sha256sum --check <<EOF
+          ${KUBECTL_SHA256}  kubectl
+          ${HELM_SHA256}  helm.tar.gz
+          ${KUBECONFORM_SHA256}  kubeconform.tar.gz
+          EOF
+
+          install -m 0755 kubectl "$bin/kubectl"
+          tar -xzf helm.tar.gz -C "$bin" --strip-components=1 linux-amd64/helm
+          tar -xzf kubeconform.tar.gz -C "$bin" kubeconform
+          echo "$bin" >> "$GITHUB_PATH"
+
+      # validate.sh only warns when kubeconform is missing, so fail here instead.
+      - name: Check tools
+        run: |
+          command -v kubeconform
+          command -v shellcheck
+          kubectl version --client
+          helm version --short
+          kubeconform -v
+          shellcheck --version
+
+      - name: Validate manifests
+        run: kubernetes/scripts/validate.sh
+
+      - name: Lint shell scripts
+        run: shellcheck kubernetes/scripts/*.sh
+
+  proxmox:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: proxmox
+    steps:
+      - uses: actions/checkout@v5
+      - uses: opentofu/setup-opentofu@v2
+        with:
+          tofu_version: "1.13.11"
+          tofu_wrapper: false
+      - run: tofu fmt -check -recursive
+      # -backend=false keeps CI away from the S3 state.
+      - name: Init and validate without the backend
+        run: |
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          TF_DATA_DIR="$tmp" tofu init -backend=false -input=false
+          TF_DATA_DIR="$tmp" tofu validate
+
+  ansible:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        # ansible.cfg and inventory.yml are only picked up from here.
+        working-directory: ansible
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Check playbook syntax
+        run: |
+          for pb in site.yml backups.yml ble_bridge.yml frigate.yml gate_lock.yml matter.yml; do
+            uvx --python 3.13 --from ansible-core==2.22.1 ansible-playbook "$pb" --syntax-check
+          done
