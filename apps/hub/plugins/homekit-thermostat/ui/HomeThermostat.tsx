@@ -10,12 +10,12 @@ import {
 } from "../../../client/sdk";
 import { getStatus, PLUGIN_ID, REFRESH_MS } from "./api";
 import { describeMode } from "./describe";
-import { Stepper } from "./Stepper";
-import { useSetpoint } from "./useSetpoint";
+import { TargetStepper } from "./TargetStepper";
+import { useTarget } from "./useTarget";
 
 export function HomeThermostat() {
   const polled = usePolling(getStatus, REFRESH_MS, { topic: PLUGIN_ID });
-  const setpoint = useSetpoint(polled);
+  const setpoint = useTarget(polled);
   const canControl = useCanControl(PLUGIN_ID);
   const isConnected = useIsConnected();
   const { data } = polled;
@@ -37,7 +37,7 @@ export function HomeThermostat() {
     );
   }
   const value = currentTempF === null ? "—" : `${currentTempF}° inside`;
-  const { target, failed } = setpoint;
+  const { value: target, failed } = setpoint;
   if (mode === "off" || target === null) {
     return (
       <HomeCard {...card} value={value} detail={describeMode(data)}>
@@ -59,7 +59,7 @@ export function HomeThermostat() {
       detail={failed === null ? describeMode(data) : `Didn't change. Still set to ${targetTempF}°.`}
       detailColor={failed === null ? undefined : "err"}
     >
-      <Stepper setpoint={setpoint} disabled={!isConnected} />
+      <TargetStepper setpoint={setpoint} disabled={!isConnected} />
     </HomeCard>
   );
 }

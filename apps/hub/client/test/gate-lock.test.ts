@@ -6,6 +6,7 @@ import {
   type GateContext,
   needsCheck,
   pollInterval,
+  withSent,
 } from "../../plugins/gate-lock/ui/describe.ts";
 
 const NOW = Date.parse("2026-12-30T18:00:00Z");
@@ -101,6 +102,20 @@ test("people who may only look get the status without any buttons", () => {
     const view = describe(changes, { canControl: false });
     assert.deepEqual([view.check, view.canLock, view.canUnlock], [null, false, false]);
   }
+});
+
+test("an answer from before the command does not bring the old position back", () => {
+  const view = describe(withSent(locked, ["unlock"]));
+  assert.deepEqual([view.title, view.sending, view.canUnlock], ["Unlocking…", "unlock", false]);
+  assert.equal(withSent(locked, ["refresh", "lock"]).running, "lock");
+  assert.equal(withSent({ ...locked, running: "unlock" }, ["refresh"]).running, "unlock");
+  assert.equal(withSent(locked, ["refresh"]).running, "refresh");
+  assert.equal(withSent(locked, []).running, null);
+});
+
+test("people who may only look do not see a slider that moves by itself", () => {
+  const view = describe({ running: "unlock" }, { canControl: false });
+  assert.deepEqual([view.title, view.sending], ["Unlocking…", null]);
 });
 
 test("says who unlocked the gate, but only while that explains why it is open", () => {

@@ -15,7 +15,8 @@ function findIcon({ locked, tone }: GateView) {
 export function GatePanel({ gate }: { gate: Gate }) {
   const { status, view, failure, run } = gate;
   if (!status || !view) return null;
-  const isSending = status.running === "unlock" || status.running === "lock";
+  const isLocking = view.sending === "lock";
+  const isUnlocking = view.sending === "unlock";
   return (
     <View style={styles.panel}>
       <StatusLine
@@ -38,19 +39,20 @@ export function GatePanel({ gate }: { gate: Gate }) {
           {failure}
         </Text>
       )}
-      {(view.canLock || view.canUnlock || isSending) && (
+      {(view.canLock || view.canUnlock || view.sending) && (
         <View style={styles.actions}>
-          {isSending && view.busy && (
-            <Button disabled onPress={() => {}}>
-              Waiting for the gate
+          {(view.canLock || isLocking) && (
+            <Button icon={Lock} variant="primary" loading={isLocking} onPress={() => run("lock")}>
+              {isLocking ? "Locking…" : "Lock"}
             </Button>
           )}
-          {view.canLock && (
-            <Button icon={Lock} variant="primary" onPress={() => run("lock")}>
-              Lock
-            </Button>
+          {(view.canUnlock || isUnlocking) && (
+            <SlideToUnlock
+              name={status.name}
+              unlocking={isUnlocking}
+              onUnlock={() => run("unlock")}
+            />
           )}
-          {view.canUnlock && <SlideToUnlock name={status.name} onUnlock={() => run("unlock")} />}
         </View>
       )}
     </View>

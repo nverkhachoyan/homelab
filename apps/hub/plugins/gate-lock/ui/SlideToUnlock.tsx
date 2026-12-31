@@ -1,5 +1,5 @@
 import { ChevronRight, LockOpen } from "lucide-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Animated,
   type GestureResponderEvent,
@@ -20,11 +20,13 @@ const CONFIRM_TIMEOUT_MS = 10_000;
 
 interface SlideToUnlockProps {
   name: string;
+  /** Keeps the handle at the end until the lock has answered. */
+  unlocking: boolean;
   onUnlock(): void;
 }
 
 /** Takes a deliberate drag across the whole track. A tap does nothing. */
-export function SlideToUnlock({ name, onUnlock }: SlideToUnlockProps) {
+export function SlideToUnlock({ name, unlocking, onUnlock }: SlideToUnlockProps) {
   const [confirming, setConfirming] = useState(false);
 
   // An open question must not turn a later stray tap into an unlock.
@@ -34,8 +36,15 @@ export function SlideToUnlock({ name, onUnlock }: SlideToUnlockProps) {
     return () => clearTimeout(timer);
   }, [confirming]);
 
-  if (!confirming) {
-    return <Slider name={name} onUnlock={onUnlock} onAskToConfirm={() => setConfirming(true)} />;
+  if (!confirming || unlocking) {
+    return (
+      <Slider
+        name={name}
+        unlocking={unlocking}
+        onUnlock={onUnlock}
+        onAskToConfirm={() => setConfirming(true)}
+      />
+    );
   }
   return (
     <View role="alert" style={styles.confirm}>
@@ -61,7 +70,7 @@ interface SliderProps extends SlideToUnlockProps {
   onAskToConfirm(): void;
 }
 
-function Slider({ name, onUnlock, onAskToConfirm }: SliderProps) {
+function Slider({ name, unlocking, onUnlock, onAskToConfirm }: SliderProps) {
   const { colors } = useTheme();
   const offset = useRef(new Animated.Value(0)).current;
   const width = useRef(0);
@@ -75,14 +84,21 @@ function Slider({ name, onUnlock, onAskToConfirm }: SliderProps) {
     offset.setValue(next * range());
   };
   const range = () => Math.max(width.current - THUMB - 2 * PADDING, 1);
-  const goBack = () => {
-    progress.current = 0;
-    Animated.spring(offset, {
-      toValue: 0,
-      bounciness: 0,
-      useNativeDriver: Platform.OS !== "web",
-    }).start();
-  };
+  const slideTo = useCallback(
+    (end: 0 | 1) => {
+      progress.current = end;
+      Animated.spring(offset, {
+        toValue: end * Math.max(width.current - THUMB - 2 * PADDING, 1),
+        bounciness: 0,
+        useNativeDriver: Platform.OS !== "web",
+      }).start();
+    },
+    [offset],
+  );
+  const goBack = () => slideTo(0);
+  // Also goes back when the unlock did not work, or along when somebody else unlocks.
+  useEffect(() => slideTo(unlocking ? 1 : 0), [unlocking, slideTo]);
+
   const drag = ({ nativeEvent }: GestureResponderEvent) => {
     if (spoiled.current) return;
     // The position may be that of another finger, which has not come along the track.
@@ -94,27 +110,34 @@ function Slider({ name, onUnlock, onAskToConfirm }: SliderProps) {
     moveTo(Math.min(Math.max((nativeEvent.pageX - start.current.x) / range(), 0), 1));
   };
 
+  const ask = () => {
+    if (!unlocking) onAskToConfirm();
+  };
+
   return (
     <View
       accessible
       role="button"
-      aria-label={`Unlock the ${name.toLowerCase()}`}
-      accessibilityHint="Asks you to confirm"
+      aria-label={`${unlocking ? "Unlocking" : "Unlock"} the ${name.toLowerCase()}`}
+      aria-busy={unlocking}
+      aria-disabled={unlocking}
+      accessibilityHint={unlocking ? undefined : "Asks you to confirm"}
       accessibilityActions={[{ name: "activate" }]}
-      onAccessibilityAction={onAskToConfirm}
+      onAccessibilityAction={ask}
       // VoiceOver only sends this one for a double tap.
-      onAccessibilityTap={onAskToConfirm}
-      {...webProps(onAskToConfirm)}
+      onAccessibilityTap={ask}
+      {...webProps(ask)}
       onLayout={({ nativeEvent }) => {
         width.current = nativeEvent.layout.width;
+        if (unlocking) offset.setValue(range());
       }}
       style={[styles.track, { backgroundColor: colors.surface2 }]}
     >
-      <View style={styles.label}>
+      <View style={[styles.label, unlocking && styles.unlockingLabel]}>
         <Text color="textSecondary" size={13.5} weight="600" maxFontSizeMultiplier={1.4}>
-          Slide to unlock
+          {unlocking ? "Unlocking…" : "Slide to unlock"}
         </Text>
-        <Icon icon={ChevronRight} size={12} color={colors.muted} />
+        {!unlocking && <Icon icon={ChevronRight} size={12} color={colors.muted} />}
       </View>
       {/* The inner view gives way to scrolling. The outer one takes over once the finger moves
           sideways, and then keeps the page still. */}
@@ -125,7 +148,7 @@ function Slider({ name, onUnlock, onAskToConfirm }: SliderProps) {
         }}
         onMoveShouldSetResponder={({ nativeEvent }) => {
           const dx = Math.abs(nativeEvent.pageX - start.current.x);
-          return dx > DRAG_SLOP && dx > Math.abs(nativeEvent.pageY - start.current.y);
+          return !unlocking && dx > DRAG_SLOP && dx > Math.abs(nativeEvent.pageY - start.current.y);
         }}
         onResponderGrant={() => {
           spoiled.current = false;
@@ -134,8 +157,10 @@ function Slider({ name, onUnlock, onAskToConfirm }: SliderProps) {
         onResponderStart={drag}
         onResponderMove={drag}
         onResponderRelease={() => {
-          if (!spoiled.current && progress.current >= FAR_ENOUGH) onUnlock();
-          goBack();
+          if (!spoiled.current && progress.current >= FAR_ENOUGH) {
+            moveTo(1);
+            onUnlock();
+          } else goBack();
         }}
         onResponderTerminationRequest={() => false}
         onResponderTerminate={goBack}
@@ -188,6 +213,7 @@ const styles = StyleSheet.create({
     gap: 6,
     pointerEvents: "none",
   },
+  unlockingLabel: { left: PADDING, right: THUMB + PADDING },
   thumb: { width: THUMB, height: THUMB, borderRadius: THUMB / 2 },
   grip: { flex: 1, alignItems: "center", justifyContent: "center" },
   confirm: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: HEIGHT },

@@ -10,6 +10,9 @@ import { StyleSheet, View } from "react-native";
 import { metrics, Text, useTheme } from "../../../client/sdk";
 import { DragSlider, type SliderProps } from "./DragSlider";
 
+/** The last value of a drag may arrive just after its end. */
+const LATE_MS = 300;
+
 function SystemSlider({
   label,
   labelWidth,
@@ -19,17 +22,26 @@ function SystemSlider({
   value,
   disabled: isDisabled,
   format,
+  hideValue = false,
+  onPreview,
   onCommit,
 }: SliderProps) {
   const { colors } = useTheme();
   const [draft, setDraft] = useState<number | null>(null);
   const pending = useRef<number | null>(null);
+  const isEditing = useRef(false);
+  const endedAt = useRef(0);
   const shown = draft ?? value;
 
+  const preview = (next: number | null) => {
+    pending.current = next;
+    setDraft(next);
+    onPreview?.(next);
+  };
   const commit = () => {
     const next = pending.current;
-    pending.current = null;
-    if (next !== null) void onCommit(next).finally(() => setDraft(null));
+    preview(null);
+    if (next !== null) onCommit(next);
   };
 
   return (
@@ -39,17 +51,20 @@ function SystemSlider({
       </Text>
       <Host style={styles.slider} ignoreSafeArea="all">
         <NativeSlider
-          value={shown ?? min}
+          value={Math.max(shown ?? min, min)}
           min={min}
           max={max}
           onValueChange={(next) => {
             const stepped = Math.round(next / step) * step;
             if (stepped === shown) return;
-            pending.current = stepped;
-            setDraft(stepped);
+            if (isEditing.current) preview(stepped);
+            else if (Date.now() - endedAt.current < LATE_MS) onCommit(stepped);
           }}
           onEditingChanged={(editing) => {
-            if (!editing) commit();
+            isEditing.current = editing;
+            if (editing) return;
+            endedAt.current = Date.now();
+            commit();
           }}
           modifiers={[
             tint(colors.accent),
@@ -59,9 +74,11 @@ function SystemSlider({
           ]}
         />
       </Host>
-      <Text size={13} style={styles.value}>
-        {format(shown)}
-      </Text>
+      {!hideValue && (
+        <Text size={13} style={styles.value}>
+          {format(shown)}
+        </Text>
+      )}
     </View>
   );
 }

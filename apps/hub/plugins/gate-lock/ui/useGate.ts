@@ -16,7 +16,7 @@ import {
 } from "../../../client/sdk";
 import type { LockAction, LockStatus } from "../types.js";
 import { getStatus, lock, PLUGIN_ID, refresh, unlock } from "./api";
-import { describeGate, type GateView, needsCheck, pollInterval } from "./describe";
+import { describeGate, type GateView, needsCheck, pollInterval, withSent } from "./describe";
 
 const COMMANDS = { lock, unlock, refresh };
 const TICK_MS = 5_000;
@@ -38,8 +38,9 @@ export function useGate(): Gate {
   const userName = useHub().user?.name;
   const active = useIsActive();
   const now = useNow(active, TICK_MS);
-  const { failure, run } = useCommands(polled, userName);
-  const { data: status, error } = polled;
+  const { sent, failure, run } = useCommands(polled, userName);
+  const { data, error } = polled;
+  const status = data && withSent(data, sent);
   const isConnected = useIsConnected();
 
   const wanted = pollInterval(status, now);
@@ -61,6 +62,8 @@ export function useGate(): Gate {
 
 function useCommands({ setData, refresh: reload }: Polled<LockStatus>, userName?: string) {
   const [failure, setFailure] = useState<string | null>(null);
+  /** The commands without an answer yet. */
+  const [sent, setSent] = useState<LockAction[]>([]);
 
   useEffect(() => {
     if (!failure) return;
@@ -71,7 +74,7 @@ function useCommands({ setData, refresh: reload }: Polled<LockStatus>, userName?
   const send = useCallback(
     async (action: LockAction) => {
       setFailure(null);
-      setData((status) => status && { ...status, running: action });
+      setSent((actions) => [...actions, action]);
       try {
         setData(await COMMANDS[action]());
         if (action !== "refresh") haptics.success();
@@ -92,13 +95,15 @@ function useCommands({ setData, refresh: reload }: Polled<LockStatus>, userName?
             ? errorMessage(err, "Nothing was sent to the lock")
             : "That may not have reached the hub",
         );
+      } finally {
+        setSent((actions) => actions.filter((_, index) => index !== actions.indexOf(action)));
       }
     },
     [setData, reload, userName],
   );
 
   const run = useCallback((action: LockAction) => void send(action), [send]);
-  return { failure, run };
+  return { sent, failure, run };
 }
 
 const isMoving = ({ running }: LockStatus) => running === "lock" || running === "unlock";
