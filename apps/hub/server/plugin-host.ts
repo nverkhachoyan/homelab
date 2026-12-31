@@ -4,14 +4,15 @@ import { fileURLToPath } from "node:url";
 import { parseSettings } from "./config.js";
 import type { HubDb } from "./db/client.js";
 import { errorMessage } from "./errors.js";
-import type { EventBus } from "./events.js";
+import type { EventBus, EventListener, HubEvents } from "./events.js";
 import { createLogger, type Logger } from "./logger.js";
-import type { MqttClient } from "./mqtt.js";
+import type { MessageHandler, MqttClient } from "./mqtt.js";
 import type { Plugin, PluginContext, PluginParts } from "./plugin.js";
 import type { Store } from "./store.js";
 import type { ActivityInput, MobilePushRequest, NotifyRequest, NotifyResponse } from "./types.js";
 
 const PLUGINS_DIR = fileURLToPath(new URL("../plugins", import.meta.url));
+const STOP_TASKS_TIMEOUT_MS = 5_000;
 
 export interface HostServices {
   events: EventBus;
@@ -26,6 +27,7 @@ export interface HostServices {
 interface Task {
   intervalMs: number;
   run(): Promise<void>;
+  waitForCurrent(): Promise<void>;
 }
 
 export interface LoadedPlugin {
@@ -46,19 +48,27 @@ async function importPlugin(id: string): Promise<Plugin> {
 }
 
 function createTask(intervalMs: number, task: () => unknown, log: Logger): Task {
-  let running = false;
+  let current: Promise<void> | undefined;
   return {
     intervalMs,
     async run() {
-      if (running) return;
-      running = true;
+      if (current) return;
+      const run = (async () => {
+        try {
+          await task();
+        } catch (err) {
+          log.error(`scheduled task failed: ${errorMessage(err)}`);
+        }
+      })();
+      current = run;
       try {
-        await task();
-      } catch (err) {
-        log.error(`scheduled task failed: ${errorMessage(err)}`);
+        await run;
       } finally {
-        running = false;
+        if (current === run) current = undefined;
       }
+    },
+    async waitForCurrent() {
+      await current;
     },
   };
 }
@@ -88,13 +98,30 @@ export class PluginHost {
     for (const { tasks } of this.plugins) {
       for (const task of tasks) {
         void task.run();
-        this.timers.push(setInterval(() => void task.run(), task.intervalMs));
+        const timer = setInterval(() => void task.run(), task.intervalMs);
+        timer.unref?.();
+        this.timers.push(timer);
       }
     }
   }
 
   async stop(): Promise<void> {
     for (const timer of this.timers.splice(0)) clearInterval(timer);
+    const inFlight = this.plugins.flatMap(({ tasks }) =>
+      tasks.map((task) => task.waitForCurrent()),
+    );
+    if (inFlight.length > 0) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        Promise.allSettled(inFlight),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, STOP_TASKS_TIMEOUT_MS);
+          timer.unref?.();
+        }),
+      ]).finally(() => {
+        if (timer) clearTimeout(timer);
+      });
+    }
     await Promise.allSettled(
       this.plugins.map(async ({ id, parts }) => {
         try {
@@ -109,13 +136,15 @@ export class PluginHost {
   private async loadPlugin(id: string, rawSettings: unknown): Promise<LoadedPlugin> {
     const log = createLogger(id);
     const tasks: Task[] = [];
+    const cleanups: Array<() => void> = [];
     try {
       const plugin = await this.load(id);
       const settings = parseSettings(plugin.settings, rawSettings);
-      const parts = await plugin.setup(this.createContext(id, settings, log, tasks));
+      const parts = await plugin.setup(this.createContext(id, settings, log, tasks, cleanups));
       log.info("loaded");
       return { id, parts, tasks };
     } catch (err) {
+      for (const cleanup of cleanups) cleanup();
       const error = errorMessage(err);
       log.error(`could not start: ${error}`);
       return { id, error, parts: {}, tasks: [] };
@@ -127,15 +156,36 @@ export class PluginHost {
     settings: Settings,
     log: Logger,
     tasks: Task[],
+    cleanups: Array<() => void>,
   ): PluginContext<Settings> {
     const { events, mqtt, store, db, notify, pushToEligible, recordActivity } = this.services;
+    const trackedEvents: EventBus = {
+      on: <Name extends keyof HubEvents>(name: Name, listener: EventListener<Name>) => {
+        events.on(name, listener);
+        cleanups.push(() => events.off(name, listener));
+      },
+      off: (name, listener) => events.off(name, listener),
+      emit: (name, event) => events.emit(name, event),
+    } as EventBus;
+    const trackedMqtt: MqttClient | null = mqtt
+      ? {
+          subscribe: (filter: string, handler: MessageHandler) => {
+            mqtt.subscribe(filter, handler);
+            cleanups.push(() => mqtt.unsubscribe?.(filter, handler));
+          },
+          unsubscribe: (filter: string, handler: MessageHandler) =>
+            mqtt.unsubscribe?.(filter, handler),
+          publish: (topic: string, payload: unknown) => mqtt.publish(topic, payload),
+        }
+      : null;
+
     return {
       settings,
       log,
-      events,
+      events: trackedEvents,
       get mqtt() {
-        if (!mqtt) throw new Error("This plugin needs the mqtt section in the hub's config");
-        return mqtt;
+        if (!trackedMqtt) throw new Error("This plugin needs the mqtt section in the hub's config");
+        return trackedMqtt;
       },
       store: (name) => store(`${id}-${name}`),
       db,
@@ -153,6 +203,7 @@ export class PluginHost {
         else this.earlyPushes.push(push);
       },
       recordActivity: (entry) => recordActivity?.(id, entry),
+      invalidate: () => events.emit("invalidate", { topic: id }),
     };
   }
 }

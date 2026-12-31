@@ -68,7 +68,7 @@ export class FrigateFeed {
 
   constructor(private readonly options: FrigateOptions) {
     const { mqtt, topicPrefix } = options;
-    mqtt.subscribe(`${topicPrefix}/events`, (message) => void this.handleEvent(message));
+    mqtt.subscribe(`${topicPrefix}/events`, (message) => this.handleEvent(message));
     mqtt.subscribe(`${topicPrefix}/+/+/snapshot`, (message) => this.handleSnapshot(message));
   }
 
