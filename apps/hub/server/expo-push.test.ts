@@ -235,17 +235,6 @@ test("each person's own choices decide what reaches their phone", async () => {
   assert.deepEqual(sentTo(), ["member"]);
 });
 
-test("admins cannot miss what somebody has to act on", async () => {
-  const phoneAlerts = new PhoneAlerts();
-  for (const user of ["user-admin", "user-member"]) {
-    phoneAlerts.update(user, { "frigate/people": false });
-  }
-  const { mobile, calls, sentTo } = setupRouting({ phoneAlerts });
-  await mobile.pushToEligible("frigate", push({ adminsAlways: true }));
-  assert.deepEqual(sentTo(), ["admin"]);
-  assert.equal("adminsAlways" in calls[0].messages[0], false);
-});
-
 test("admins choose separately whether to hear of urgent problems and of others", async () => {
   const phoneAlerts = new PhoneAlerts();
   phoneAlerts.update("user-admin", { [OTHER_PROBLEMS]: false });

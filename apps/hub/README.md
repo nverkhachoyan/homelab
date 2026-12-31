@@ -85,12 +85,11 @@ The app asks for permission after sign-in and registers its Expo push token with
 | Notification | Who can get it |
 |---|---|
 | Doorbell rings, and people seen by a camera | Users who may view `frigate` |
-| Gate unlocked | Users who may view `gate-lock` |
 | Power cut, or a low UPS battery | Admins |
 | Every other dashboard alert | Admins |
 
 Everyone gets all of these until they turn some off under Phone alerts in the account menu, which is
-`GET` and `PATCH /api/alert-settings`. The one exception: admins always hear that the gate may be unlocked.
+`GET` and `PATCH /api/alert-settings`. The gate lock sends nothing: what happens to it is only in the activity list.
 For silence at night, use the phone's own Focus or Do Not Disturb.
 
 They are sent through Expo's push service, alongside `push:`. Expo sees their text, camera names and
@@ -291,7 +290,7 @@ keeps those from being shown twice. Pass a function defined outside the componen
 ### What `setup` can return
 
 All of these are optional: `routes` (served under `/api/plugins/<id>/`), `alerts` (what is wrong, as text
-or as `{ message, urgent }`), `phoneAlerts` (what people can turn off), `pill` (a status on
+or as `{ message, urgent, quiet }`, where a `quiet` one is only kept in the activity list), `phoneAlerts` (what people can turn off), `pill` (a status on
 the System page, and in the header when it is a problem), `speaker`, `tools` (for AI agents, served at
 `/mcp`), `stop`, `readOnlyPosts` and `viewerPosts`. Requests other than `GET` need control of the plugin, except `POST`
 to a path that matches one of `readOnlyPosts`, such as `/^\/search$/`.

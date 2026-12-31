@@ -3,6 +3,8 @@ export interface HubAlert {
   message: string;
   /** Something that cannot wait, such as a power cut. */
   urgent?: boolean;
+  /** Only kept in the history. Nobody is told, and the dashboard does not warn about it. */
+  quiet?: boolean;
 }
 
 /** A kind of push that people can turn off. */
@@ -134,8 +136,6 @@ export interface MobilePushRequest {
   body: string;
   /** Delivered with high priority. */
   urgent?: boolean;
-  /** Admins get it whatever they chose. Only for what somebody has to act on. */
-  adminsAlways?: boolean;
   /** `url` is the app page that a tap opens. */
   data: { url: string } & Record<string, string>;
 }

@@ -35,5 +35,4 @@ export default {
   section: "devices",
   cards: [LockCard],
   home: { gate: HomeGate },
-  homeSays: () => true,
 } satisfies PluginUi;

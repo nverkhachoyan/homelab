@@ -87,31 +87,35 @@ async function setup({
   return { app, parts, post, receive, read, getStatus, sent, pushed, activity };
 }
 
-test("a member unlocks, and phones are told who it was", async () => {
+test("a member unlocks, and the history says who it was, but no phone does", async () => {
   const { post, sent, pushed, activity } = await setup({ user: MEMBER });
   assert.equal((await post("/unlock")).status, 200);
   assert.deepEqual(
     sent.map(({ action }) => action),
     ["unlock"],
   );
-  assert.equal(pushed[0].title, "Gate unlocked");
-  assert.equal(pushed[0].urgent, true);
   assert.match(activity[0].title, /unlocked by Max$/);
-  assert.match(pushed[0].body, /Max/);
-});
-
-test("API tokens, which have no user, cannot unlock", async () => {
-  const { post, sent, pushed } = await setup({ user: null });
-  assert.equal((await post("/unlock")).status, 403);
-  assert.equal(sent.length, 0);
   assert.equal(pushed.length, 0);
 });
 
-test("phones are told when the lock may have opened, but not when nothing was sent", async () => {
+test("API tokens, which have no user, cannot unlock", async () => {
+  const { post, sent, activity } = await setup({ user: null });
+  assert.equal((await post("/unlock")).status, 403);
+  assert.equal(sent.length, 0);
+  assert.equal(activity.length, 0);
+});
+
+test("the history says when the lock may have opened, but not when nothing was sent", async () => {
   for (const uncertain of [true, false]) {
-    const { post, pushed } = await setup({ answer: { ok: false, error: "no", uncertain } });
+    const { post, pushed, activity } = await setup({
+      answer: { ok: false, error: "no", uncertain },
+    });
     assert.equal((await post("/unlock")).status, 502);
-    assert.equal(pushed.length, uncertain ? 1 : 0);
+    assert.deepEqual(
+      activity.map(({ title }) => title),
+      uncertain ? ["Gate may be unlocked"] : [],
+    );
+    assert.equal(pushed.length, 0);
   }
 });
 
@@ -127,10 +131,12 @@ test("nothing is sent while the bridge is offline", async () => {
   receive("gate-lock/bridge", "offline");
   assert.equal((await post("/lock")).status, 502);
   assert.equal(sent.length, 0);
-  assert.equal(parts.alerts?.().length, 1);
+  assert.deepEqual(parts.alerts?.(), [
+    { message: "Gate: the Bluetooth bridge is offline.", quiet: true },
+  ]);
 });
 
-test("shows the last valid state and warns about the battery", async () => {
+test("shows the last valid state and quietly notes a low battery", async () => {
   const { app, receive, parts } = await setup();
   const state = { reachable: true, locked: true, batteryPercent: 20, checkedAt: "2026-12-28" };
   receive("gate-lock/state", JSON.stringify(state));
@@ -145,7 +151,7 @@ test("shows the last valid state and warns about the battery", async () => {
     unconfirmed: null,
     lastUnlock: null,
   });
-  assert.match(String(parts.alerts?.()[0]), /20%/);
+  assert.deepEqual(parts.alerts?.(), [{ message: "Gate: the battery is low (20%).", quiet: true }]);
 });
 
 test("AI agents get no access to the lock", async () => {
@@ -218,8 +224,8 @@ test("a restart in the middle of an unlock does not make the hub forget it", asy
 
   const restarted = await setup({ store: createMemoryStore(structuredClone(store.read())) });
   assert.equal(restarted.sent.length, 0);
-  assert.match(restarted.pushed[0].title, /may be unlocked/);
-  assert.equal(restarted.pushed[0].adminsAlways, true);
+  assert.match(restarted.activity[0].title, /may be unlocked/);
+  assert.equal(restarted.pushed.length, 0);
   // The lock may still act on the command for a while after this reading.
   restarted.read({ locked: true, checkedAt: new Date(Date.now() + 5_000).toISOString() });
   const { locked, unconfirmed } = await restarted.getStatus();
@@ -229,5 +235,5 @@ test("a restart in the middle of an unlock does not make the hub forget it", asy
 
   receive("gate-lock/result", JSON.stringify({ id: sent[0].id, ok: true }));
   await unlocking;
-  assert.deepEqual((await setup({ store })).pushed, []);
+  assert.deepEqual((await setup({ store })).activity, []);
 });

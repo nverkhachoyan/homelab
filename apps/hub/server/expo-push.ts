@@ -27,7 +27,7 @@ const ticketsSchema = z.object({
 const receiptsSchema = z.object({ data: z.record(z.string(), resultSchema) });
 
 type PushResult = z.infer<typeof resultSchema>;
-export type PushContent = Omit<MobilePushRequest, "alert" | "adminsAlways">;
+export type PushContent = Omit<MobilePushRequest, "alert">;
 type Target = Pick<PushRecipient, "token" | "platform">;
 
 export interface ExpoPushOptions {
@@ -171,14 +171,15 @@ export class MobilePush {
 
   async pushToEligible(pluginId: string, request: MobilePushRequest): Promise<void> {
     const { sink, permissions, phoneAlerts } = this.options;
-    const { adminsAlways, alert, ...message } = request;
+    const { alert, ...message } = request;
     await sink.send(
       { ...message, data: { ...message.data, plugin: pluginId } },
       ({ userId, role }) => {
         const principal = { user: { id: userId, name: "", role }, scopes: scopesForRole(role) };
-        if (!permissions.canAccessPlugin(principal, pluginId, "read")) return false;
-        if (adminsAlways && role === "admin") return true;
-        return phoneAlerts.isWanted(userId, phoneAlertId(pluginId, alert));
+        return (
+          permissions.canAccessPlugin(principal, pluginId, "read") &&
+          phoneAlerts.isWanted(userId, phoneAlertId(pluginId, alert))
+        );
       },
     );
   }

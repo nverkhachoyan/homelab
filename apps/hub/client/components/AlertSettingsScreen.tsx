@@ -78,9 +78,6 @@ export function AlertSettingsScreen() {
       {problems.length > 0 && (
         <Card icon={TriangleAlert} title="Home problems">
           {renderAlerts(problems)}
-          <Text color="muted" size={12.5}>
-            You always hear it if the gate may be unlocked.
-          </Text>
         </Card>
       )}
     </ScrollView>

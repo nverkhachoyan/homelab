@@ -218,8 +218,8 @@ export function createApp({
     );
     const visibleIds = new Set(visiblePlugins.map(({ id }) => id));
     const allAlerts = collectHubAlerts(host, canSystem ? systemAlerts : undefined);
-    const visibleAlerts = allAlerts.filter(({ plugin }) =>
-      plugin === "system" ? canSystem : visibleIds.has(plugin),
+    const visibleAlerts = allAlerts.filter(
+      ({ plugin, quiet }) => !quiet && (plugin === "system" ? canSystem : visibleIds.has(plugin)),
     );
     const status: HubStatus = {
       title,
