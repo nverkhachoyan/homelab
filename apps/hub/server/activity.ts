@@ -1,4 +1,6 @@
-import type { SqlExecutor } from "./db/client.js";
+import { and, desc, eq, ilike, or, type SQL } from "drizzle-orm";
+import type { HubDb } from "./db/client.js";
+import { activityEvents } from "./db/schema.js";
 import { errorMessage } from "./errors.js";
 import { createLogger } from "./logger.js";
 import type { Store } from "./store.js";
@@ -19,7 +21,7 @@ const TONES = new Set<Tone>(["ok", "warn", "err", "muted"]);
 
 export interface ActivityLogOptions {
   store?: Store<ActivityEntry[]>;
-  db?: SqlExecutor;
+  db?: HubDb;
   onChange?: () => void;
   now?: () => number;
 }
@@ -31,23 +33,13 @@ export interface ActivityListOptions {
   q?: string;
 }
 
-interface ActivityRow {
-  id: string;
-  occurred_at: Date | string;
-  source: string;
-  category: ActivityCategory;
-  title: string;
-  detail: string | null;
-  tone: Tone;
-}
-
-function rowToEntry(row: ActivityRow): ActivityEntry {
+function rowToEntry(row: typeof activityEvents.$inferSelect): ActivityEntry {
   return {
     id: row.id,
     timestamp:
-      row.occurred_at instanceof Date
-        ? row.occurred_at.toISOString()
-        : new Date(row.occurred_at).toISOString(),
+      row.occurredAt instanceof Date
+        ? row.occurredAt.toISOString()
+        : new Date(row.occurredAt).toISOString(),
     source: row.source,
     category: row.category,
     title: row.title,
@@ -93,7 +85,7 @@ export function notificationToActivity(entry: NotificationLogEntry): Omit<Activi
 export class ActivityLog {
   private entries: ActivityEntry[] = [];
   private readonly store?: Store<ActivityEntry[]>;
-  private readonly db?: SqlExecutor;
+  private readonly db?: HubDb;
   private readonly onChange?: () => void;
   private readonly now: () => number;
   private writeChain: Promise<void> = Promise.resolve();
@@ -114,16 +106,12 @@ export class ActivityLog {
   /** Preloads the latest entries from Postgres into the in-memory cache. */
   async load(): Promise<void> {
     if (!this.db) return;
-    const res = await this.db.query<ActivityRow>(
-      `
-      SELECT id, occurred_at, source, category, title, detail, tone
-      FROM activity_events
-      ORDER BY occurred_at DESC
-      LIMIT $1
-      `,
-      [MAX_MEMORY_ENTRIES],
-    );
-    this.entries = res.rows.map(rowToEntry);
+    const rows = await this.db
+      .select()
+      .from(activityEvents)
+      .orderBy(desc(activityEvents.occurredAt))
+      .limit(MAX_MEMORY_ENTRIES);
+    this.entries = rows.map(rowToEntry);
   }
 
   /** Seeds an empty activity log with persisted notifications so the feed starts populated. */
@@ -189,38 +177,31 @@ export class ActivityLog {
     if (!this.db) return this.list(options);
     await this.flush();
     const limit = Math.max(1, Math.min(MAX_DB_QUERY_LIMIT, options.limit ?? 100));
-    const conditions: string[] = [];
-    const params: unknown[] = [];
+    const conditions: SQL[] = [];
 
     if (options.category) {
-      params.push(options.category);
-      conditions.push(`category = $${params.length}`);
+      conditions.push(eq(activityEvents.category, options.category));
     }
     if (options.source) {
-      params.push(options.source);
-      conditions.push(`source = $${params.length}`);
+      conditions.push(eq(activityEvents.source, options.source));
     }
     const q = options.q?.trim();
     if (q) {
-      params.push(`%${q}%`);
-      conditions.push(
-        `(title ILIKE $${params.length} OR COALESCE(detail, '') ILIKE $${params.length})`,
+      const pattern = `%${q}%`;
+      const searchCond = or(
+        ilike(activityEvents.title, pattern),
+        ilike(activityEvents.detail, pattern),
       );
+      if (searchCond) conditions.push(searchCond);
     }
 
-    params.push(limit);
-    const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
-    const res = await this.db.query<ActivityRow>(
-      `
-      SELECT id, occurred_at, source, category, title, detail, tone
-      FROM activity_events
-      ${where}
-      ORDER BY occurred_at DESC
-      LIMIT $${params.length}
-      `,
-      params,
-    );
-    return res.rows.map(rowToEntry);
+    const rows = await this.db
+      .select()
+      .from(activityEvents)
+      .where(conditions.length > 0 ? and(...conditions) : undefined)
+      .orderBy(desc(activityEvents.occurredAt))
+      .limit(limit);
+    return rows.map(rowToEntry);
   }
 
   async flush(): Promise<void> {
@@ -232,22 +213,18 @@ export class ActivityLog {
     if (!db) return;
     this.writeChain = this.writeChain
       .then(async () => {
-        await db.query(
-          `
-          INSERT INTO activity_events (id, occurred_at, source, category, title, detail, tone)
-          VALUES ($1, $2, $3, $4, $5, $6, $7)
-          ON CONFLICT (id) DO NOTHING
-          `,
-          [
-            entry.id,
-            entry.timestamp,
-            entry.source,
-            entry.category,
-            entry.title,
-            entry.detail ?? null,
-            entry.tone,
-          ],
-        );
+        await db
+          .insert(activityEvents)
+          .values({
+            id: entry.id,
+            occurredAt: new Date(entry.timestamp),
+            source: entry.source,
+            category: entry.category,
+            title: entry.title,
+            detail: entry.detail ?? null,
+            tone: entry.tone,
+          })
+          .onConflictDoNothing({ target: activityEvents.id });
       })
       .catch((err) => {
         log.warn(`could not persist activity entry: ${errorMessage(err)}`);

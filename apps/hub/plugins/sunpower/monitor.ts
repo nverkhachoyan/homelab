@@ -1,10 +1,15 @@
 import {
+  asc,
   errorMessage,
   getLocalJson,
+  gte,
   HttpStatusError,
+  type HubDb,
   type Logger,
-  type SqlExecutor,
   type Store,
+  solarDays,
+  solarSamples,
+  sql,
 } from "../../server/sdk.js";
 import {
   type EnphaseReading,
@@ -125,7 +130,7 @@ export class SolarMonitor {
     private readonly settings: SolarSettings,
     private readonly store: Store<SolarHistory>,
     private readonly log: Logger,
-    private readonly db?: SqlExecutor,
+    private readonly db?: HubDb,
   ) {
     this.history = db ? { days: [], samples: [] } : (store.read() ?? { days: [], samples: [] });
   }
@@ -133,22 +138,16 @@ export class SolarMonitor {
   /** Preloads daily totals and recent 5-minute samples from Postgres. */
   async load(): Promise<void> {
     if (!this.db) return;
-    const daysRes = await this.db.query<{
-      series: "sunpower" | "enphase" | "consumption";
-      day: string;
-      start_kwh: number;
-      end_kwh: number;
-      complete: boolean;
-    }>("SELECT series, day, start_kwh, end_kwh, complete FROM solar_days ORDER BY day ASC");
+    const daysRows = await this.db.select().from(solarDays).orderBy(asc(solarDays.day));
 
     const days: SolarHistory["days"] = [];
     const enphaseDays: SolarHistory["days"] = [];
     const consumptionDays: SolarHistory["days"] = [];
-    for (const row of daysRes.rows) {
+    for (const row of daysRows) {
       const entry = {
         date: row.day,
-        startKwh: row.start_kwh,
-        endKwh: row.end_kwh,
+        startKwh: row.startKwh,
+        endKwh: row.endKwh,
         complete: row.complete,
       };
       if (row.series === "sunpower") days.push(entry);
@@ -156,36 +155,27 @@ export class SolarMonitor {
       else if (row.series === "consumption") consumptionDays.push(entry);
     }
 
-    const samplesRes = await this.db.query<{
-      sampled_at: Date | string;
-      production_kw: number | null;
-      production_kwh: number | null;
-      house_meter_kw: number | null;
-      house_meter_kwh: number | null;
-      consumption_kw: number | null;
-    }>(
-      `
-      SELECT sampled_at, production_kw, production_kwh, house_meter_kw, house_meter_kwh, consumption_kw
-      FROM solar_samples
-      WHERE sampled_at >= now() - INTERVAL '3 days'
-      ORDER BY sampled_at ASC
-      `,
-    );
+    const cutoff = new Date(Date.now() - 3 * 24 * 60 * 60_000);
+    const samplesRows = await this.db
+      .select()
+      .from(solarSamples)
+      .where(gte(solarSamples.sampledAt, cutoff))
+      .orderBy(asc(solarSamples.sampledAt));
 
     this.history = {
       days,
       ...(enphaseDays.length > 0 ? { enphaseDays } : {}),
       ...(consumptionDays.length > 0 ? { consumptionDays } : {}),
-      samples: samplesRes.rows.map((row) => ({
+      samples: samplesRows.map((row) => ({
         at:
-          row.sampled_at instanceof Date
-            ? row.sampled_at.toISOString()
-            : new Date(row.sampled_at).toISOString(),
-        productionKw: row.production_kw,
-        productionKwh: row.production_kwh,
-        houseMeterKw: row.house_meter_kw,
-        houseMeterKwh: row.house_meter_kwh,
-        consumptionKw: row.consumption_kw,
+          row.sampledAt instanceof Date
+            ? row.sampledAt.toISOString()
+            : new Date(row.sampledAt).toISOString(),
+        productionKw: row.productionKw,
+        productionKwh: row.productionKwh,
+        houseMeterKw: row.houseMeterKw,
+        houseMeterKwh: row.houseMeterKwh,
+        consumptionKw: row.consumptionKw,
       })),
     };
   }
@@ -451,39 +441,44 @@ export class SolarMonitor {
       this.writeChain = this.writeChain
         .then(async () => {
           for (const [series, row] of dayUpdates) {
-            await db.query(
-              `
-              INSERT INTO solar_days (series, day, start_kwh, end_kwh, complete)
-              VALUES ($1, $2, $3, $4, $5)
-              ON CONFLICT (series, day) DO UPDATE SET
-                start_kwh = EXCLUDED.start_kwh,
-                end_kwh = EXCLUDED.end_kwh,
-                complete = EXCLUDED.complete
-              `,
-              [series, row.date, row.startKwh, row.endKwh, row.complete],
-            );
+            await db
+              .insert(solarDays)
+              .values({
+                series,
+                day: row.date,
+                startKwh: row.startKwh,
+                endKwh: row.endKwh,
+                complete: row.complete,
+              })
+              .onConflictDoUpdate({
+                target: [solarDays.series, solarDays.day],
+                set: {
+                  startKwh: sql`excluded.start_kwh`,
+                  endKwh: sql`excluded.end_kwh`,
+                  complete: sql`excluded.complete`,
+                },
+              });
           }
-          await db.query(
-            `
-            INSERT INTO solar_samples
-              (sampled_at, production_kw, production_kwh, house_meter_kw, house_meter_kwh, consumption_kw)
-            VALUES ($1, $2, $3, $4, $5, $6)
-            ON CONFLICT (sampled_at) DO UPDATE SET
-              production_kw = EXCLUDED.production_kw,
-              production_kwh = EXCLUDED.production_kwh,
-              house_meter_kw = EXCLUDED.house_meter_kw,
-              house_meter_kwh = EXCLUDED.house_meter_kwh,
-              consumption_kw = EXCLUDED.consumption_kw
-            `,
-            [
-              sample.at,
-              sample.productionKw,
-              sample.productionKwh,
-              sample.houseMeterKw,
-              sample.houseMeterKwh,
-              sample.consumptionKw,
-            ],
-          );
+          await db
+            .insert(solarSamples)
+            .values({
+              sampledAt: new Date(sample.at),
+              productionKw: sample.productionKw,
+              productionKwh: sample.productionKwh,
+              houseMeterKw: sample.houseMeterKw,
+              houseMeterKwh: sample.houseMeterKwh,
+              consumptionKw: sample.consumptionKw,
+            })
+            .onConflictDoUpdate({
+              target: solarSamples.sampledAt,
+              set: {
+                productionKw: sql`excluded.production_kw`,
+                productionKwh: sql`excluded.production_kwh`,
+                houseMeterKw: sql`excluded.house_meter_kw`,
+                houseMeterKwh: sql`excluded.house_meter_kwh`,
+                consumptionKw: sql`excluded.consumption_kw`,
+              },
+            });
         })
         .catch((err) => {
           this.log.warn(`could not persist solar history: ${errorMessage(err)}`);

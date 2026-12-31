@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { checkCookieCsrf, createAuthenticator, hasScope, SESSION_COOKIE_NAME } from "./auth.js";
-import { MemoryAuthStore } from "./db/auth-store.js";
+import { PostgresAuthStore } from "./db/auth-store.js";
+import { openTestDb } from "./db/test-db.js";
 
 const apiToken = "secret-token";
 const cloudflareAccess = { teamDomain: "team.example.com", audience: "hub-audience" };
@@ -231,7 +232,8 @@ test("checks scopes with admin granting full access", () => {
 
 test("authenticates database cookie and bearer sessions and validates CSRF origins", async (t) => {
   setEnv(t);
-  const store = new MemoryAuthStore();
+  const { db } = await openTestDb(t);
+  const store = new PostgresAuthStore(db);
   const member = await store.upsertUserFromOidc({
     sub: "sub-member",
     email: "family@example.com",

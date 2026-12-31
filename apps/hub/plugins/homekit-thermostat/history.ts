@@ -1,8 +1,14 @@
-import { errorMessage, type Logger, type SqlExecutor, type Store } from "../../server/sdk.js";
+import {
+  desc,
+  errorMessage,
+  type HubDb,
+  type Logger,
+  type Store,
+  thermostatEvents,
+} from "../../server/sdk.js";
 import type {
   HvacAction,
   HvacMode,
-  ThermostatChangeSource,
   ThermostatControlRequest,
   ThermostatEvent,
   ThermostatStatus,
@@ -21,27 +27,17 @@ export interface HubRequest extends ThermostatControlRequest {
   sentAtMs: number;
 }
 
-interface ThermostatEventRow {
-  occurred_at: Date | string;
-  kind: ThermostatEvent["kind"];
-  from_value: string;
-  to_value: string;
-  source: ThermostatChangeSource | null;
-  current_temp_f: number | null;
-  ran_seconds: number | null;
-}
-
-function rowToEvent(row: ThermostatEventRow): ThermostatEvent {
+function rowToEvent(row: typeof thermostatEvents.$inferSelect): ThermostatEvent {
   const at =
-    row.occurred_at instanceof Date
-      ? row.occurred_at.toISOString()
-      : new Date(row.occurred_at).toISOString();
+    row.occurredAt instanceof Date
+      ? row.occurredAt.toISOString()
+      : new Date(row.occurredAt).toISOString();
   if (row.kind === "mode") {
     return {
       at,
       kind: "mode",
-      from: row.from_value as HvacMode,
-      to: row.to_value as HvacMode,
+      from: row.fromValue as HvacMode,
+      to: row.toValue as HvacMode,
       source: row.source ?? "external",
     };
   }
@@ -49,18 +45,18 @@ function rowToEvent(row: ThermostatEventRow): ThermostatEvent {
     return {
       at,
       kind: "target",
-      from: Number(row.from_value),
-      to: Number(row.to_value),
+      from: Number(row.fromValue),
+      to: Number(row.toValue),
       source: row.source ?? "external",
     };
   }
   return {
     at,
     kind: "action",
-    from: row.from_value as HvacAction,
-    to: row.to_value as HvacAction,
-    currentTempF: row.current_temp_f,
-    ranSeconds: row.ran_seconds,
+    from: row.fromValue as HvacAction,
+    to: row.toValue as HvacAction,
+    currentTempF: row.currentTempF,
+    ranSeconds: row.ranSeconds,
   };
 }
 
@@ -142,7 +138,7 @@ export class ThermostatHistory {
     private readonly store: Store<ThermostatEvent[]>,
     private readonly log: Logger,
     private readonly onEvent?: (event: ThermostatEvent) => void,
-    private readonly db?: SqlExecutor,
+    private readonly db?: HubDb,
   ) {
     this.events = db ? [] : (store.read() ?? []);
   }
@@ -150,16 +146,12 @@ export class ThermostatHistory {
   /** Preloads the latest events from Postgres (chronological order in memory). */
   async load(): Promise<void> {
     if (!this.db) return;
-    const res = await this.db.query<ThermostatEventRow>(
-      `
-      SELECT occurred_at, kind, from_value, to_value, source, current_temp_f, ran_seconds
-      FROM thermostat_events
-      ORDER BY occurred_at DESC
-      LIMIT $1
-      `,
-      [MAX_MEMORY_EVENTS],
-    );
-    this.events = res.rows.map(rowToEvent).reverse();
+    const rows = await this.db
+      .select()
+      .from(thermostatEvents)
+      .orderBy(desc(thermostatEvents.occurredAt))
+      .limit(MAX_MEMORY_EVENTS);
+    this.events = rows.map(rowToEvent).reverse();
   }
 
   list(limit: number): ThermostatEvent[] {
@@ -170,16 +162,12 @@ export class ThermostatHistory {
     if (!this.db) return this.list(limit);
     await this.flush();
     const clamped = Math.max(1, Math.min(MAX_DB_QUERY_LIMIT, limit));
-    const res = await this.db.query<ThermostatEventRow>(
-      `
-      SELECT occurred_at, kind, from_value, to_value, source, current_temp_f, ran_seconds
-      FROM thermostat_events
-      ORDER BY occurred_at DESC
-      LIMIT $1
-      `,
-      [clamped],
-    );
-    return res.rows.map(rowToEvent);
+    const rows = await this.db
+      .select()
+      .from(thermostatEvents)
+      .orderBy(desc(thermostatEvents.occurredAt))
+      .limit(clamped);
+    return rows.map(rowToEvent);
   }
 
   async flush(): Promise<void> {
@@ -204,23 +192,25 @@ export class ThermostatHistory {
       this.writeChain = this.writeChain
         .then(async () => {
           for (const event of added) {
-            await db.query(
-              `
-              INSERT INTO thermostat_events
-                (occurred_at, kind, from_value, to_value, source, current_temp_f, ran_seconds)
-              VALUES ($1, $2, $3, $4, $5, $6, $7)
-              ON CONFLICT (occurred_at, kind, from_value, to_value) DO NOTHING
-              `,
-              [
-                event.at,
-                event.kind,
-                String(event.from),
-                String(event.to),
-                event.kind === "action" ? null : event.source,
-                event.kind === "action" ? event.currentTempF : null,
-                event.kind === "action" ? event.ranSeconds : null,
-              ],
-            );
+            await db
+              .insert(thermostatEvents)
+              .values({
+                occurredAt: new Date(event.at),
+                kind: event.kind,
+                fromValue: String(event.from),
+                toValue: String(event.to),
+                source: event.kind === "action" ? null : event.source,
+                currentTempF: event.kind === "action" ? event.currentTempF : null,
+                ranSeconds: event.kind === "action" ? event.ranSeconds : null,
+              })
+              .onConflictDoNothing({
+                target: [
+                  thermostatEvents.occurredAt,
+                  thermostatEvents.kind,
+                  thermostatEvents.fromValue,
+                  thermostatEvents.toValue,
+                ],
+              });
           }
         })
         .catch((err) => {

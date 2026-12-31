@@ -7,7 +7,7 @@ import { collectHubAlerts, createApp } from "./app.js";
 import { createCertMonitor } from "./certs.js";
 import { loadConfig } from "./config.js";
 import { PostgresAuthStore } from "./db/auth-store.js";
-import { createDbPool, type DbPool } from "./db/client.js";
+import { createDbClient, type HubDbClient } from "./db/client.js";
 import { importLegacyJsonData } from "./db/import-legacy.js";
 import { PostgresKvStore } from "./db/kv-store.js";
 import { runMigrations } from "./db/migrations.js";
@@ -35,18 +35,18 @@ const POCKET_ID_SYNC_INTERVAL_MS = 15 * 60_000;
 
 const { hub: config, plugins } = loadConfig(process.env.HUB_CONFIG ?? "hub.yaml");
 
-let db: DbPool | undefined;
+let dbClient: HubDbClient | undefined;
 let authStore: PostgresAuthStore | undefined;
 let kvStore: PostgresKvStore | undefined;
 let pruneTimer: ReturnType<typeof setInterval> | undefined;
 
 if (config.database) {
-  db = createDbPool(config.database.url);
-  await runMigrations(db);
-  await importLegacyJsonData(db, config.dataDir);
-  kvStore = new PostgresKvStore(db);
+  dbClient = createDbClient(config.database.url);
+  await runMigrations(dbClient.db);
+  await importLegacyJsonData(dbClient.db, config.dataDir);
+  kvStore = new PostgresKvStore(dbClient.db);
   await kvStore.preload();
-  authStore = new PostgresAuthStore(db);
+  authStore = new PostgresAuthStore(dbClient.db);
   await authStore.pruneExpired();
   pruneTimer = setInterval(() => {
     void authStore?.pruneExpired().catch((err) => {
@@ -55,6 +55,8 @@ if (config.database) {
   }, PRUNE_INTERVAL_MS);
   pruneTimer.unref?.();
 }
+
+const db = dbClient?.db;
 
 const openStore = <T>(name: string): Store<T> =>
   kvStore ? kvStore.forKey<T>(name) : createFileStore<T>(path.join(config.dataDir, `${name}.json`));
@@ -221,7 +223,7 @@ function shutdown(signal: string) {
     host.stop();
     mqtt?.stop();
     await Promise.allSettled([kvStore?.flush(), activity.flush(), notifier.flush()]);
-    await db?.close();
+    await dbClient?.close();
   };
   const forceExit = setTimeout(() => {
     console.error("[hub] forced exit after shutdown timeout");

@@ -3,11 +3,12 @@ import { once } from "node:events";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { text } from "node:stream/consumers";
-import { type TestContext, test } from "node:test";
+import { after, before, type TestContext, test } from "node:test";
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
 import { parseConfig } from "./config.js";
-import { MemoryAuthStore } from "./db/auth-store.js";
+import { PostgresAuthStore } from "./db/auth-store.js";
+import { createTestDb, type TestDbHandle } from "./db/test-db.js";
 import { EventBus } from "./events.js";
 import type { MqttClient, MqttMessage } from "./mqtt.js";
 import { Notifier } from "./notifier.js";
@@ -80,12 +81,22 @@ function json(res: ServerResponse, body: unknown, status = 200): void {
   res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(body));
 }
 
+let sharedDb: TestDbHandle;
+
+before(async () => {
+  sharedDb = await createTestDb();
+});
+
+after(async () => {
+  await sharedDb.close();
+});
+
 async function startHub(
   settings: Record<string, unknown> = {},
   pushToEligible?: HostServices["pushToEligible"],
 ) {
   const { hub: config } = parseConfig("apiToken: secret");
-  const authStore = new MemoryAuthStore();
+  const authStore = new PostgresAuthStore(sharedDb.db);
   const events = new EventBus();
   const notifier = new Notifier();
   const handlers: Array<(message: MqttMessage) => void> = [];

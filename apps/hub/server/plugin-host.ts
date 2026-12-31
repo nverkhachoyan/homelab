@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseSettings } from "./config.js";
-import type { SqlExecutor } from "./db/client.js";
+import type { HubDb } from "./db/client.js";
 import { errorMessage } from "./errors.js";
 import type { EventBus } from "./events.js";
 import { createLogger, type Logger } from "./logger.js";
@@ -17,7 +17,7 @@ export interface HostServices {
   events: EventBus;
   mqtt: MqttClient | null;
   store<T>(name: string): Store<T>;
-  db?: SqlExecutor;
+  db?: HubDb;
   notify(request: NotifyRequest & { source: string }): Promise<NotifyResponse>;
   pushToEligible?(pluginId: string, request: MobilePushRequest): Promise<void>;
   recordActivity?(source: string, entry: ActivityInput): void;

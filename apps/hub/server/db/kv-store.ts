@@ -1,7 +1,9 @@
+import { sql } from "drizzle-orm";
 import { errorMessage } from "../errors.js";
 import { createLogger } from "../logger.js";
 import type { Store } from "../store.js";
-import type { SqlExecutor } from "./client.js";
+import type { HubDb } from "./client.js";
+import { kvStore } from "./schema.js";
 
 const log = createLogger("kv-store");
 
@@ -13,14 +15,12 @@ export class PostgresKvStore {
   private readonly cache = new Map<string, unknown>();
   private readonly pending = new Map<string, Promise<void>>();
 
-  constructor(private readonly db: SqlExecutor) {}
+  constructor(private readonly db: HubDb) {}
 
   async preload(): Promise<void> {
-    const result = await this.db.query<{ key: string; value: unknown }>(
-      "SELECT key, value FROM kv_store",
-    );
+    const rows = await this.db.select({ key: kvStore.key, value: kvStore.value }).from(kvStore);
     this.cache.clear();
-    for (const row of result.rows) {
+    for (const row of rows) {
       this.cache.set(row.key, row.value);
     }
   }
@@ -34,20 +34,19 @@ export class PostgresKvStore {
       write: (value) => {
         const snapshot = structuredClone(value);
         this.cache.set(key, snapshot);
-        const serialized = JSON.stringify(snapshot);
         const prev = this.pending.get(key) ?? Promise.resolve();
         const next = prev
           .then(async () => {
-            await this.db.query(
-              `
-              INSERT INTO kv_store (key, value, updated_at)
-              VALUES ($1, $2::jsonb, now())
-              ON CONFLICT (key) DO UPDATE SET
-                value = EXCLUDED.value,
-                updated_at = now()
-              `,
-              [key, serialized],
-            );
+            await this.db
+              .insert(kvStore)
+              .values({ key, value: snapshot, updatedAt: new Date() })
+              .onConflictDoUpdate({
+                target: kvStore.key,
+                set: {
+                  value: sql`excluded.value`,
+                  updatedAt: sql`now()`,
+                },
+              });
           })
           .catch((err) => {
             log.warn(`failed saving key "${key}": ${errorMessage(err)}`);

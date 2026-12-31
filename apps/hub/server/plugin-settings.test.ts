@@ -3,7 +3,8 @@ import { test } from "node:test";
 import { z } from "zod";
 import { collectHubAlerts, createApp } from "./app.js";
 import { parseConfig } from "./config.js";
-import { MemoryAuthStore } from "./db/auth-store.js";
+import { PostgresAuthStore } from "./db/auth-store.js";
+import { openTestDb } from "./db/test-db.js";
 import { EventBus } from "./events.js";
 import { Notifier } from "./notifier.js";
 import { PermissionManager } from "./permissions.js";
@@ -31,7 +32,7 @@ test("PluginSettingsManager persists updates and notifies on change", () => {
   assert.equal(reloaded.get("frigate").muteVoice, true);
 });
 
-test("admin routes update plugin settings, per-plugin access, roles, and user overrides", async () => {
+test("admin routes update plugin settings, per-plugin access, roles, and user overrides", async (t) => {
   const config = parseConfig(`
 title: Test Hub
 apiToken: admin-secret
@@ -61,7 +62,8 @@ plugins:
   );
   await host.loadAll({ frigate: {}, matter: {} });
 
-  const authStore = new MemoryAuthStore();
+  const { db } = await openTestDb(t);
+  const authStore = new PostgresAuthStore(db);
   const member = await authStore.upsertUserFromOidc({
     sub: "sub-1",
     name: "Alex",

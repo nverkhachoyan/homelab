@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { after, before, test } from "node:test";
+import { after, before, type TestContext, test } from "node:test";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { ActivityLog } from "./activity.js";
 import { createApp } from "./app.js";
 import { parseConfig } from "./config.js";
-import { type AuthStore, MemoryAuthStore } from "./db/auth-store.js";
+import { type AuthStore, PostgresAuthStore } from "./db/auth-store.js";
+import { openTestDb } from "./db/test-db.js";
 import { EventBus, type EventListener, type HubEvents } from "./events.js";
 import { defineTool } from "./mcp/rpc.js";
 import { Notifier } from "./notifier.js";
@@ -633,7 +634,8 @@ test("supports Pocket ID OIDC web login, cookie sessions, CSRF protection, and m
   t.after(() => fs.rmSync(webDir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(webDir, "index.html"), "<!doctype html><title>Hub</title>");
 
-  const authStore = new MemoryAuthStore();
+  const { db } = await openTestDb(t);
+  const authStore = new PostgresAuthStore(db);
   let lastAuthParams: { state: string; nonce: string } | undefined;
   const oidcClient: OidcClient = {
     async buildAuthorizationUrl({ state, nonce, redirectUri }) {
@@ -792,8 +794,9 @@ oidc:
   );
 });
 
-async function setupMobileAuth(mobileRedirectSchemes?: string) {
-  const authStore = new MemoryAuthStore();
+async function setupMobileAuth(t: TestContext, mobileRedirectSchemes?: string) {
+  const { db } = await openTestDb(t);
+  const authStore = new PostgresAuthStore(db);
   let state = "";
   const oidcClient: OidcClient = {
     async buildAuthorizationUrl(params) {
@@ -834,16 +837,16 @@ ${mobileRedirectSchemes ? `  mobileRedirectSchemes: ${mobileRedirectSchemes}` : 
 
 const EXPO_GO_REDIRECT = "exp://192.168.1.50:8081/--/auth/callback";
 
-test("rejects Expo Go redirects unless the exp scheme is configured", async () => {
-  const { login } = await setupMobileAuth();
+test("rejects Expo Go redirects unless the exp scheme is configured", async (t) => {
+  const { login } = await setupMobileAuth(t);
   const response = await login(EXPO_GO_REDIRECT);
   assert.equal(response.status, 400);
   assert.deepEqual(await response.json(), { error: "unsupported mobile redirectUri" });
   assert.equal((await login("hub://auth/callback")).status, 302);
 });
 
-test("hands a code back to Expo Go when the exp scheme is configured", async () => {
-  const { login, callback } = await setupMobileAuth("[hub, exp]");
+test("hands a code back to Expo Go when the exp scheme is configured", async (t) => {
+  const { login, callback } = await setupMobileAuth(t, "[hub, exp]");
   assert.equal((await login("https://evil.example.com/callback")).status, 400);
 
   const location = await callback(EXPO_GO_REDIRECT, (state) => `code=provider-code&state=${state}`);
@@ -852,7 +855,7 @@ test("hands a code back to Expo Go when the exp scheme is configured", async () 
 
 test("returns failed mobile sign-ins to the app instead of the web page", async (t) => {
   t.mock.method(console, "warn", () => {});
-  const { app, authStore, callback } = await setupMobileAuth("[hub, exp]");
+  const { app, authStore, callback } = await setupMobileAuth(t, "[hub, exp]");
   const redirect = "hub://auth/callback";
 
   assert.equal(
@@ -883,8 +886,9 @@ test("returns failed mobile sign-ins to the app instead of the web page", async 
   assert.equal(withoutTransaction.headers.get("location"), "/?authError=access_denied");
 });
 
-test("enforces role-based plugin/system permissions and admin user management API", async () => {
-  const authStore = new MemoryAuthStore();
+test("enforces role-based plugin/system permissions and admin user management API", async (t) => {
+  const { db } = await openTestDb(t);
+  const authStore = new PostgresAuthStore(db);
   const adminUser = await authStore.upsertUserFromOidc({
     sub: "sub-admin",
     email: "admin@example.com",

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { z } from "zod";
 import { createApp } from "./app.js";
 import { parseConfig } from "./config.js";
-import { MemoryAuthStore } from "./db/auth-store.js";
+import { PostgresAuthStore } from "./db/auth-store.js";
+import { openTestDb } from "./db/test-db.js";
 import { EventBus } from "./events.js";
 import { Notifier } from "./notifier.js";
 import type { PluginParts } from "./plugin.js";
@@ -17,9 +18,10 @@ const PLUGINS: Record<string, PluginParts> = {
   "gate-lock": { phoneAlerts: [alert("unlocked")] },
 };
 
-async function setup() {
+async function setup(t: TestContext) {
   const { hub: config } = parseConfig("apiToken: secret");
-  const authStore = new MemoryAuthStore();
+  const { db } = await openTestDb(t);
+  const authStore = new PostgresAuthStore(db);
   const notifier = new Notifier();
   const host = new PluginHost(
     {
@@ -57,8 +59,8 @@ async function setup() {
 
 const ids = ({ alerts }: AlertSettings) => alerts.map(({ id }) => id);
 
-test("people are offered only the alerts they can get", async () => {
-  const { signIn, getSettings } = await setup();
+test("people are offered only the alerts they can get", async (t) => {
+  const { signIn, getSettings } = await setup(t);
   assert.deepEqual(ids(await getSettings(await signIn("max"))), [
     "frigate/doorbell",
     "frigate/people",
@@ -72,8 +74,8 @@ test("people are offered only the alerts they can get", async () => {
   ]);
 });
 
-test("everyone changes only their own alerts", async () => {
-  const { signIn, send, getSettings } = await setup();
+test("everyone changes only their own alerts", async (t) => {
+  const { signIn, send, getSettings } = await setup(t);
   const [max, sam] = [await signIn("max"), await signIn("sam")];
   const before = await getSettings(sam);
   const saved = await send(max, "PATCH", "/api/alert-settings", { "frigate/people": false });
@@ -87,8 +89,8 @@ test("everyone changes only their own alerts", async () => {
   assert.deepEqual(await getSettings(sam), before);
 });
 
-test("alert settings need a person, and an alert that is meant for them", async () => {
-  const { signIn, send } = await setup();
+test("alert settings need a person, and an alert that is meant for them", async (t) => {
+  const { signIn, send } = await setup(t);
   assert.equal((await send("secret", "GET", "/api/alert-settings")).status, 400);
   assert.equal((await send("nobody", "GET", "/api/alert-settings")).status, 401);
   const max = await signIn("max");

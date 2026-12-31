@@ -1,70 +1,165 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
-import { hashSecretToken, MemoryAuthStore, PostgresAuthStore } from "./auth-store.js";
-import type { DbPool, QueryResult, SqlExecutor } from "./client.js";
-import { runMigrations } from "./migrations.js";
+import { eq, sql } from "drizzle-orm";
+import { hashSecretToken, PostgresAuthStore } from "./auth-store.js";
+import { LEGACY_MIGRATIONS, resolveMigrationsFolder, runMigrations } from "./migrations.js";
+import { activityEvents, kvStore, sessions, users } from "./schema.js";
+import { openTestDb } from "./test-db.js";
 
-test("runMigrations applies pending migrations in version order and is idempotent", async () => {
-  const applied = new Set<number>();
-  const statements: string[] = [];
+async function applyLegacyMigrations(
+  pg: Awaited<ReturnType<typeof openTestDb>>["pg"],
+  maxVersion: number,
+): Promise<void> {
+  await pg.exec(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      version INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+  `);
+  for (const m of LEGACY_MIGRATIONS) {
+    if (m.version > maxVersion) continue;
+    await pg.exec(m.sql);
+    await pg.query("INSERT INTO schema_migrations (version, name) VALUES ($1, $2)", [
+      m.version,
+      m.name,
+    ]);
+  }
+}
 
-  const executor: SqlExecutor = {
-    async query<Row = Record<string, unknown>>(
-      text: string,
-      values?: readonly unknown[],
-    ): Promise<QueryResult<Row>> {
-      statements.push(text.trim());
-      if (text.includes("SELECT version FROM schema_migrations")) {
-        return {
-          rows: [...applied].sort((a, b) => a - b).map((version) => ({ version }) as Row),
-          rowCount: applied.size,
-        };
-      }
-      if (text.includes("INSERT INTO schema_migrations")) {
-        applied.add(Number(values?.[0]));
-      }
-      return { rows: [], rowCount: 1 };
-    },
-  };
+test("runMigrations applies Drizzle migrations to a fresh database and is idempotent", async (t) => {
+  const { db } = await openTestDb(t, { migrate: false });
 
-  const db: DbPool = {
-    query: executor.query,
-    withTransaction: (fn) => fn(executor),
-    close: async () => {},
-  };
+  const first = await runMigrations(db);
+  assert.equal(first.baselined, false);
+  assert.ok(first.appliedCount >= 1);
 
-  const sample = [
-    { version: 2, name: "second", sql: "CREATE TABLE two (id int);" },
-    { version: 1, name: "first", sql: "CREATE TABLE one (id int);" },
-  ];
-
-  assert.deepEqual(await runMigrations(db, sample), [1, 2]);
-  assert.deepEqual(await runMigrations(db, sample), []);
-  assert.ok(
-    statements.indexOf("CREATE TABLE one (id int);") <
-      statements.indexOf("CREATE TABLE two (id int);"),
-  );
+  const second = await runMigrations(db);
+  assert.equal(second.baselined, false);
+  assert.equal(second.appliedCount, 0);
 });
 
-test("MemoryAuthStore handles OIDC user upserts, sliding sessions, revocation, and handoff codes", async () => {
+test("runMigrations upgrades an existing legacy v1-v4 database without data loss", async (t) => {
+  const { pg, db } = await openTestDb(t, { migrate: false });
+  await applyLegacyMigrations(pg, 4);
+
+  const insertedUser = await pg.query<{ id: string }>(
+    `INSERT INTO users (oidc_sub, email, name, role, oidc_groups)
+     VALUES ('legacy-sub', 'legacy@example.com', 'Legacy User', 'admin', ARRAY['admins'])
+     RETURNING id`,
+  );
+  const userId = insertedUser.rows[0].id;
+  await pg.query(
+    `INSERT INTO kv_store (key, value) VALUES ('alexa-auth', '{"cookie":"kept"}'::jsonb)`,
+  );
+  await pg.query(
+    `INSERT INTO activity_events (id, occurred_at, source, category, title, tone)
+     VALUES ('act-legacy', '2026-12-27T10:00:00Z', 'matter', 'home', 'Existing event', 'ok')`,
+  );
+
+  const first = await runMigrations(db);
+  assert.equal(first.baselined, true);
+  assert.equal(first.appliedCount, 0);
+
+  // Repeat runs must be idempotent and skip baselining.
+  const second = await runMigrations(db);
+  assert.equal(second.baselined, false);
+  assert.equal(second.appliedCount, 0);
+
+  // All pre-existing rows must remain intact and queryable via Drizzle.
+  const foundUsers = await db.select().from(users).where(eq(users.id, userId));
+  assert.equal(foundUsers.length, 1);
+  assert.deepEqual(foundUsers[0].oidcGroups, ["admins"]);
+
+  const foundKv = await db.select().from(kvStore).where(eq(kvStore.key, "alexa-auth"));
+  assert.deepEqual(foundKv[0]?.value, { cookie: "kept" });
+
+  const foundActivity = await db
+    .select()
+    .from(activityEvents)
+    .where(eq(activityEvents.id, "act-legacy"));
+  assert.equal(foundActivity[0]?.title, "Existing event");
+
+  // Subsequent Drizzle migrations apply cleanly on top of a baselined legacy database.
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-drizzle-upgrade-"));
+  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+  fs.cpSync(resolveMigrationsFolder(), tempDir, { recursive: true });
+
+  const journalPath = path.join(tempDir, "meta", "_journal.json");
+  const journal = JSON.parse(fs.readFileSync(journalPath, "utf8")) as {
+    entries: Array<{
+      idx: number;
+      version: string;
+      when: number;
+      tag: string;
+      breakpoints: boolean;
+    }>;
+  };
+  const nextWhen = (journal.entries.at(-1)?.when ?? Date.now()) + 1000;
+  journal.entries.push({
+    idx: journal.entries.length,
+    version: "7",
+    when: nextWhen,
+    tag: "9999_followup_test",
+    breakpoints: true,
+  });
+  fs.writeFileSync(journalPath, JSON.stringify(journal, null, 2));
+  fs.writeFileSync(
+    path.join(tempDir, "9999_followup_test.sql"),
+    'CREATE TABLE "upgrade_smoke_check" ("id" text PRIMARY KEY NOT NULL);',
+  );
+
+  const followup = await runMigrations(db, { migrationsFolder: tempDir });
+  assert.equal(followup.baselined, false);
+  assert.equal(followup.appliedCount, 1);
+
+  const check = await db.execute(sql`SELECT to_regclass('public.upgrade_smoke_check') AS tbl`);
+  assert.equal(check.rows[0]?.tbl, "upgrade_smoke_check");
+});
+
+test("runMigrations completes pre-v4 legacy databases before baselining", async (t) => {
+  const { pg, db } = await openTestDb(t, { migrate: false });
+  await applyLegacyMigrations(pg, 3);
+
+  const result = await runMigrations(db);
+  assert.equal(result.baselined, true);
+
+  const store = new PostgresAuthStore(db);
+  const created = await store.upsertUserFromOidc({
+    sub: "sub-after-v3",
+    name: "Upgraded",
+    role: "member",
+    groups: ["family"],
+  });
+  assert.deepEqual(created.groups, ["family"]);
+});
+
+test("PostgresAuthStore handles OIDC upserts, token hashing, sliding sessions, revocation, groups, and handoff codes", async (t) => {
+  const { db } = await openTestDb(t);
   let nowMs = Date.parse("2026-12-27T12:00:00Z");
-  const store = new MemoryAuthStore(() => nowMs);
+  const store = new PostgresAuthStore(db, () => nowMs);
 
   const created = await store.upsertUserFromOidc({
     sub: "oidc-sub-1",
     email: "alice@example.com",
     name: "Alice",
     role: "member",
+    groups: ["family"],
   });
   const promoted = await store.upsertUserFromOidc({
     sub: "oidc-sub-1",
     email: "alice@example.com",
     name: "Alice Admin",
     role: "admin",
+    groups: ["admins", "family"],
   });
   assert.equal(promoted.id, created.id);
   assert.equal(promoted.role, "admin");
   assert.equal(promoted.name, "Alice Admin");
+  assert.deepEqual(promoted.groups, ["admins", "family"]);
 
   const ttlMs = 7 * 24 * 60 * 60_000;
   const session = await store.createSession({
@@ -73,6 +168,14 @@ test("MemoryAuthStore handles OIDC user upserts, sliding sessions, revocation, a
     deviceName: "Safari on iPhone",
     ttlMs,
   });
+
+  // Session tokens are stored hashed, never in plaintext.
+  const storedSession = await db
+    .select({ tokenHash: sessions.tokenHash })
+    .from(sessions)
+    .where(eq(sessions.id, session.sessionId));
+  assert.equal(storedSession[0]?.tokenHash, hashSecretToken(session.token));
+  assert.notEqual(storedSession[0]?.tokenHash, session.token);
 
   // Kind isolation: cookie token cannot validate as bearer session.
   assert.equal(await store.validateSession(session.token, { kind: "bearer" }), null);
@@ -93,12 +196,27 @@ test("MemoryAuthStore handles OIDC user upserts, sliding sessions, revocation, a
   });
   assert.equal(slid?.expiresAt.getTime(), nowMs + ttlMs);
 
+  // Group sync updates changed memberships and skips unchanged ones.
+  assert.equal(
+    await store.syncUserGroupsByOidcSub(
+      new Map([["oidc-sub-1", { groups: ["admins", "family"], role: "admin" }]]),
+    ),
+    0,
+  );
+  assert.equal(
+    await store.syncUserGroupsByOidcSub(
+      new Map([["oidc-sub-1", { groups: ["guests"], role: "member" }]]),
+    ),
+    1,
+  );
+
   // Sessions list marks current session and revokes by ID scoped to user.
+  const other = await store.upsertUserFromOidc({ sub: "other", name: "Other", role: "member" });
   const list = await store.listUserSessions(created.id, session.sessionId);
   assert.equal(list.length, 1);
   assert.equal(list[0].current, true);
   assert.equal(list[0].deviceName, "Safari on iPhone");
-  assert.equal(await store.revokeSessionById(session.sessionId, "other-user"), false);
+  assert.equal(await store.revokeSessionById(session.sessionId, other.id), false);
   assert.equal(await store.revokeSessionById(session.sessionId, created.id), true);
   assert.equal(await store.validateSession(session.token, { kind: "cookie" }), null);
 
@@ -113,34 +231,23 @@ test("MemoryAuthStore handles OIDC user upserts, sliding sessions, revocation, a
   assert.equal(firstConsume?.deviceName, "Expo iOS");
   assert.equal(await store.consumeHandoffCode(code), null);
 
-  // Disabled users cannot validate sessions or consume handoff codes.
+  // Disabled users have sessions revoked and cannot validate sessions or handoff codes.
   const s2 = await store.createSession({ userId: created.id, kind: "bearer", ttlMs });
-  store.disableUser(created.id);
+  const code2 = await store.createHandoffCode({ userId: created.id, ttlMs: 60_000 });
+  assert.equal(await store.setUserDisabled(created.id, true), true);
   assert.equal(await store.validateSession(s2.token, { kind: "bearer" }), null);
-});
+  assert.equal(await store.consumeHandoffCode(code2), null);
 
-test("PostgresAuthStore hashes session tokens before sending queries", async () => {
-  const calls: Array<{ text: string; values?: readonly unknown[] }> = [];
-  const fakeDb: SqlExecutor = {
-    async query<Row = Record<string, unknown>>(text: string, values?: readonly unknown[]) {
-      calls.push({ text, values });
-      if (text.includes("INSERT INTO sessions")) {
-        return { rows: [{ id: "sess-uuid-1" } as Row], rowCount: 1 };
-      }
-      return { rows: [], rowCount: 0 };
-    },
-  };
-
-  const store = new PostgresAuthStore(fakeDb, () => 1_700_000_000_000);
-  const created = await store.createSession({
-    userId: "user-uuid-1",
-    kind: "cookie",
-    deviceName: "Chrome",
-    ttlMs: 3_600_000,
+  // Expired sessions and handoff codes are pruned.
+  const shortSession = await store.createSession({
+    userId: other.id,
+    kind: "bearer",
+    ttlMs: 1_000,
   });
-
-  assert.equal(created.sessionId, "sess-uuid-1");
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].values?.[0], hashSecretToken(created.token));
-  assert.notEqual(calls[0].values?.[0], created.token);
+  await store.createHandoffCode({ userId: other.id, ttlMs: 1_000 });
+  nowMs += 5_000;
+  await store.pruneExpired();
+  assert.equal(await store.validateSession(shortSession.token, { kind: "bearer" }), null);
+  const usersList = await store.listUsers();
+  assert.equal(usersList.length, 2);
 });

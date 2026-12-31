@@ -11,6 +11,7 @@
       "!client/ios",
       "!client/android",
       "!client/google-services.json",
+      "!server/db/migrations",
       "!**/*.md"
     ]
   },

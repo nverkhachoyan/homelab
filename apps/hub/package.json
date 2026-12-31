@@ -11,12 +11,14 @@
     "test": "tsc -p tsconfig.server.json && node --test \"dist/server/**/*.test.js\" \"dist/plugins/**/*.test.js\"",
     "lint": "biome check .",
     "format": "biome check --write .",
+    "db:generate": "drizzle-kit generate",
     "dev:web": "pnpm --filter hub-client web",
     "start": "node dist/server/index.js"
   },
   "dependencies": {
     "@hono/node-server": "^1.14.2",
     "alexa-remote2": "^8.2.1",
+    "drizzle-orm": "^0.45.4",
     "hap-controller": "^0.10.2",
     "hono": "^4.7.10",
     "jose": "^6.0.11",
@@ -30,6 +32,7 @@
     "@electric-sql/pglite": "^0.6.4",
     "@types/node": "^22.15.29",
     "@types/pg": "^8.23.1",
+    "drizzle-kit": "^0.31.11",
     "typescript": "^5.8.3"
   }
 }
