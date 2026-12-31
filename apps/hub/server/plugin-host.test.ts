@@ -147,5 +147,112 @@ test("a push from a plugin that is still loading goes out once the hub has start
   assert.deepEqual(pushed, []);
   host.start();
   assert.deepEqual(pushed, ["pusher: Early"]);
-  host.stop();
+  await host.stop();
+});
+
+test("loadAll initializes plugins in parallel while preserving declaration order and isolating failures", async () => {
+  const events: string[] = [];
+  let releaseSlow!: () => void;
+  const slowGate = new Promise<void>((resolve) => {
+    releaseSlow = resolve;
+  });
+
+  const plugins: Record<string, Plugin> = {
+    slow: definePlugin({
+      settings: z.object({}),
+      async setup() {
+        events.push("start:slow");
+        await slowGate;
+        events.push("done:slow");
+        return {};
+      },
+    }) as Plugin,
+    broken: definePlugin({
+      settings: z.object({}),
+      async setup() {
+        events.push("start:broken");
+        throw new Error("boom");
+      },
+    }) as Plugin,
+    fast: definePlugin({
+      settings: z.object({}),
+      async setup() {
+        events.push("start:fast");
+        releaseSlow();
+        events.push("done:fast");
+        return {};
+      },
+    }) as Plugin,
+  };
+
+  const host = new PluginHost(
+    {
+      events: new EventBus(),
+      mqtt: null,
+      store: () => createMemoryStore(),
+      notify: async () => ({ status: "sent" }),
+    },
+    async (id) => plugins[id],
+  );
+
+  await host.loadAll({ slow: {}, broken: {}, fast: {} });
+
+  // fast ran and unblocked slow concurrently, proving parallel initialization.
+  assert.ok(events.indexOf("start:fast") < events.indexOf("done:slow"));
+  assert.deepEqual(
+    host.plugins.map((p) => p.id),
+    ["slow", "broken", "fast"],
+  );
+  assert.equal(host.plugins[0].error, undefined);
+  assert.equal(host.plugins[1].error, "boom");
+  assert.equal(host.plugins[2].error, undefined);
+});
+
+test("stop awaits all async plugin stop hooks and isolates failures", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const stopped: string[] = [];
+
+  const plugins: Record<string, Plugin> = {
+    asyncOk: definePlugin({
+      settings: z.object({}),
+      setup: () => ({
+        async stop() {
+          await new Promise((resolve) => setTimeout(resolve, 15));
+          stopped.push("asyncOk");
+        },
+      }),
+    }) as Plugin,
+    asyncFail: definePlugin({
+      settings: z.object({}),
+      setup: () => ({
+        async stop() {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          throw new Error("flush failed");
+        },
+      }),
+    }) as Plugin,
+    syncOk: definePlugin({
+      settings: z.object({}),
+      setup: () => ({
+        stop() {
+          stopped.push("syncOk");
+        },
+      }),
+    }) as Plugin,
+  };
+
+  const host = new PluginHost(
+    {
+      events: new EventBus(),
+      mqtt: null,
+      store: () => createMemoryStore(),
+      notify: async () => ({ status: "sent" }),
+    },
+    async (id) => plugins[id],
+  );
+  await host.loadAll({ asyncOk: {}, asyncFail: {}, syncOk: {} });
+
+  await host.stop();
+  assert.deepEqual(stopped.sort(), ["asyncOk", "syncOk"]);
+  assert.equal(warn.mock.callCount(), 1);
 });

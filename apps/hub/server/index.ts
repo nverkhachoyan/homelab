@@ -243,7 +243,7 @@ function shutdown(signal: string) {
     clearInterval(pocketIdSyncTimer);
     expoPushSink?.stop();
     alertWatcher?.stop();
-    host.stop();
+    await host.stop();
     mqtt?.stop();
     await Promise.allSettled([
       kvStore?.flush(),

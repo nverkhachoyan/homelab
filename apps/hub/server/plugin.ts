@@ -50,7 +50,7 @@ export interface PluginParts {
   pill?(): StatusPill;
   speaker?: Speaker;
   tools?: McpTool[];
-  stop?(): void;
+  stop?(): void | Promise<void>;
 }
 
 export interface Plugin<Schema extends z.ZodType = z.ZodType> {

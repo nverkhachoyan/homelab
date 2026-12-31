@@ -100,7 +100,10 @@ export default definePlugin({
         });
       },
       alerts: () => thermostat.getAlerts(),
-      stop: () => thermostat.stop(),
+      stop: async () => {
+        thermostat.stop();
+        await history.flush();
+      },
     };
   },
 });

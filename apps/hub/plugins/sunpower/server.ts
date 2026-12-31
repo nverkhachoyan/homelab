@@ -36,6 +36,7 @@ export default definePlugin({
           }),
       alerts: () => monitor.getAlerts(),
       tools: createSolarTools(monitor),
+      stop: () => monitor.flush(),
     };
   },
 });
