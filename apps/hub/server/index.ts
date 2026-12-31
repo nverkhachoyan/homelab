@@ -8,7 +8,7 @@ import { collectHubAlerts, createApp } from "./app.js";
 import { createCertMonitor } from "./certs.js";
 import { loadConfig } from "./config.js";
 import { PostgresAuthStore } from "./db/auth-store.js";
-import { createDbClient, type HubDbClient } from "./db/client.js";
+import { createDbClient, type HubDbClient, withStartupLock } from "./db/client.js";
 import { importLegacyJsonData } from "./db/import-legacy.js";
 import { PostgresKvStore } from "./db/kv-store.js";
 import { pruneDatabase } from "./db/maintenance.js";
@@ -53,9 +53,11 @@ async function main() {
 
   if (config.database) {
     dbClient = createDbClient(config.database.url);
-    await runMigrations(dbClient.db);
-    await importLegacyJsonData(dbClient.db, config.dataDir);
-    await migrateKvHubState(dbClient.db);
+    await withStartupLock(dbClient.pool, async (startupDb) => {
+      await runMigrations(startupDb);
+      await importLegacyJsonData(startupDb, config.dataDir);
+      await migrateKvHubState(startupDb);
+    });
     kvStore = new PostgresKvStore(dbClient.db);
     await kvStore.preload();
     authStore = new PostgresAuthStore(dbClient.db);

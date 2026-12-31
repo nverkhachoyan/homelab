@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { eq, sql } from "drizzle-orm";
 import { hashSecretToken, PostgresAuthStore } from "./auth-store.js";
+import { withStartupLock } from "./client.js";
 import { LEGACY_MIGRATIONS, resolveMigrationsFolder, runMigrations } from "./migrations.js";
 import { activityEvents, kvStore, sessions, users } from "./schema.js";
 import { openTestDb } from "./test-db.js";
@@ -250,4 +251,37 @@ test("PostgresAuthStore handles OIDC upserts, token hashing, sliding sessions, r
   assert.equal(await store.validateSession(shortSession.token, { kind: "bearer" }), null);
   const usersList = await store.listUsers();
   assert.equal(usersList.length, 2);
+});
+
+test("withStartupLock acquires advisory lock, disables statement_timeout, and releases on error", async () => {
+  const queries: string[] = [];
+  let released = false;
+  const fakePool = {
+    async connect() {
+      return {
+        async query(text: string) {
+          queries.push(text);
+          return { rows: [] };
+        },
+        release() {
+          released = true;
+        },
+      };
+    },
+  } as unknown as Parameters<typeof withStartupLock>[0];
+
+  await assert.rejects(
+    () =>
+      withStartupLock(fakePool, async () => {
+        throw new Error("migration failed");
+      }),
+    /migration failed/,
+  );
+  assert.equal(released, true);
+  assert.deepEqual(queries, [
+    "SET statement_timeout = 0",
+    "SELECT pg_advisory_lock($1)",
+    "SELECT pg_advisory_unlock($1)",
+    "RESET statement_timeout",
+  ]);
 });
