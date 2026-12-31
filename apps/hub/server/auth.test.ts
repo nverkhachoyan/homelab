@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { checkCookieCsrf, createAuthenticator, hasScope, SESSION_COOKIE_NAME } from "./auth.js";
-import { MemoryAuthStore } from "./db/auth-store.js";
+import { PostgresAuthStore } from "./db/auth-store.js";
+import { openTestDb } from "./db/test-db.js";
 
 const apiToken = "secret-token";
 const cloudflareAccess = { teamDomain: "team.example.com", audience: "hub-audience" };
@@ -148,7 +149,7 @@ test("rejects JWTs that fail verification", async (t) => {
   }
   assert.equal(warn.mock.callCount(), Object.keys(invalid).length);
   for (const call of warn.mock.calls) {
-    assert.equal(call.arguments[0], "[auth] invalid Cf-Access-Jwt-Assertion:");
+    assert.match(String(call.arguments[0]), /\[auth\] invalid Cf-Access-Jwt-Assertion:/);
   }
 });
 
@@ -231,7 +232,8 @@ test("checks scopes with admin granting full access", () => {
 
 test("authenticates database cookie and bearer sessions and validates CSRF origins", async (t) => {
   setEnv(t);
-  const store = new MemoryAuthStore();
+  const { db } = await openTestDb(t);
+  const store = new PostgresAuthStore(db);
   const member = await store.upsertUserFromOidc({
     sub: "sub-member",
     email: "family@example.com",
@@ -305,6 +307,31 @@ test("authenticates database cookie and bearer sessions and validates CSRF origi
   );
   assert.equal(
     checkCookieCsrf(new Request("https://hub.example.com/api/test", { method: "POST" }), oidc),
+    false,
+  );
+  // Spoofed forwarded headers must not bypass CSRF when oidc.publicUrl is configured.
+  assert.equal(
+    checkCookieCsrf(
+      new Request("http://127.0.0.1:8080/api/test", {
+        method: "POST",
+        headers: {
+          origin: "https://evil.example.com",
+          "x-forwarded-host": "evil.example.com",
+          "x-forwarded-proto": "https",
+        },
+      }),
+      oidc,
+    ),
+    false,
+  );
+  assert.equal(
+    checkCookieCsrf(
+      new Request("http://127.0.0.1:8080/api/test", {
+        method: "POST",
+        headers: { origin: "http://127.0.0.1:8080" },
+      }),
+      oidc,
+    ),
     false,
   );
 });

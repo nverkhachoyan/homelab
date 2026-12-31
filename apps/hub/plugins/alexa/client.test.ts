@@ -5,7 +5,7 @@ import { createMemoryStore } from "../../server/sdk.js";
 import type { AlexaRemote } from "./alexa-remote.js";
 import { AlexaClient } from "./client.js";
 
-const silentLog = { info() {}, warn() {}, error() {} };
+const silentLog = { debug() {}, info() {}, warn() {}, error() {} };
 
 function setup(cookie?: unknown) {
   let finishInit: (err?: Error | null) => void = () => {};

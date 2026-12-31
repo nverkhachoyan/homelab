@@ -1,4 +1,4 @@
-import { definePlugin, readBody, z } from "../../server/sdk.js";
+import { definePlugin, readBody, upstream, z } from "../../server/sdk.js";
 import { createTaskTools } from "./mcp-tools.js";
 import { NotionTasks } from "./tasks.js";
 
@@ -27,13 +27,17 @@ export default definePlugin({
 
     return {
       routes(app) {
-        app.get("/tasks", async (c) => c.json(await tasks.listTasks({ view: "daily" })));
-        app.post("/tasks", async (c) =>
-          c.json(await tasks.createTask(await readBody(c, createSchema)), 201),
+        app.get("/tasks", async (c) =>
+          c.json(await upstream(() => tasks.listTasks({ view: "daily" }))),
         );
-        app.patch("/tasks/:id", async (c) =>
-          c.json(await tasks.updateTask(c.req.param("id"), await readBody(c, updateSchema))),
-        );
+        app.post("/tasks", async (c) => {
+          const body = await readBody(c, createSchema);
+          return c.json(await upstream(() => tasks.createTask(body)), 201);
+        });
+        app.patch("/tasks/:id", async (c) => {
+          const body = await readBody(c, updateSchema);
+          return c.json(await upstream(() => tasks.updateTask(c.req.param("id"), body)));
+        });
       },
       tools: createTaskTools(tasks),
     };

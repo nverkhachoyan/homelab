@@ -97,7 +97,7 @@ function setup() {
   const pve = { up: true, resources: [node("pve1"), storage("pve1", "local")] };
   const cluster = new PveCluster(
     { url: "https://pve.test", tokenId: "id", tokenSecret: "secret", certificateName: "pve" },
-    { info() {}, warn() {}, error() {} },
+    { debug() {}, info() {}, warn() {}, error() {} },
     async () => {
       if (!pve.up) throw new Error("unreachable");
       return pve.resources;

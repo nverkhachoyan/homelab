@@ -9,7 +9,7 @@ import type {
   Store,
   z,
 } from "../../server/sdk.js";
-import { createMemoryStore } from "../../server/sdk.js";
+import { createMemoryStore, HttpError } from "../../server/sdk.js";
 import type { CommandHistory } from "./gate-lock.js";
 import plugin, { settingsSchema } from "./server.js";
 import type { SignedCommand } from "./signing.js";
@@ -66,7 +66,9 @@ async function setup({
     await next();
   });
   const routes = new Hono();
-  routes.onError((err, c) => c.json({ error: err.message }, "status" in err ? 403 : 502));
+  routes.onError((err, c) =>
+    c.json({ error: err.message }, err instanceof HttpError ? err.status : 500),
+  );
   parts.routes?.(routes);
   app.route("/", routes);
   receive("gate-lock/bridge", "online");

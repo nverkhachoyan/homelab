@@ -20,6 +20,7 @@ ENV NODE_ENV=production HUB_CONFIG=/etc/hub/hub.yaml
 COPY --from=dependencies --chown=1000:1000 /app/node_modules node_modules
 COPY --from=build --chown=1000:1000 /app/package.json ./
 COPY --from=build --chown=1000:1000 /app/dist dist
+COPY --from=build --chown=1000:1000 /app/server/db/migrations server/db/migrations
 USER 1000:1000
 EXPOSE 8080 3456
 CMD ["node", "dist/server/index.js"]

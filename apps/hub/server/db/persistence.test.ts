@@ -3,29 +3,28 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { eq } from "drizzle-orm";
+import { ThermostatHistory } from "../../plugins/homekit-thermostat/history.js";
+import { SolarMonitor } from "../../plugins/sunpower/monitor.js";
 import { ActivityLog } from "../activity.js";
+import { createLogger } from "../logger.js";
 import { Notifier } from "../notifier.js";
-import type { DbPool, QueryResult, SqlExecutor } from "./client.js";
+import { createMemoryStore } from "../store.js";
 import { importLegacyJsonData } from "./import-legacy.js";
 import { PostgresKvStore } from "./kv-store.js";
+import {
+  activityEvents,
+  kvStore,
+  notifications,
+  solarDays,
+  solarSamples,
+  thermostatEvents,
+} from "./schema.js";
+import { openTestDb } from "./test-db.js";
 
-test("PostgresKvStore preloads, isolates returned clones, and serializes writes", async () => {
-  const rows = new Map<string, unknown>([["alexa-auth", { cookie: "abc" }]]);
-  const db: SqlExecutor = {
-    async query<Row = Record<string, unknown>>(text: string, values?: readonly unknown[]) {
-      if (text.includes("SELECT key, value FROM kv_store")) {
-        return {
-          rows: [...rows.entries()].map(([key, value]) => ({ key, value }) as Row),
-          rowCount: rows.size,
-        };
-      }
-      if (text.includes("INSERT INTO kv_store")) {
-        rows.set(String(values?.[0]), JSON.parse(String(values?.[1])));
-        return { rows: [], rowCount: 1 };
-      }
-      return { rows: [], rowCount: 0 };
-    },
-  };
+test("PostgresKvStore preloads, isolates returned clones, and serializes writes", async (t) => {
+  const { db } = await openTestDb(t);
+  await db.insert(kvStore).values({ key: "alexa-auth", value: { cookie: "abc" } });
 
   const kv = new PostgresKvStore(db);
   await kv.preload();
@@ -39,10 +38,13 @@ test("PostgresKvStore preloads, isolates returned clones, and serializes writes"
   alexa.write({ cookie: "refreshed" });
   assert.deepEqual(alexa.read(), { cookie: "refreshed" });
   await kv.flush();
-  assert.deepEqual(rows.get("alexa-auth"), { cookie: "refreshed" });
+
+  const rows = await db.select().from(kvStore).where(eq(kvStore.key, "alexa-auth"));
+  assert.deepEqual(rows[0]?.value, { cookie: "refreshed" });
 });
 
 test("importLegacyJsonData migrates all legacy JSON files once and skips on repeat runs", async (t) => {
+  const { db } = await openTestDb(t);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-legacy-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -107,45 +109,6 @@ test("importLegacyJsonData migrates all legacy JSON files once and skips on repe
   fs.writeFileSync(path.join(dir, "alexa-auth.json"), JSON.stringify({ cookie: "xyz" }));
   fs.writeFileSync(path.join(dir, "active-alerts.json"), JSON.stringify([]));
 
-  const kv = new Map<string, unknown>();
-  const inserted: Record<string, number> = {
-    activity: 0,
-    notifications: 0,
-    thermostat: 0,
-    solarDays: 0,
-    solarSamples: 0,
-  };
-
-  const executor: SqlExecutor = {
-    async query<Row = Record<string, unknown>>(
-      text: string,
-      values?: readonly unknown[],
-    ): Promise<QueryResult<Row>> {
-      if (text.includes("SELECT key FROM kv_store")) {
-        const key = String(values?.[0]);
-        return { rows: kv.has(key) ? ([{ key }] as Row[]) : [], rowCount: kv.has(key) ? 1 : 0 };
-      }
-      if (text.includes("INSERT INTO kv_store")) {
-        const key = String(values?.[0]);
-        if (kv.has(key)) return { rows: [], rowCount: 0 };
-        kv.set(key, JSON.parse(String(values?.[1])));
-        return { rows: [], rowCount: 1 };
-      }
-      if (text.includes("INSERT INTO activity_events")) inserted.activity += 1;
-      else if (text.includes("INSERT INTO notifications")) inserted.notifications += 1;
-      else if (text.includes("INSERT INTO thermostat_events")) inserted.thermostat += 1;
-      else if (text.includes("INSERT INTO solar_days")) inserted.solarDays += 1;
-      else if (text.includes("INSERT INTO solar_samples")) inserted.solarSamples += 1;
-      return { rows: [], rowCount: 1 };
-    },
-  };
-
-  const db: DbPool = {
-    query: executor.query,
-    withTransaction: (fn) => fn(executor),
-    close: async () => {},
-  };
-
   const first = await importLegacyJsonData(db, dir);
   assert.deepEqual(first, {
     skipped: false,
@@ -156,62 +119,43 @@ test("importLegacyJsonData migrates all legacy JSON files once and skips on repe
     solarDays: 2,
     solarSamples: 1,
   });
-  assert.deepEqual(kv.get("alexa-auth"), { cookie: "xyz" });
-  assert.ok(kv.has("_legacy_json_imported_at"));
+
+  assert.equal((await db.select().from(activityEvents)).length, 1);
+  assert.equal((await db.select().from(notifications)).length, 1);
+  assert.equal((await db.select().from(thermostatEvents)).length, 1);
+  assert.equal((await db.select().from(solarDays)).length, 2);
+  assert.equal((await db.select().from(solarSamples)).length, 1);
+
+  const alexaRow = await db.select().from(kvStore).where(eq(kvStore.key, "alexa-auth"));
+  assert.deepEqual(alexaRow[0]?.value, { cookie: "xyz" });
+  const markerRow = await db
+    .select()
+    .from(kvStore)
+    .where(eq(kvStore.key, "_legacy_json_imported_at"));
+  assert.equal(markerRow.length, 1);
 
   const second = await importLegacyJsonData(db, dir);
   assert.equal(second.skipped, true);
-  assert.equal(inserted.activity, 1);
+  assert.equal((await db.select().from(activityEvents)).length, 1);
 });
 
-test("ActivityLog and Notifier persist to and query from Postgres", async () => {
-  const activityRows: Array<Record<string, unknown>> = [];
-  const notificationRows: Array<Record<string, unknown>> = [];
-
-  const db: SqlExecutor = {
-    async query<Row = Record<string, unknown>>(text: string, values?: readonly unknown[]) {
-      if (text.includes("INSERT INTO activity_events")) {
-        activityRows.unshift({
-          id: values?.[0],
-          occurred_at: values?.[1],
-          source: values?.[2],
-          category: values?.[3],
-          title: values?.[4],
-          detail: values?.[5],
-          tone: values?.[6],
-        });
-        return { rows: [], rowCount: 1 };
-      }
-      if (text.includes("FROM activity_events")) {
-        return { rows: activityRows as Row[], rowCount: activityRows.length };
-      }
-      if (text.includes("INSERT INTO notifications")) {
-        notificationRows.unshift({
-          id: values?.[0],
-          sent_at: values?.[1],
-          mode: values?.[2],
-          device: values?.[3],
-          message: values?.[4],
-          urgent: values?.[5],
-          status: values?.[6],
-          reason: values?.[7],
-          source: values?.[8],
-        });
-        return { rows: [], rowCount: 1 };
-      }
-      if (text.includes("FROM notifications")) {
-        return { rows: notificationRows as Row[], rowCount: notificationRows.length };
-      }
-      return { rows: [], rowCount: 0 };
-    },
-  };
+test("ActivityLog, Notifier, ThermostatHistory, and SolarMonitor persist to and query from Postgres", async (t) => {
+  const { db } = await openTestDb(t);
 
   const activity = new ActivityLog({ db });
   await activity.load();
-  activity.record("matter", { category: "home", title: "Opened blinds", tone: "ok" });
-  const events = await activity.query({ limit: 10 });
-  assert.equal(events.length, 1);
-  assert.equal(events[0].title, "Opened blinds");
+  activity.record("matter", {
+    category: "home",
+    title: "Opened blinds",
+    detail: "Living room",
+    tone: "ok",
+  });
+  activity.record("frigate", { category: "security", title: "Motion detected", tone: "warn" });
+  const allEvents = await activity.query({ limit: 10 });
+  assert.equal(allEvents.length, 2);
+  const filtered = await activity.query({ category: "home", q: "living" });
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0].title, "Opened blinds");
 
   const notifier = new Notifier({ db });
   notifier.speaker = { defaultDevice: "Echo", speak: async () => {} };
@@ -220,4 +164,58 @@ test("ActivityLog and Notifier persist to and query from Postgres", async () => 
   const logs = await notifier.query(10);
   assert.equal(logs.length, 1);
   assert.equal(logs[0].message, "Laundry is done");
+
+  const thermostat = new ThermostatHistory(
+    createMemoryStore(),
+    createLogger("test"),
+    undefined,
+    db,
+  );
+  await thermostat.load();
+  thermostat.noteHubRequest({ mode: "heat", targetTempF: 71 });
+  thermostat.record(
+    { mode: "off", targetTempF: 68, action: "idle", currentTempF: 67 },
+    { mode: "heat", targetTempF: 71, action: "heating", currentTempF: 67 },
+  );
+  const tEvents = await thermostat.query(10);
+  assert.equal(tEvents.length, 3);
+  const reloadedThermostat = new ThermostatHistory(
+    createMemoryStore(),
+    createLogger("test"),
+    undefined,
+    db,
+  );
+  await reloadedThermostat.load();
+  assert.equal(reloadedThermostat.list(10).length, 3);
+
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const recentAt = new Date(now.getTime() - 60_000);
+  await db.insert(solarDays).values({
+    series: "sunpower",
+    day: today,
+    startKwh: 10,
+    endKwh: 25,
+    complete: true,
+  });
+  await db.insert(solarSamples).values({
+    sampledAt: recentAt,
+    productionKw: 3.5,
+    productionKwh: 25,
+    houseMeterKw: -1.5,
+    houseMeterKwh: 100,
+    consumptionKw: 2.0,
+  });
+  const monitor = new SolarMonitor(
+    { url: "https://pvs.local", password: "pw" },
+    createMemoryStore(),
+    createLogger("test"),
+    db,
+  );
+  await monitor.load();
+  const history = monitor.getHistory(now, 14);
+  assert.equal(history.days.length, 1);
+  assert.equal(history.days[0].kwh, 15);
+  assert.equal(history.samples.length, 1);
+  assert.equal(history.samples[0].productionKw, 3.5);
 });

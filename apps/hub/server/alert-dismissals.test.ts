@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { z } from "zod";
 import { AlertDismissals, alertId } from "./alert-dismissals.js";
 import { createApp } from "./app.js";
 import { parseConfig } from "./config.js";
-import { MemoryAuthStore } from "./db/auth-store.js";
+import { PostgresAuthStore } from "./db/auth-store.js";
+import { openTestDb } from "./db/test-db.js";
 import { EventBus } from "./events.js";
 import { Notifier } from "./notifier.js";
 import type { PluginParts } from "./plugin.js";
@@ -44,9 +45,10 @@ test("a dismissal lasts until the alert is resolved", () => {
   assert.deepEqual(store.read(), {});
 });
 
-async function setup() {
+async function setup(t: TestContext) {
   const { hub: config } = parseConfig("apiToken: secret");
-  const authStore = new MemoryAuthStore();
+  const { db } = await openTestDb(t);
+  const authStore = new PostgresAuthStore(db);
   const notifier = new Notifier();
   const plugins: Record<string, PluginParts> = {
     matter: { alerts: () => ["Bedroom is unreachable.", { message: "Quiet.", quiet: true }] },
@@ -92,8 +94,8 @@ async function setup() {
 
 const messages = ({ alerts }: HubStatus) => alerts.map(({ message }) => message);
 
-test("people dismiss alerts only for themselves", async () => {
-  const { signIn, getStatus, dismiss } = await setup();
+test("people dismiss alerts only for themselves", async (t) => {
+  const { signIn, getStatus, dismiss } = await setup(t);
   const [ada, max] = [await signIn("ada", "admin"), await signIn("max")];
   const [bedroom] = (await getStatus(ada)).alerts;
   assert.equal(await dismiss(ada, { id: bedroom.id }), 200);
@@ -112,8 +114,8 @@ test("people dismiss alerts only for themselves", async () => {
   assert.deepEqual(messages(await getStatus(max)), []);
 });
 
-test("dismissing needs a person, and an alert that they can see", async () => {
-  const { signIn, getStatus, dismiss } = await setup();
+test("dismissing needs a person, and an alert that they can see", async (t) => {
+  const { signIn, getStatus, dismiss } = await setup(t);
   assert.equal((await getStatus("secret")).alerts[0].id, undefined);
   assert.equal(await dismiss("secret", { id: "x" }), 400);
   assert.equal(await dismiss("nobody", { id: "x" }), 401);

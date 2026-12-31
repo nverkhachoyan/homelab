@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ActivityLog, notificationToActivity } from "./activity.js";
+import { openTestDb } from "./db/test-db.js";
 import { createMemoryStore } from "./store.js";
 import type { ActivityEntry, NotificationLogEntry } from "./types.js";
 
@@ -91,4 +92,32 @@ test("seeds empty activity log from existing notification history", () => {
     tone: "ok",
   });
   assert.equal(activity.list()[1].tone, "muted");
+});
+
+test("query filters excluded sources and system category before applying limit", async (t) => {
+  const { db } = await openTestDb(t);
+  let tick = Date.parse("2026-12-30T10:00:00Z");
+  const activity = new ActivityLog({
+    db,
+    now: () => {
+      tick += 1000;
+      return tick;
+    },
+  });
+
+  activity.record("matter", { category: "home", title: "Blind opened" });
+  activity.record("frigate", { category: "security", title: "Person seen" });
+  activity.record("kubernetes", { category: "system", title: "Pod restarted" });
+  activity.record("proxmox-ve", { category: "home", title: "VM snapshot" });
+  await activity.flush();
+
+  const filtered = await activity.query({
+    limit: 2,
+    excludeSystemCategory: true,
+    excludeSources: ["proxmox-ve"],
+  });
+  assert.deepEqual(
+    filtered.map((e) => e.title),
+    ["Person seen", "Blind opened"],
+  );
 });

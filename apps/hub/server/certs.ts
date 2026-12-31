@@ -1,6 +1,9 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { errorMessage } from "./errors.js";
+import { createLogger } from "./logger.js";
+
+const log = createLogger("certs");
 
 const DAY_MS = 24 * 60 * 60_000;
 const DEFAULT_WARN_DAYS = 30;
@@ -80,7 +83,7 @@ export function createCertMonitor(
     return () => evaluateCertificates(certs, { warnDays, nowMs: now() });
   } catch (err) {
     const reason = errorMessage(err);
-    console.warn(`[certs] could not read ${file}: ${reason}`);
+    log.warn(`could not read ${file}: ${reason}`);
     return () => [`Could not read pinned TLS certificates (${file}): ${reason}.`];
   }
 }

@@ -1,4 +1,4 @@
-import { definePlugin, readBody, z } from "../../server/sdk.js";
+import { definePlugin, readBody, upstream, z } from "../../server/sdk.js";
 import { Diffuser, formatSpray } from "./diffuser.js";
 import { createDiffuserTools } from "./mcp-tools.js";
 import { OilReminder } from "./oil-reminder.js";
@@ -55,7 +55,7 @@ export default definePlugin({
         });
         app.post("/command", async (c) => {
           const command = await readBody(c, commandSchema);
-          const id = diffuser.sendCommand(command);
+          const id = await upstream(() => diffuser.sendCommand(command));
           if (command.action !== "refresh") {
             recordActivity({
               category: "home",

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { Light } from "./lights.js";
 import type { MatterClient, MatterCommand } from "./matter-client.js";
 
-const silentLog = { info() {}, warn() {}, error() {} };
+const silentLog = { debug() {}, info() {}, warn() {}, error() {} };
 
 function setup(changes: Record<string, unknown> = {}) {
   const attributes: Record<string, unknown> = {

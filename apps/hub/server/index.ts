@@ -1,19 +1,25 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
+import { sql } from "drizzle-orm";
 import { ActivityLog, notificationToActivity } from "./activity.js";
 import { AlertDismissals } from "./alert-dismissals.js";
 import { collectHubAlerts, createApp } from "./app.js";
 import { createCertMonitor } from "./certs.js";
 import { loadConfig } from "./config.js";
 import { PostgresAuthStore } from "./db/auth-store.js";
-import { createDbPool, type DbPool } from "./db/client.js";
+import { createDbClient, type HubDbClient } from "./db/client.js";
 import { importLegacyJsonData } from "./db/import-legacy.js";
 import { PostgresKvStore } from "./db/kv-store.js";
+import { pruneDatabase } from "./db/maintenance.js";
+import { migrateKvHubState } from "./db/migrate-kv-state.js";
 import { runMigrations } from "./db/migrations.js";
+import { PostgresPushTicketStore } from "./db/push-ticket-store.js";
 import { PostgresPushTokenStore } from "./db/push-token-store.js";
+import { errorMessage } from "./errors.js";
 import { EventBus } from "./events.js";
 import { ExpoPushSink, MobilePush } from "./expo-push.js";
+import { createLogger } from "./logger.js";
 import { MqttConnection } from "./mqtt.js";
 import { Notifier } from "./notifier.js";
 import { PermissionManager, type StoredAccessPolicy } from "./permissions.js";
@@ -32,29 +38,40 @@ import type {
 
 const PRUNE_INTERVAL_MS = 6 * 60 * 60_000;
 const POCKET_ID_SYNC_INTERVAL_MS = 15 * 60_000;
+const log = createLogger("hub");
+const dbLog = createLogger("db");
+const pocketIdLog = createLogger("pocket-id");
 
 const { hub: config, plugins } = loadConfig(process.env.HUB_CONFIG ?? "hub.yaml");
 
-let db: DbPool | undefined;
+let dbClient: HubDbClient | undefined;
 let authStore: PostgresAuthStore | undefined;
 let kvStore: PostgresKvStore | undefined;
 let pruneTimer: ReturnType<typeof setInterval> | undefined;
 
 if (config.database) {
-  db = createDbPool(config.database.url);
-  await runMigrations(db);
-  await importLegacyJsonData(db, config.dataDir);
-  kvStore = new PostgresKvStore(db);
+  dbClient = createDbClient(config.database.url);
+  await runMigrations(dbClient.db);
+  await importLegacyJsonData(dbClient.db, config.dataDir);
+  await migrateKvHubState(dbClient.db);
+  kvStore = new PostgresKvStore(dbClient.db);
   await kvStore.preload();
-  authStore = new PostgresAuthStore(db);
-  await authStore.pruneExpired();
+  authStore = new PostgresAuthStore(dbClient.db);
+  const retention = config.database.retention;
+  const runPrune = async () => {
+    await authStore?.pruneExpired();
+    if (dbClient) await pruneDatabase(dbClient.db, retention);
+  };
+  await runPrune();
   pruneTimer = setInterval(() => {
-    void authStore?.pruneExpired().catch((err) => {
-      console.warn("[db] failed pruning expired auth rows:", err);
+    void runPrune().catch((err) => {
+      dbLog.warn(`failed periodic database pruning: ${errorMessage(err)}`);
     });
   }, PRUNE_INTERVAL_MS);
   pruneTimer.unref?.();
 }
+
+const db = dbClient?.db;
 
 const openStore = <T>(name: string): Store<T> =>
   kvStore ? kvStore.forKey<T>(name) : createFileStore<T>(path.join(config.dataDir, `${name}.json`));
@@ -70,9 +87,11 @@ const activity = new ActivityLog({
   onChange: () => events.emit("invalidate", { topic: "activity" }),
 });
 const pluginSettings = new PluginSettingsManager(
-  openStore<Record<string, Partial<PluginSettings>>>("plugin-settings"),
+  db ? undefined : openStore<Record<string, Partial<PluginSettings>>>("plugin-settings"),
   () => events.emit("invalidate", { topic: "status" }),
+  db,
 );
+await pluginSettings.load();
 
 const recordActivityIfEnabled = (source: string, entry: Parameters<ActivityLog["record"]>[1]) => {
   if (pluginSettings.get(source).muteActivity) return;
@@ -114,10 +133,12 @@ notifier.speaker = host.plugins.find(({ parts }) => parts.speaker)?.parts.speake
 const permissions = new PermissionManager(
   host.plugins.map(({ id }) => id),
   config.links,
-  openStore<StoredAccessPolicy | MemberPermissions>("role-permissions"),
+  db ? undefined : openStore<StoredAccessPolicy | MemberPermissions>("role-permissions"),
   () => events.emit("invalidate", { topic: "status" }),
   config.oidc?.adminGroup,
+  db,
 );
+await permissions.load();
 
 let pocketIdSyncTimer: ReturnType<typeof setInterval> | undefined;
 const syncPocketIdGroups = config.oidc?.apiKey
@@ -135,24 +156,32 @@ const syncPocketIdGroups = config.oidc?.apiKey
 
 if (syncPocketIdGroups) {
   await syncPocketIdGroups().catch((err) => {
-    console.warn("[pocket-id] initial group sync failed:", err);
+    pocketIdLog.warn(`initial group sync failed: ${errorMessage(err)}`);
   });
   pocketIdSyncTimer = setInterval(() => {
     void syncPocketIdGroups().catch((err) => {
-      console.warn("[pocket-id] scheduled group sync failed:", err);
+      pocketIdLog.warn(`scheduled group sync failed: ${errorMessage(err)}`);
     });
   }, POCKET_ID_SYNC_INTERVAL_MS);
   pocketIdSyncTimer.unref?.();
 }
 
-const phoneAlerts = new PhoneAlerts(openStore("phone-alerts"));
-const dismissals = new AlertDismissals(openStore("dismissed-alerts"));
+const phoneAlerts = new PhoneAlerts(db ? undefined : openStore("phone-alerts"), db);
+const dismissals = new AlertDismissals(db ? undefined : openStore("dismissed-alerts"), { db });
+await Promise.all([phoneAlerts.load(), dismissals.load()]);
 
 const pushTokens = db && new PostgresPushTokenStore(db);
-const mobilePush =
+const pushTicketStore = db && new PostgresPushTicketStore(db);
+const expoPushSink =
   pushTokens &&
+  new ExpoPushSink(pushTokens, {
+    accessToken: process.env.EXPO_ACCESS_TOKEN,
+    tickets: pushTicketStore,
+  });
+const mobilePush =
+  expoPushSink &&
   new MobilePush({
-    sink: new ExpoPushSink(pushTokens, { accessToken: process.env.EXPO_ACCESS_TOKEN }),
+    sink: expoPushSink,
     permissions,
     phoneAlerts,
     hubTitle: config.title,
@@ -197,34 +226,54 @@ const app = createApp({
   dismissals,
   isMqttConnected: () => mqtt?.connected ?? null,
   isShuttingDown: () => shuttingDown,
+  checkReady: db
+    ? async () => {
+        try {
+          await db.execute(sql`SELECT 1`);
+          return true;
+        } catch (err) {
+          dbLog.warn(`readiness check failed: ${errorMessage(err)}`);
+          return false;
+        }
+      }
+    : undefined,
   systemAlerts,
   webDir: fileURLToPath(new URL("../web", import.meta.url)),
 });
 
 mqtt?.start();
 host.start();
+expoPushSink?.start();
 alertWatcher?.start();
 
 const server = serve({ fetch: app.fetch, port: config.port }, ({ port }) => {
-  console.log(`[hub] listening on :${port}`);
+  log.info(`listening on :${port}`, { port });
 });
 
 function shutdown(signal: string) {
   if (shuttingDown) return;
   shuttingDown = true;
-  console.log(`[hub] received ${signal}, shutting down`);
+  log.info(`received ${signal}, shutting down`, { signal });
   events.emit("shutdown", {});
   const stopServices = async () => {
     clearInterval(pruneTimer);
     clearInterval(pocketIdSyncTimer);
     alertWatcher?.stop();
-    host.stop();
+    await Promise.allSettled([expoPushSink?.stop(), host.stop()]);
     mqtt?.stop();
-    await Promise.allSettled([kvStore?.flush(), activity.flush(), notifier.flush()]);
-    await db?.close();
+    await Promise.allSettled([
+      kvStore?.flush(),
+      activity.flush(),
+      notifier.flush(),
+      pluginSettings.flush(),
+      permissions.flush(),
+      phoneAlerts.flush(),
+      dismissals.flush(),
+    ]);
+    await dbClient?.close();
   };
   const forceExit = setTimeout(() => {
-    console.error("[hub] forced exit after shutdown timeout");
+    log.error("forced exit after shutdown timeout");
     void stopServices().finally(() => process.exit(1));
   }, SHUTDOWN_TIMEOUT_MS);
   forceExit.unref();

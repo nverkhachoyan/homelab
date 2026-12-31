@@ -1,9 +1,18 @@
 import fs from "node:fs";
 import path from "node:path";
+import { eq } from "drizzle-orm";
 import { errorMessage } from "../errors.js";
 import { createLogger } from "../logger.js";
 import type { ActivityEntry, NotificationLogEntry } from "../types.js";
-import type { DbPool, SqlExecutor } from "./client.js";
+import type { HubDb } from "./client.js";
+import {
+  activityEvents,
+  kvStore,
+  notifications,
+  solarDays,
+  solarSamples,
+  thermostatEvents,
+} from "./schema.js";
 
 const log = createLogger("legacy-import");
 const MARKER_KEY = "_legacy_json_imported_at";
@@ -72,7 +81,7 @@ function finiteOrNull(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-async function importActivity(tx: SqlExecutor, raw: unknown): Promise<number> {
+async function importActivity(tx: HubDb, raw: unknown): Promise<number> {
   if (!Array.isArray(raw)) return 0;
   let count = 0;
   for (const item of raw as Partial<ActivityEntry>[]) {
@@ -87,28 +96,25 @@ async function importActivity(tx: SqlExecutor, raw: unknown): Promise<number> {
     ) {
       continue;
     }
-    const res = await tx.query(
-      `
-      INSERT INTO activity_events (id, occurred_at, source, category, title, detail, tone)
-      VALUES ($1, $2, $3, $4, $5, $6, $7)
-      ON CONFLICT (id) DO NOTHING
-      `,
-      [
-        item.id,
-        item.timestamp,
-        item.source,
-        item.category,
-        item.title,
-        typeof item.detail === "string" ? item.detail : null,
-        item.tone,
-      ],
-    );
-    count += res.rowCount ?? 0;
+    const inserted = await tx
+      .insert(activityEvents)
+      .values({
+        id: item.id,
+        occurredAt: new Date(item.timestamp),
+        source: item.source,
+        category: item.category,
+        title: item.title,
+        detail: typeof item.detail === "string" ? item.detail : null,
+        tone: item.tone,
+      })
+      .onConflictDoNothing({ target: activityEvents.id })
+      .returning({ id: activityEvents.id });
+    count += inserted.length;
   }
   return count;
 }
 
-async function importNotifications(tx: SqlExecutor, raw: unknown): Promise<number> {
+async function importNotifications(tx: HubDb, raw: unknown): Promise<number> {
   if (!Array.isArray(raw)) return 0;
   let count = 0;
   for (const item of raw as Partial<NotificationLogEntry>[]) {
@@ -124,30 +130,27 @@ async function importNotifications(tx: SqlExecutor, raw: unknown): Promise<numbe
     ) {
       continue;
     }
-    const res = await tx.query(
-      `
-      INSERT INTO notifications (id, sent_at, mode, device, message, urgent, status, reason, source)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-      ON CONFLICT (id) DO NOTHING
-      `,
-      [
-        item.id,
-        item.timestamp,
-        item.mode,
-        item.device,
-        item.message,
-        Boolean(item.urgent),
-        item.status,
-        typeof item.reason === "string" ? item.reason : null,
-        item.source,
-      ],
-    );
-    count += res.rowCount ?? 0;
+    const inserted = await tx
+      .insert(notifications)
+      .values({
+        id: item.id,
+        sentAt: new Date(item.timestamp),
+        mode: item.mode,
+        device: item.device,
+        message: item.message,
+        urgent: Boolean(item.urgent),
+        status: item.status,
+        reason: typeof item.reason === "string" ? item.reason : null,
+        source: item.source,
+      })
+      .onConflictDoNothing({ target: notifications.id })
+      .returning({ id: notifications.id });
+    count += inserted.length;
   }
   return count;
 }
 
-async function importThermostatEvents(tx: SqlExecutor, raw: unknown): Promise<number> {
+async function importThermostatEvents(tx: HubDb, raw: unknown): Promise<number> {
   if (!Array.isArray(raw)) return 0;
   let count = 0;
   for (const item of raw as LegacyThermostatEvent[]) {
@@ -160,30 +163,33 @@ async function importThermostatEvents(tx: SqlExecutor, raw: unknown): Promise<nu
     ) {
       continue;
     }
-    const res = await tx.query(
-      `
-      INSERT INTO thermostat_events
-        (occurred_at, kind, from_value, to_value, source, current_temp_f, ran_seconds)
-      VALUES ($1, $2, $3, $4, $5, $6, $7)
-      ON CONFLICT (occurred_at, kind, from_value, to_value) DO NOTHING
-      `,
-      [
-        item.at,
-        item.kind,
-        String(item.from),
-        String(item.to),
-        typeof item.source === "string" ? item.source : null,
-        finiteOrNull(item.currentTempF),
-        finiteOrNull(item.ranSeconds),
-      ],
-    );
-    count += res.rowCount ?? 0;
+    const inserted = await tx
+      .insert(thermostatEvents)
+      .values({
+        occurredAt: new Date(item.at),
+        kind: item.kind,
+        fromValue: String(item.from),
+        toValue: String(item.to),
+        source: item.source === "hub" || item.source === "external" ? item.source : null,
+        currentTempF: finiteOrNull(item.currentTempF),
+        ranSeconds: finiteOrNull(item.ranSeconds),
+      })
+      .onConflictDoNothing({
+        target: [
+          thermostatEvents.occurredAt,
+          thermostatEvents.kind,
+          thermostatEvents.fromValue,
+          thermostatEvents.toValue,
+        ],
+      })
+      .returning({ id: thermostatEvents.id });
+    count += inserted.length;
   }
   return count;
 }
 
 async function importSolarHistory(
-  tx: SqlExecutor,
+  tx: HubDb,
   raw: unknown,
 ): Promise<{ days: number; samples: number }> {
   if (!raw || typeof raw !== "object") return { days: 0, samples: 0 };
@@ -210,38 +216,37 @@ async function importSolarHistory(
       ) {
         continue;
       }
-      const res = await tx.query(
-        `
-        INSERT INTO solar_days (series, day, start_kwh, end_kwh, complete)
-        VALUES ($1, $2, $3, $4, $5)
-        ON CONFLICT (series, day) DO NOTHING
-        `,
-        [series, day.date, day.startKwh, day.endKwh, Boolean(day.complete)],
-      );
-      days += res.rowCount ?? 0;
+      const inserted = await tx
+        .insert(solarDays)
+        .values({
+          series,
+          day: day.date,
+          startKwh: day.startKwh,
+          endKwh: day.endKwh,
+          complete: Boolean(day.complete),
+        })
+        .onConflictDoNothing({ target: [solarDays.series, solarDays.day] })
+        .returning({ day: solarDays.day });
+      days += inserted.length;
     }
   }
 
   if (Array.isArray(history.samples)) {
     for (const sample of history.samples) {
       if (!sample || typeof sample.at !== "string") continue;
-      const res = await tx.query(
-        `
-        INSERT INTO solar_samples
-          (sampled_at, production_kw, production_kwh, house_meter_kw, house_meter_kwh, consumption_kw)
-        VALUES ($1, $2, $3, $4, $5, $6)
-        ON CONFLICT (sampled_at) DO NOTHING
-        `,
-        [
-          sample.at,
-          finiteOrNull(sample.productionKw),
-          finiteOrNull(sample.productionKwh),
-          finiteOrNull(sample.houseMeterKw),
-          finiteOrNull(sample.houseMeterKwh),
-          finiteOrNull(sample.consumptionKw),
-        ],
-      );
-      samples += res.rowCount ?? 0;
+      const inserted = await tx
+        .insert(solarSamples)
+        .values({
+          sampledAt: new Date(sample.at),
+          productionKw: finiteOrNull(sample.productionKw),
+          productionKwh: finiteOrNull(sample.productionKwh),
+          houseMeterKw: finiteOrNull(sample.houseMeterKw),
+          houseMeterKwh: finiteOrNull(sample.houseMeterKwh),
+          consumptionKw: finiteOrNull(sample.consumptionKw),
+        })
+        .onConflictDoNothing({ target: solarSamples.sampledAt })
+        .returning({ sampledAt: solarSamples.sampledAt });
+      samples += inserted.length;
     }
   }
 
@@ -253,13 +258,14 @@ async function importSolarHistory(
  * Leaves the original JSON files untouched on disk as a fallback snapshot.
  */
 export async function importLegacyJsonData(
-  db: DbPool,
+  db: HubDb,
   dataDir: string,
 ): Promise<LegacyImportSummary> {
-  const marker = await db.query<{ key: string }>("SELECT key FROM kv_store WHERE key = $1", [
-    MARKER_KEY,
-  ]);
-  if (marker.rows.length > 0) {
+  const marker = await db
+    .select({ key: kvStore.key })
+    .from(kvStore)
+    .where(eq(kvStore.key, MARKER_KEY));
+  if (marker.length > 0) {
     return {
       skipped: true,
       kvKeys: 0,
@@ -285,7 +291,7 @@ export async function importLegacyJsonData(
     ? fs.readdirSync(dataDir).filter((name) => name.endsWith(".json"))
     : [];
 
-  await db.withTransaction(async (tx) => {
+  await db.transaction(async (tx) => {
     summary.activity = await importActivity(tx, readJsonFile(path.join(dataDir, "activity.json")));
     summary.notifications = await importNotifications(
       tx,
@@ -307,25 +313,22 @@ export async function importLegacyJsonData(
       const value = readJsonFile(path.join(dataDir, filename));
       if (value === undefined) continue;
       const key = filename.slice(0, -5);
-      const res = await tx.query(
-        `
-        INSERT INTO kv_store (key, value, updated_at)
-        VALUES ($1, $2::jsonb, now())
-        ON CONFLICT (key) DO NOTHING
-        `,
-        [key, JSON.stringify(value)],
-      );
-      summary.kvKeys += res.rowCount ?? 0;
+      const inserted = await tx
+        .insert(kvStore)
+        .values({ key, value, updatedAt: new Date() })
+        .onConflictDoNothing({ target: kvStore.key })
+        .returning({ key: kvStore.key });
+      summary.kvKeys += inserted.length;
     }
 
-    await tx.query(
-      `
-      INSERT INTO kv_store (key, value, updated_at)
-      VALUES ($1, $2::jsonb, now())
-      ON CONFLICT (key) DO NOTHING
-      `,
-      [MARKER_KEY, JSON.stringify({ importedAt: new Date().toISOString() })],
-    );
+    await tx
+      .insert(kvStore)
+      .values({
+        key: MARKER_KEY,
+        value: { importedAt: new Date().toISOString() },
+        updatedAt: new Date(),
+      })
+      .onConflictDoNothing({ target: kvStore.key });
   });
 
   if (files.length > 0) {

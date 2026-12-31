@@ -1,15 +1,27 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { sql } from "drizzle-orm";
+import { readMigrationFiles } from "drizzle-orm/migrator";
+import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { createLogger } from "../logger.js";
-import type { DbPool } from "./client.js";
+import type { HubDb } from "./client.js";
+import type { schema } from "./schema.js";
 
 const log = createLogger("db");
 
-export interface Migration {
+const MIGRATIONS_SCHEMA = "drizzle";
+const MIGRATIONS_TABLE = "__drizzle_migrations";
+
+export interface LegacyMigration {
   version: number;
   name: string;
   sql: string;
 }
 
-export const MIGRATIONS: readonly Migration[] = [
+/** Legacy v1-v4 SQL migrations used only to finish pre-v4 databases before Drizzle baselining. */
+export const LEGACY_MIGRATIONS: readonly LegacyMigration[] = [
   {
     version: 1,
     name: "users_and_sessions",
@@ -149,36 +161,113 @@ export const MIGRATIONS: readonly Migration[] = [
   },
 ];
 
-export async function runMigrations(
-  db: DbPool,
-  migrations: readonly Migration[] = MIGRATIONS,
-): Promise<number[]> {
-  await db.query(`
-    CREATE TABLE IF NOT EXISTS schema_migrations (
-      version INTEGER PRIMARY KEY,
-      name TEXT NOT NULL,
-      applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+export interface RunMigrationsOptions {
+  migrationsFolder?: string;
+}
+
+export interface RunMigrationsResult {
+  baselined: boolean;
+  appliedCount: number;
+}
+
+function extractRows<Row>(result: unknown): Row[] {
+  const rows = (result as { rows?: unknown })?.rows;
+  return Array.isArray(rows) ? (rows as Row[]) : [];
+}
+
+export function resolveMigrationsFolder(): string {
+  const candidates = [
+    fileURLToPath(new URL("./migrations", import.meta.url)),
+    fileURLToPath(new URL("../../../server/db/migrations", import.meta.url)),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(path.join(candidate, "meta", "_journal.json"))) {
+      return candidate;
+    }
+  }
+  return candidates[0];
+}
+
+async function ensureDrizzleMigrationsTable(db: HubDb): Promise<void> {
+  await db.execute(sql`CREATE SCHEMA IF NOT EXISTS ${sql.identifier(MIGRATIONS_SCHEMA)}`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS ${sql.identifier(MIGRATIONS_SCHEMA)}.${sql.identifier(MIGRATIONS_TABLE)} (
+      id SERIAL PRIMARY KEY,
+      hash text NOT NULL,
+      created_at bigint
     )
   `);
+}
 
-  const existing = await db.query<{ version: number }>(
-    "SELECT version FROM schema_migrations ORDER BY version ASC",
+async function countAppliedDrizzleMigrations(db: HubDb): Promise<number> {
+  const rows = extractRows<{ count: string | number }>(
+    await db.execute(
+      sql`SELECT count(*) AS count FROM ${sql.identifier(MIGRATIONS_SCHEMA)}.${sql.identifier(MIGRATIONS_TABLE)}`,
+    ),
   );
-  const appliedSet = new Set(existing.rows.map((row) => Number(row.version)));
-  const appliedNow: number[] = [];
+  return Number(rows[0]?.count ?? 0);
+}
 
-  for (const migration of [...migrations].sort((a, b) => a.version - b.version)) {
-    if (appliedSet.has(migration.version)) continue;
-    await db.withTransaction(async (tx) => {
-      await tx.query(migration.sql);
-      await tx.query("INSERT INTO schema_migrations (version, name) VALUES ($1, $2)", [
-        migration.version,
-        migration.name,
-      ]);
-    });
-    log.info(`applied migration ${migration.version}_${migration.name}`);
-    appliedNow.push(migration.version);
+/**
+ * Safely baselines an existing database that previously ran legacy `schema_migrations` v1-v4
+ * by recording Drizzle's initial 0000 migration without recreating existing tables.
+ */
+async function baselineLegacySchemaIfNeeded(db: HubDb, migrationsFolder: string): Promise<boolean> {
+  const existingDrizzleCount = await countAppliedDrizzleMigrations(db);
+  if (existingDrizzleCount > 0) return false;
+
+  const regRows = extractRows<{ tbl: string | null }>(
+    await db.execute(sql`SELECT to_regclass('public.schema_migrations') AS tbl`),
+  );
+  if (!regRows[0]?.tbl) return false;
+
+  const versionRows = extractRows<{ version: number | string }>(
+    await db.execute(sql`SELECT version FROM public.schema_migrations ORDER BY version ASC`),
+  );
+  const appliedVersions = new Set(versionRows.map((row) => Number(row.version)));
+  if (appliedVersions.size === 0) return false;
+
+  const migrations = readMigrationFiles({ migrationsFolder });
+  const initialMigration = migrations[0];
+  if (!initialMigration) return false;
+
+  await db.transaction(async (tx) => {
+    for (const legacy of LEGACY_MIGRATIONS) {
+      if (appliedVersions.has(legacy.version)) continue;
+      // Split multi-statement SQL carefully for drivers that execute one statement per query.
+      for (const stmt of legacy.sql
+        .split(";")
+        .map((s) => s.trim())
+        .filter(Boolean)) {
+        await tx.execute(sql.raw(stmt));
+      }
+      await tx.execute(
+        sql`INSERT INTO public.schema_migrations (version, name) VALUES (${legacy.version}, ${legacy.name}) ON CONFLICT (version) DO NOTHING`,
+      );
+    }
+
+    await tx.execute(
+      sql`INSERT INTO ${sql.identifier(MIGRATIONS_SCHEMA)}.${sql.identifier(MIGRATIONS_TABLE)} ("hash", "created_at") VALUES (${initialMigration.hash}, ${initialMigration.folderMillis})`,
+    );
+  });
+
+  log.info("baselined existing schema_migrations v1-v4 into Drizzle initial migration");
+  return true;
+}
+
+export async function runMigrations(
+  db: HubDb,
+  options: RunMigrationsOptions = {},
+): Promise<RunMigrationsResult> {
+  const migrationsFolder = options.migrationsFolder ?? resolveMigrationsFolder();
+  await ensureDrizzleMigrationsTable(db);
+  const baselined = await baselineLegacySchemaIfNeeded(db, migrationsFolder);
+  const before = await countAppliedDrizzleMigrations(db);
+  await migrate(db as NodePgDatabase<typeof schema>, { migrationsFolder });
+  const after = await countAppliedDrizzleMigrations(db);
+  const appliedCount = Math.max(0, after - before);
+  if (appliedCount > 0) {
+    log.info(`applied ${appliedCount} Drizzle migration${appliedCount === 1 ? "" : "s"}`);
   }
-
-  return appliedNow;
+  return { baselined, appliedCount };
 }

@@ -1,10 +1,12 @@
+export { and, asc, desc, eq, gte, inArray, lt, lte, or, sql } from "drizzle-orm";
 export { HTTPException as HttpError } from "hono/http-exception";
 export { z } from "zod";
 export { type CachedFetcher, createCachedFetcher } from "./cache.js";
-export type { QueryResult, SqlExecutor } from "./db/client.js";
+export type { HubDb } from "./db/client.js";
+export { solarDays, solarSamples, thermostatEvents } from "./db/schema.js";
 export { errorMessage } from "./errors.js";
 export type { EventBus } from "./events.js";
-export { getUser, readBody } from "./http.js";
+export { getUser, readBody, readQuery, upstream } from "./http.js";
 export { getLocalJson, HttpStatusError } from "./local-https.js";
 export type { Logger } from "./logger.js";
 export { defineTool, type McpTool } from "./mcp/rpc.js";

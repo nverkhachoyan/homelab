@@ -1,6 +1,11 @@
+import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { hasScope } from "./auth.js";
 import type { AuthScope } from "./config.js";
+import type { HubDb } from "./db/client.js";
+import { accessRoles, userPermissionOverrides } from "./db/schema.js";
+import { errorMessage } from "./errors.js";
+import { createLogger } from "./logger.js";
 import type { Store } from "./store.js";
 import type {
   AccessRole,
@@ -13,6 +18,9 @@ import type {
 } from "./types.js";
 
 export const DEFAULT_ROLE_ID = "default";
+
+const log = createLogger("permissions");
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const DEFAULT_CONTROL_PLUGINS = new Set([
   "homekit-thermostat",
@@ -51,7 +59,7 @@ const accessRoleSchema = z.object({
   permissions: memberPermissionsSchema,
 });
 
-const policyV2Schema = z.object({
+export const policyV2Schema = z.object({
   version: z.literal(2),
   roles: z.array(accessRoleSchema),
   userOverrides: z.record(z.string().min(1), userPermissionOverridesSchema).default({}),
@@ -111,6 +119,7 @@ export interface OidcGroupInfo {
 export class PermissionManager {
   private roles: Map<string, AccessRole>;
   private userOverrides: Record<string, UserPermissionOverrides>;
+  private writeChain: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly pluginIds: readonly string[],
@@ -118,51 +127,87 @@ export class PermissionManager {
     private readonly store?: Store<StoredAccessPolicy | MemberPermissions>,
     private readonly onChange?: () => void,
     private readonly adminGroup?: string,
+    private readonly db?: HubDb,
   ) {
-    const defaults = buildDefaultPermissions(pluginIds, links);
     this.roles = new Map();
     this.userOverrides = {};
 
-    const saved = this.store?.read();
-    const v2 = saved ? policyV2Schema.safeParse(saved) : null;
-    if (v2?.success) {
-      for (const role of v2.data.roles) {
-        const base =
-          role.id === DEFAULT_ROLE_ID ? defaults : buildMinimalPermissions(pluginIds, links);
-        this.roles.set(role.id, {
-          ...role,
-          permissions: {
-            ...base,
-            ...role.permissions,
-            plugins: { ...base.plugins, ...role.permissions.plugins },
-          },
-        });
-      }
-      this.userOverrides = { ...v2.data.userOverrides };
-    } else if (saved) {
-      const legacy = memberPermissionsSchema.safeParse(saved);
-      if (legacy.success) {
-        this.roles.set(DEFAULT_ROLE_ID, {
-          id: DEFAULT_ROLE_ID,
-          name: "Default",
-          source: "builtin",
-          permissions: {
-            ...defaults,
-            ...legacy.data,
-            plugins: { ...defaults.plugins, ...legacy.data.plugins },
-          },
-        });
+    if (!this.db) {
+      const defaults = buildDefaultPermissions(pluginIds, links);
+      const saved = this.store?.read();
+      const v2 = saved ? policyV2Schema.safeParse(saved) : null;
+      if (v2?.success) {
+        for (const role of v2.data.roles) {
+          this.setNormalizedRole(role, defaults);
+        }
+        this.userOverrides = { ...v2.data.userOverrides };
+      } else if (saved) {
+        const legacy = memberPermissionsSchema.safeParse(saved);
+        if (legacy.success) {
+          this.setNormalizedRole(
+            { id: DEFAULT_ROLE_ID, name: "Default", source: "builtin", permissions: legacy.data },
+            defaults,
+          );
+        }
       }
     }
 
+    this.ensureDefaultRole();
+  }
+
+  private setNormalizedRole(role: AccessRole, defaults: MemberPermissions): void {
+    const base =
+      role.id === DEFAULT_ROLE_ID ? defaults : buildMinimalPermissions(this.pluginIds, this.links);
+    this.roles.set(role.id, {
+      ...role,
+      permissions: {
+        ...base,
+        ...role.permissions,
+        plugins: { ...base.plugins, ...role.permissions.plugins },
+      },
+    });
+  }
+
+  private ensureDefaultRole(): void {
     if (!this.roles.has(DEFAULT_ROLE_ID)) {
       this.roles.set(DEFAULT_ROLE_ID, {
         id: DEFAULT_ROLE_ID,
         name: "Default",
         source: "builtin",
-        permissions: defaults,
+        permissions: buildDefaultPermissions(this.pluginIds, this.links),
       });
     }
+  }
+
+  async load(): Promise<void> {
+    if (!this.db) return;
+    const [roleRows, overrideRows] = await Promise.all([
+      this.db.select().from(accessRoles),
+      this.db.select().from(userPermissionOverrides),
+    ]);
+    const defaults = buildDefaultPermissions(this.pluginIds, this.links);
+    this.roles = new Map();
+    for (const row of roleRows) {
+      const parsed = memberPermissionsSchema.safeParse(row.permissions);
+      if (!parsed.success) continue;
+      this.setNormalizedRole(
+        { id: row.id, name: row.name, source: row.source, permissions: parsed.data },
+        defaults,
+      );
+    }
+    this.ensureDefaultRole();
+
+    this.userOverrides = {};
+    for (const row of overrideRows) {
+      const parsed = userPermissionOverridesSchema.safeParse(row.overrides);
+      if (!parsed.success) continue;
+      const cleaned = cleanOverrides(parsed.data);
+      if (cleaned) this.userOverrides[row.userId] = cleaned;
+    }
+  }
+
+  async flush(): Promise<void> {
+    await this.writeChain;
   }
 
   private normalizePermissions(
@@ -193,14 +238,67 @@ export class PermissionManager {
     };
   }
 
-  private persist(): void {
+  private persistStore(): void {
     const policy: StoredAccessPolicy = {
       version: 2,
       roles: [...this.roles.values()],
       userOverrides: this.userOverrides,
     };
     this.store?.write(policy);
-    this.onChange?.();
+  }
+
+  private enqueueDbWrite(label: string, fn: (db: HubDb) => Promise<void>): void {
+    const db = this.db;
+    if (!db) return;
+    this.writeChain = this.writeChain
+      .then(() => fn(db))
+      .catch((err) => {
+        log.warn(`failed ${label}: ${errorMessage(err)}`);
+      });
+  }
+
+  private upsertRoleDb(role: AccessRole): void {
+    const snapshot = structuredClone(role);
+    this.enqueueDbWrite(`saving role "${role.id}"`, async (db) => {
+      await db
+        .insert(accessRoles)
+        .values({
+          id: snapshot.id,
+          name: snapshot.name,
+          source: snapshot.source,
+          permissions: snapshot.permissions,
+        })
+        .onConflictDoUpdate({
+          target: accessRoles.id,
+          set: {
+            name: sql`excluded.name`,
+            source: sql`excluded.source`,
+            permissions: sql`excluded.permissions`,
+            updatedAt: sql`now()`,
+          },
+        });
+    });
+  }
+
+  private persistUserOverrideDb(userId: string, overrides: UserPermissionOverrides | null): void {
+    if (!UUID_RE.test(userId)) return;
+    const snapshot = overrides ? structuredClone(overrides) : null;
+    this.enqueueDbWrite(`saving overrides for user "${userId}"`, async (db) => {
+      if (!snapshot) {
+        await db.delete(userPermissionOverrides).where(eq(userPermissionOverrides.userId, userId));
+        return;
+      }
+      await db
+        .insert(userPermissionOverrides)
+        .values({ userId, overrides: snapshot })
+        .onConflictDoUpdate({
+          target: userPermissionOverrides.userId,
+          set: {
+            overrides: sql`excluded.overrides`,
+            updatedAt: sql`now()`,
+          },
+        });
+    });
   }
 
   getMemberPermissions(): MemberPermissions {
@@ -246,20 +344,31 @@ export class PermissionManager {
       },
     };
     this.roles.set(roleId, updated);
-    this.persist();
+    if (this.db) this.upsertRoleDb(updated);
+    else this.persistStore();
+    this.onChange?.();
     return this.snapshotRole(updated);
   }
 
   deleteRole(roleId: string): boolean {
     if (roleId === DEFAULT_ROLE_ID) return false;
     const deleted = this.roles.delete(roleId);
-    if (deleted) this.persist();
+    if (deleted) {
+      if (this.db) {
+        this.enqueueDbWrite(`deleting role "${roleId}"`, async (db) => {
+          await db.delete(accessRoles).where(eq(accessRoles.id, roleId));
+        });
+      } else {
+        this.persistStore();
+      }
+      this.onChange?.();
+    }
     return deleted;
   }
 
   /** Registers newly seen Pocket ID groups and updates their friendly names. */
   syncOidcGroups(groups: readonly OidcGroupInfo[]): boolean {
-    let changed = false;
+    const changedRoles: AccessRole[] = [];
     for (const raw of groups) {
       const id = raw.name.trim();
       if (!id || id === DEFAULT_ROLE_ID || (this.adminGroup && id === this.adminGroup)) continue;
@@ -267,8 +376,9 @@ export class PermissionManager {
       const existing = this.roles.get(id);
       if (existing) {
         if (raw.friendlyName?.trim() && existing.name !== name) {
-          this.roles.set(id, { ...existing, name });
-          changed = true;
+          const updated = { ...existing, name };
+          this.roles.set(id, updated);
+          changedRoles.push(updated);
         }
         continue;
       }
@@ -277,11 +387,20 @@ export class PermissionManager {
         id.toLowerCase() === "family"
           ? this.getMemberPermissions()
           : buildMinimalPermissions(this.pluginIds, this.links);
-      this.roles.set(id, { id, name, source: "oidc", permissions });
-      changed = true;
+      const created: AccessRole = { id, name, source: "oidc", permissions };
+      this.roles.set(id, created);
+      changedRoles.push(created);
     }
-    if (changed) this.persist();
-    return changed;
+    if (changedRoles.length > 0) {
+      if (this.db) {
+        for (const role of changedRoles) this.upsertRoleDb(role);
+      } else {
+        this.persistStore();
+      }
+      this.onChange?.();
+      return true;
+    }
+    return false;
   }
 
   getUserOverrides(): Record<string, UserPermissionOverrides> {
@@ -304,12 +423,16 @@ export class PermissionManager {
     if (!cleaned) {
       if (userId in this.userOverrides) {
         delete this.userOverrides[userId];
-        this.persist();
+        if (this.db) this.persistUserOverrideDb(userId, null);
+        else this.persistStore();
+        this.onChange?.();
       }
       return null;
     }
     this.userOverrides = { ...this.userOverrides, [userId]: cleaned };
-    this.persist();
+    if (this.db) this.persistUserOverrideDb(userId, cleaned);
+    else this.persistStore();
+    this.onChange?.();
     return this.getUserOverrides()[userId] ?? null;
   }
 
@@ -320,20 +443,23 @@ export class PermissionManager {
       users?: Record<string, PluginAccessLevel | null>;
     },
   ): void {
-    let changed = false;
+    const changedRoles: AccessRole[] = [];
+    const changedUsers: Array<[string, UserPermissionOverrides | null]> = [];
+
     if (update.roles) {
       for (const [roleId, level] of Object.entries(update.roles)) {
         const existing = this.roles.get(roleId);
         if (!existing) continue;
         if (existing.permissions.plugins[pluginId] === level) continue;
-        this.roles.set(roleId, {
+        const updated: AccessRole = {
           ...existing,
           permissions: {
             ...existing.permissions,
             plugins: { ...existing.permissions.plugins, [pluginId]: level },
           },
-        });
-        changed = true;
+        };
+        this.roles.set(roleId, updated);
+        changedRoles.push(updated);
       }
     }
     if (update.users) {
@@ -349,15 +475,25 @@ export class PermissionManager {
         if (!cleaned) {
           if (userId in this.userOverrides) {
             delete this.userOverrides[userId];
-            changed = true;
+            changedUsers.push([userId, null]);
           }
         } else {
           this.userOverrides = { ...this.userOverrides, [userId]: cleaned };
-          changed = true;
+          changedUsers.push([userId, cleaned]);
         }
       }
     }
-    if (changed) this.persist();
+    if (changedRoles.length > 0 || changedUsers.length > 0) {
+      if (this.db) {
+        for (const role of changedRoles) this.upsertRoleDb(role);
+        for (const [userId, overrides] of changedUsers) {
+          this.persistUserOverrideDb(userId, overrides);
+        }
+      } else {
+        this.persistStore();
+      }
+      this.onChange?.();
+    }
   }
 
   isAdmin(principal: Principal): boolean {
@@ -460,7 +596,7 @@ export class PermissionManager {
   }
 }
 
-function cleanOverrides(overrides: UserPermissionOverrides): UserPermissionOverrides | null {
+export function cleanOverrides(overrides: UserPermissionOverrides): UserPermissionOverrides | null {
   const cleaned: UserPermissionOverrides = {};
   if (overrides.plugins && Object.keys(overrides.plugins).length > 0) {
     cleaned.plugins = { ...overrides.plugins };

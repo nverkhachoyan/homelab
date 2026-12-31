@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { Blinds } from "./blinds.js";
 import type { MatterClient, MatterCommand } from "./matter-client.js";
 
-const silentLog = { info() {}, warn() {}, error() {} };
+const silentLog = { debug() {}, info() {}, warn() {}, error() {} };
 
 function setup() {
   const attributes: Record<string, unknown> = {

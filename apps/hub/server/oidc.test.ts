@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { deriveTxSigningKey } from "./auth-routes.js";
 import { createOidcClient, createPkcePair } from "./oidc.js";
 
 const keypair = await generateKeyPair("RS256");
@@ -142,4 +143,14 @@ test("rejects OIDC ID token with mismatched nonce and maps non-admin group to me
     role: "member",
     groups: ["family"],
   });
+});
+
+test("deriveTxSigningKey derives a deterministic domain-separated HKDF key", () => {
+  const keyA = deriveTxSigningKey("super-secret");
+  const keyB = deriveTxSigningKey("super-secret");
+  const keyOther = deriveTxSigningKey("other-secret");
+  assert.equal(keyA.length, 32);
+  assert.deepEqual(keyA, keyB);
+  assert.notDeepEqual(keyA, keyOther);
+  assert.notEqual(keyA.toString("utf8"), "super-secret");
 });

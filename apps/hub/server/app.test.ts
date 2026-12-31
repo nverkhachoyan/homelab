@@ -2,14 +2,16 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { after, before, test } from "node:test";
+import { after, before, type TestContext, test } from "node:test";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { ActivityLog } from "./activity.js";
 import { createApp } from "./app.js";
 import { parseConfig } from "./config.js";
-import { type AuthStore, MemoryAuthStore } from "./db/auth-store.js";
+import { type AuthStore, PostgresAuthStore } from "./db/auth-store.js";
+import { openTestDb } from "./db/test-db.js";
 import { EventBus, type EventListener, type HubEvents } from "./events.js";
+import { upstream } from "./http.js";
 import { defineTool } from "./mcp/rpc.js";
 import { Notifier } from "./notifier.js";
 import type { OidcClient } from "./oidc.js";
@@ -369,7 +371,8 @@ test("answers each request in an MCP batch", async () => {
   ]);
 });
 
-test("keeps a failing plugin route from affecting other routes", async () => {
+test("keeps a failing plugin route from affecting other routes", async (t) => {
+  const errLog = t.mock.method(console, "error", () => {});
   const { request } = await setup({
     plugins: {
       flaky: {
@@ -377,8 +380,15 @@ test("keeps a failing plugin route from affecting other routes", async () => {
           app.get("/fail", () => {
             throw new Error("device unreachable");
           });
+          app.get("/upstream-fail", async (c) =>
+            c.json(
+              await upstream(() => {
+                throw new Error("BLE bridge is offline");
+              }),
+            ),
+          );
           app.get("/status/:code", (c) => {
-            const status = Number(c.req.param("code")) as 400 | 404 | 422;
+            const status = Number(c.req.param("code")) as 400 | 404 | 422 | 502;
             throw new HTTPException(status, { message: `failed with ${status}` });
           });
           app.get("/ok", (c) => c.json({ ok: true }));
@@ -389,9 +399,14 @@ test("keeps a failing plugin route from affecting other routes", async () => {
   });
 
   const failed = await request("/api/plugins/flaky/fail");
-  assert.equal(failed.status, 502);
-  assert.deepEqual(await failed.json(), { error: "device unreachable" });
-  for (const status of [400, 404, 422]) {
+  assert.equal(failed.status, 500);
+  assert.deepEqual(await failed.json(), { error: "internal server error" });
+  assert.equal(errLog.mock.callCount(), 1);
+
+  const upstreamFailed = await request("/api/plugins/flaky/upstream-fail");
+  assert.equal(upstreamFailed.status, 502);
+  assert.deepEqual(await upstreamFailed.json(), { error: "BLE bridge is offline" });
+  for (const status of [400, 404, 422, 502]) {
     const response = await request(`/api/plugins/flaky/status/${status}`);
     assert.equal(response.status, status);
     assert.deepEqual(await response.json(), { error: `failed with ${status}` });
@@ -633,7 +648,8 @@ test("supports Pocket ID OIDC web login, cookie sessions, CSRF protection, and m
   t.after(() => fs.rmSync(webDir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(webDir, "index.html"), "<!doctype html><title>Hub</title>");
 
-  const authStore = new MemoryAuthStore();
+  const { db } = await openTestDb(t);
+  const authStore = new PostgresAuthStore(db);
   let lastAuthParams: { state: string; nonce: string } | undefined;
   const oidcClient: OidcClient = {
     async buildAuthorizationUrl({ state, nonce, redirectUri }) {
@@ -792,8 +808,9 @@ oidc:
   );
 });
 
-async function setupMobileAuth(mobileRedirectSchemes?: string) {
-  const authStore = new MemoryAuthStore();
+async function setupMobileAuth(t: TestContext, mobileRedirectSchemes?: string) {
+  const { db } = await openTestDb(t);
+  const authStore = new PostgresAuthStore(db);
   let state = "";
   const oidcClient: OidcClient = {
     async buildAuthorizationUrl(params) {
@@ -834,16 +851,16 @@ ${mobileRedirectSchemes ? `  mobileRedirectSchemes: ${mobileRedirectSchemes}` : 
 
 const EXPO_GO_REDIRECT = "exp://192.168.1.50:8081/--/auth/callback";
 
-test("rejects Expo Go redirects unless the exp scheme is configured", async () => {
-  const { login } = await setupMobileAuth();
+test("rejects Expo Go redirects unless the exp scheme is configured", async (t) => {
+  const { login } = await setupMobileAuth(t);
   const response = await login(EXPO_GO_REDIRECT);
   assert.equal(response.status, 400);
   assert.deepEqual(await response.json(), { error: "unsupported mobile redirectUri" });
   assert.equal((await login("hub://auth/callback")).status, 302);
 });
 
-test("hands a code back to Expo Go when the exp scheme is configured", async () => {
-  const { login, callback } = await setupMobileAuth("[hub, exp]");
+test("hands a code back to Expo Go when the exp scheme is configured", async (t) => {
+  const { login, callback } = await setupMobileAuth(t, "[hub, exp]");
   assert.equal((await login("https://evil.example.com/callback")).status, 400);
 
   const location = await callback(EXPO_GO_REDIRECT, (state) => `code=provider-code&state=${state}`);
@@ -852,7 +869,7 @@ test("hands a code back to Expo Go when the exp scheme is configured", async () 
 
 test("returns failed mobile sign-ins to the app instead of the web page", async (t) => {
   t.mock.method(console, "warn", () => {});
-  const { app, authStore, callback } = await setupMobileAuth("[hub, exp]");
+  const { app, authStore, callback } = await setupMobileAuth(t, "[hub, exp]");
   const redirect = "hub://auth/callback";
 
   assert.equal(
@@ -883,8 +900,237 @@ test("returns failed mobile sign-ins to the app instead of the web page", async 
   assert.equal(withoutTransaction.headers.get("location"), "/?authError=access_denied");
 });
 
-test("enforces role-based plugin/system permissions and admin user management API", async () => {
-  const authStore = new MemoryAuthStore();
+test("sets security headers, enforces body limits, validates queries, and rate-limits auth endpoints", async (t) => {
+  const { db } = await openTestDb(t);
+  const authStore = new PostgresAuthStore(db);
+  const oidcClient: OidcClient = {
+    async buildAuthorizationUrl({ state }) {
+      return `https://auth.example.com/authorize?state=${state}`;
+    },
+    async exchangeCode() {
+      return { sub: "u1", name: "User", role: "member", groups: [] };
+    },
+  };
+  const { hub: config } = parseConfig(`
+apiToken: secret
+database:
+  url: postgres://hub:pw@postgres:5432/hub
+oidc:
+  issuer: https://auth.example.com
+  clientId: hub-client
+  clientSecret: hub-secret
+  publicUrl: https://hub.example.com
+`);
+  const notifier = new Notifier();
+  const activity = new ActivityLog({ db });
+  const host = new PluginHost({
+    events: new EventBus(),
+    mqtt: null,
+    store: () => createMemoryStore(),
+    notify: (req) => notifier.send(req),
+  });
+  const app = createApp({
+    config,
+    host,
+    notifier,
+    activity,
+    authStore,
+    oidcClient,
+    authRateLimit: { max: 2, windowMs: 60_000 },
+    isMqttConnected: () => null,
+    webDir: "/nonexistent",
+  });
+
+  // Security headers
+  const health = await app.request("/healthz");
+  assert.equal(health.status, 200);
+  assert.equal(health.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(health.headers.get("x-frame-options"), "SAMEORIGIN");
+
+  // Query validation rejects malformed limit / category.
+  const headers = { authorization: "Bearer secret" };
+  assert.equal((await app.request("/api/activity?limit=abc", { headers })).status, 400);
+  assert.equal((await app.request("/api/activity?category=invalid", { headers })).status, 400);
+  assert.equal((await app.request("/api/notifications?limit=0", { headers })).status, 400);
+
+  // Body limit rejects >1 MiB payloads.
+  const oversized = JSON.stringify({ message: "a".repeat(1024 * 1024 + 64) });
+  const tooLarge = await app.request("/speak", {
+    method: "POST",
+    headers: { ...headers, "content-type": "application/json" },
+    body: oversized,
+  });
+  assert.equal(tooLarge.status, 413);
+
+  // Rate limiting on /api/auth/login and /api/auth/exchange.
+  const ipHeaders = { "x-forwarded-for": "203.0.113.10" };
+  assert.equal((await app.request("/api/auth/login", { headers: ipHeaders })).status, 302);
+  assert.equal((await app.request("/api/auth/login", { headers: ipHeaders })).status, 302);
+  assert.equal((await app.request("/api/auth/login", { headers: ipHeaders })).status, 429);
+
+  for (let i = 0; i < 2; i += 1) {
+    const res = await app.request("/api/auth/exchange", {
+      method: "POST",
+      headers: { ...ipHeaders, "content-type": "application/json" },
+      body: JSON.stringify({ code: "bad" }),
+    });
+    assert.equal(res.status, 401);
+  }
+  const limitedExchange = await app.request("/api/auth/exchange", {
+    method: "POST",
+    headers: { ...ipHeaders, "content-type": "application/json" },
+    body: JSON.stringify({ code: "bad" }),
+  });
+  assert.equal(limitedExchange.status, 429);
+});
+
+test("pushes non-admin activity visibility into SQL so limit returns authorized events", async (t) => {
+  const { db } = await openTestDb(t);
+  const authStore = new PostgresAuthStore(db);
+  const member = await authStore.upsertUserFromOidc({
+    sub: "sub-member",
+    name: "Family",
+    role: "member",
+  });
+  const memberSess = await authStore.createSession({
+    userId: member.id,
+    kind: "bearer",
+    ttlMs: 3_600_000,
+  });
+
+  let tick = Date.parse("2026-12-30T10:00:00Z");
+  const activity = new ActivityLog({
+    db,
+    now: () => {
+      tick += 1000;
+      return tick;
+    },
+  });
+  // Older allowed events from matter
+  activity.record("matter", { category: "home", title: "Allowed 1", tone: "ok" });
+  activity.record("matter", { category: "home", title: "Allowed 2", tone: "ok" });
+  // Newer restricted events from proxmox-ve and system
+  activity.record("proxmox-ve", { category: "system", title: "Restricted 1", tone: "warn" });
+  activity.record("proxmox-ve", { category: "home", title: "Restricted 2", tone: "warn" });
+  activity.record("system", { category: "system", title: "Restricted 3", tone: "warn" });
+  await activity.flush();
+
+  const { app } = await setup({
+    authStore,
+    activity,
+    plugins: { matter: {}, "proxmox-ve": {} },
+  });
+
+  const res = await app.request("/api/activity?limit=2", {
+    headers: { authorization: `Bearer ${memberSess.token}` },
+  });
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as { events: Array<{ title: string }> };
+  assert.deepEqual(
+    body.events.map((e) => e.title),
+    ["Allowed 2", "Allowed 1"],
+  );
+});
+
+test("separates /healthz liveness from /readyz DB readiness and logs error/slow requests", async (t) => {
+  const warnings: string[] = [];
+  t.mock.method(console, "warn", (line: string) => warnings.push(String(line)));
+
+  let shuttingDown = false;
+  let readyMode: "ok" | "fail" | "hang" = "ok";
+
+  const { hub: config } = parseConfig("apiToken: secret");
+  const notifier = new Notifier();
+  const host = new PluginHost(
+    {
+      events: new EventBus(),
+      mqtt: null,
+      store: () => createMemoryStore(),
+      notify: (req) => notifier.send(req),
+    },
+    async () => ({
+      settings: z.object({}),
+      setup: () => ({
+        routes(app) {
+          app.get("/slow", async (c) => {
+            await new Promise((resolve) => setTimeout(resolve, 25));
+            return c.json({ ok: true });
+          });
+        },
+      }),
+    }),
+  );
+  await host.loadAll({ slow: {} });
+
+  const app = createApp({
+    config,
+    host,
+    notifier,
+    isMqttConnected: () => null,
+    isShuttingDown: () => shuttingDown,
+    checkReady: async () => {
+      if (readyMode === "ok") return true;
+      if (readyMode === "fail") throw new Error("db down");
+      return new Promise<boolean>(() => {});
+    },
+    readyTimeoutMs: 25,
+    slowRequestMs: 10,
+    webDir: "/nonexistent",
+  });
+
+  // Healthy state: both /healthz and /readyz return 200 without auth.
+  assert.equal((await app.request("/healthz")).status, 200);
+  assert.equal((await app.request("/readyz")).status, 200);
+
+  // Failing DB: /healthz stays 200 (alive), /readyz returns 503.
+  readyMode = "fail";
+  assert.equal((await app.request("/healthz")).status, 200);
+  const failedReady = await app.request("/readyz");
+  assert.equal(failedReady.status, 503);
+  assert.deepEqual(await failedReady.json(), { status: "not_ready" });
+
+  // Hung DB probe times out promptly and returns 503.
+  readyMode = "hang";
+  assert.equal((await app.request("/readyz")).status, 503);
+
+  // Probe endpoints must not spam request logs even when returning 503.
+  assert.equal(warnings.length, 0);
+
+  // Shutting down: both /healthz and /readyz return 503.
+  shuttingDown = true;
+  readyMode = "ok";
+  assert.equal((await app.request("/healthz")).status, 503);
+  const shuttingReady = await app.request("/readyz");
+  assert.equal(shuttingReady.status, 503);
+  assert.deepEqual(await shuttingReady.json(), { status: "shutting_down" });
+  assert.equal(warnings.length, 0);
+
+  // Slow and 4xx requests are logged by request logging middleware.
+  const slowRes = await app.request("/api/plugins/slow/slow", {
+    headers: { authorization: "Bearer secret" },
+  });
+  assert.equal(slowRes.status, 200);
+  assert.equal(
+    (await app.request("/api/missing", { headers: { authorization: "Bearer secret" } })).status,
+    404,
+  );
+  assert.ok(warnings.some((line) => line.includes("/api/plugins/slow/slow -> 200")));
+  assert.ok(warnings.some((line) => line.includes("/api/missing -> 404")));
+
+  // Without a DB readiness check configured, /readyz returns 200 when not shutting down.
+  const noDbApp = createApp({
+    config,
+    host,
+    notifier,
+    isMqttConnected: () => null,
+    webDir: "/nonexistent",
+  });
+  assert.equal((await noDbApp.request("/readyz")).status, 200);
+});
+
+test("enforces role-based plugin/system permissions and admin user management API", async (t) => {
+  const { db } = await openTestDb(t);
+  const authStore = new PostgresAuthStore(db);
   const adminUser = await authStore.upsertUserFromOidc({
     sub: "sub-admin",
     email: "admin@example.com",

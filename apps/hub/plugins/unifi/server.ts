@@ -1,4 +1,4 @@
-import { definePlugin, z } from "../../server/sdk.js";
+import { definePlugin, upstream, z } from "../../server/sdk.js";
 import { RouterHealth } from "./health.js";
 import { createNetworkTools } from "./mcp-tools.js";
 
@@ -17,7 +17,8 @@ export default definePlugin({
     every(POLL_INTERVAL_MS, () => router.poll());
 
     return {
-      routes: (app) => app.get("/status", async (c) => c.json(await router.getStatus())),
+      routes: (app) =>
+        app.get("/status", async (c) => c.json(await upstream(() => router.getStatus()))),
       alerts: () => router.getAlerts(),
       tools: createNetworkTools(router),
     };

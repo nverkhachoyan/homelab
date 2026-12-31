@@ -51,8 +51,6 @@ export function createAdminRoutes({
 
   const buildOverview = async (): Promise<AdminOverviewResponse> => {
     const users = authStore ? await authStore.listUsers() : [];
-    const seenGroups = users.flatMap((user) => user.groups.map((name) => ({ name })));
-    if (seenGroups.length > 0) permissions.syncOidcGroups(seenGroups);
     return {
       permissions: permissions.getMemberPermissions(),
       roles: permissions.getRoles(),

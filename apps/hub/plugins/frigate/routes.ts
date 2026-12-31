@@ -4,7 +4,7 @@ import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { readBody, z } from "../../server/sdk.js";
+import { errorMessage, readBody, readQuery, z } from "../../server/sdk.js";
 import type { FrigateFeed } from "./activity.js";
 import { AnswerCache } from "./cache.js";
 import type { FrigateClient } from "./client.js";
@@ -106,12 +106,6 @@ function isTimeZone(timeZone: string): boolean {
 /** How long an answer about the time until `before` stays true. */
 const lifetime = (before: number) => (before < Date.now() / 1000 - HOUR_S ? SETTLED_MS : FRESH_MS);
 
-function readQuery<Schema extends z.ZodType>(c: Context, schema: Schema): z.output<Schema> {
-  const query = schema.safeParse(c.req.query());
-  if (!query.success) throw new HTTPException(400, { message: z.prettifyError(query.error) });
-  return query.data;
-}
-
 function readParam(c: Context, name: string, pattern: RegExp): string {
   const value = c.req.param(name) ?? "";
   if (!pattern.test(value)) throw new HTTPException(400, { message: `invalid ${name}` });
@@ -172,7 +166,12 @@ export function addFrigateRoutes(
     if (!file.endsWith(".m3u8")) return sendMedia(c, target);
     const frigate = requireClient();
     const playlist = await frigate.getText(target, { signal: c.req.raw.signal });
-    const body = rewritePlaylist(playlist, frigate.resolve(target), frigate.resolve(root).pathname);
+    let body: string;
+    try {
+      body = rewritePlaylist(playlist, frigate.resolve(target), frigate.resolve(root).pathname);
+    } catch (err) {
+      throw new HTTPException(502, { message: errorMessage(err) });
+    }
     return c.body(body, 200, { ...NO_STORE, "Content-Type": "application/vnd.apple.mpegurl" });
   };
 

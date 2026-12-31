@@ -12,7 +12,7 @@ import {
 import { KubernetesMonitor } from "./cluster.js";
 
 const NOW = Date.parse("2026-12-27T10:20:00Z");
-const log: Logger = { info: () => {}, warn: () => {}, error: () => {} };
+const log: Logger = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
 const settings: K8sSettings = {
   apiUrl: "https://kubernetes.default.svc",
   tokenFile: "/var/run/secrets/kubernetes.io/serviceaccount/token",

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseSettings } from "./config.js";
-import type { SqlExecutor } from "./db/client.js";
+import type { HubDb } from "./db/client.js";
 import { errorMessage } from "./errors.js";
 import type { EventBus } from "./events.js";
 import { createLogger, type Logger } from "./logger.js";
@@ -17,7 +17,7 @@ export interface HostServices {
   events: EventBus;
   mqtt: MqttClient | null;
   store<T>(name: string): Store<T>;
-  db?: SqlExecutor;
+  db?: HubDb;
   notify(request: NotifyRequest & { source: string }): Promise<NotifyResponse>;
   pushToEligible?(pluginId: string, request: MobilePushRequest): Promise<void>;
   recordActivity?(source: string, entry: ActivityInput): void;
@@ -76,9 +76,10 @@ export class PluginHost {
   ) {}
 
   async loadAll(settingsById: Record<string, unknown>): Promise<void> {
-    for (const [id, settings] of Object.entries(settingsById)) {
-      this.plugins.push(await this.loadPlugin(id, settings ?? {}));
-    }
+    const loaded = await Promise.all(
+      Object.entries(settingsById).map(([id, settings]) => this.loadPlugin(id, settings ?? {})),
+    );
+    this.plugins.push(...loaded);
   }
 
   start(): void {
@@ -92,15 +93,17 @@ export class PluginHost {
     }
   }
 
-  stop(): void {
-    this.timers.forEach(clearInterval);
-    for (const { id, parts } of this.plugins) {
-      try {
-        parts.stop?.();
-      } catch (err) {
-        console.warn(`[${id}] stopping failed: ${errorMessage(err)}`);
-      }
-    }
+  async stop(): Promise<void> {
+    for (const timer of this.timers.splice(0)) clearInterval(timer);
+    await Promise.allSettled(
+      this.plugins.map(async ({ id, parts }) => {
+        try {
+          await parts.stop?.();
+        } catch (err) {
+          createLogger(id).warn(`stopping failed: ${errorMessage(err)}`);
+        }
+      }),
+    );
   }
 
   private async loadPlugin(id: string, rawSettings: unknown): Promise<LoadedPlugin> {

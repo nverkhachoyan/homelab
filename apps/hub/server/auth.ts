@@ -2,7 +2,11 @@ import crypto from "node:crypto";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import type { AuthScope, HubConfig, OidcConfig } from "./config.js";
 import type { AuthStore } from "./db/auth-store.js";
+import { errorMessage } from "./errors.js";
+import { createLogger } from "./logger.js";
 import type { AuthUser, UserRole } from "./types.js";
+
+const log = createLogger("auth");
 
 export const SESSION_COOKIE_NAME = "hub_session";
 const ADMIN_SCOPES: readonly AuthScope[] = ["admin"];
@@ -54,16 +58,17 @@ export function checkCookieCsrf(req: Request, oidc?: Pick<OidcConfig, "publicUrl
     } catch {
       // ignore invalid URL
     }
-  }
-  try {
-    allowedOrigins.add(new URL(req.url).origin);
-  } catch {
-    // ignore invalid URL
-  }
-  const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
-  const proto = req.headers.get("x-forwarded-proto") ?? "https";
-  if (host) {
-    allowedOrigins.add(`${proto}://${host}`);
+  } else {
+    try {
+      allowedOrigins.add(new URL(req.url).origin);
+    } catch {
+      // ignore invalid URL
+    }
+    const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
+    const proto = req.headers.get("x-forwarded-proto") ?? "https";
+    if (host) {
+      allowedOrigins.add(`${proto}://${host}`);
+    }
   }
 
   const origin = req.headers.get("origin");
@@ -173,10 +178,7 @@ export function createAuthenticator(
               : (headers.get("cf-access-authenticated-user-email") ?? undefined);
           return { ok: true, email, scopes: ADMIN_SCOPES, method: "cloudflare" };
         } catch (err) {
-          console.warn(
-            "[auth] invalid Cf-Access-Jwt-Assertion:",
-            err instanceof Error ? err.message : String(err),
-          );
+          log.warn(`invalid Cf-Access-Jwt-Assertion: ${errorMessage(err)}`);
         }
       }
     }

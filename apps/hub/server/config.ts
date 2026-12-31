@@ -25,8 +25,23 @@ const pushSchema = z.discriminatedUnion("type", [
   }),
 ]);
 
+export const DEFAULT_RETENTION = {
+  activityDays: 90,
+  notificationsDays: 90,
+  thermostatEventsDays: 365,
+  solarSamplesDays: 30,
+} as const;
+
+const retentionSchema = z.strictObject({
+  activityDays: z.number().int().min(1).default(DEFAULT_RETENTION.activityDays),
+  notificationsDays: z.number().int().min(1).default(DEFAULT_RETENTION.notificationsDays),
+  thermostatEventsDays: z.number().int().min(1).default(DEFAULT_RETENTION.thermostatEventsDays),
+  solarSamplesDays: z.number().int().min(1).default(DEFAULT_RETENTION.solarSamplesDays),
+});
+
 const databaseSchema = z.strictObject({
   url: z.string().min(1),
+  retention: retentionSchema.default({ ...DEFAULT_RETENTION }),
 });
 
 const oidcSchema = z.strictObject({
@@ -77,6 +92,7 @@ const configSchema = z
 
 export type HubConfig = z.output<typeof configSchema>;
 export type OidcConfig = z.output<typeof oidcSchema>;
+export type RetentionConfig = z.output<typeof retentionSchema>;
 
 export interface LoadedConfig {
   hub: HubConfig;

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { createApp } from "./app.js";
 import { parseConfig } from "./config.js";
-import { MemoryAuthStore } from "./db/auth-store.js";
-import { MemoryPushTokenStore } from "./db/push-token-store.js";
+import { PostgresAuthStore } from "./db/auth-store.js";
+import { PostgresPushTokenStore } from "./db/push-token-store.js";
+import { openTestDb } from "./db/test-db.js";
 import { EventBus } from "./events.js";
 import { Notifier } from "./notifier.js";
 import { PluginHost } from "./plugin-host.js";
@@ -12,10 +13,11 @@ import { createMemoryStore } from "./store.js";
 const URL_PATH = "/api/devices/push-token";
 const TOKEN = "ExponentPushToken[phone]";
 
-async function setup({ withStore = true } = {}) {
+async function setup(t: TestContext, { withStore = true } = {}) {
   const { hub: config } = parseConfig("apiToken: secret");
-  const authStore = new MemoryAuthStore();
-  const pushTokens = new MemoryPushTokenStore(authStore);
+  const { db } = await openTestDb(t);
+  const authStore = new PostgresAuthStore(db);
+  const pushTokens = new PostgresPushTokenStore(db);
   const notifier = new Notifier();
   const host = new PluginHost({
     events: new EventBus(),
@@ -48,8 +50,8 @@ async function setup({ withStore = true } = {}) {
   return { signIn, send, owners };
 }
 
-test("registering a device needs a user session and storage", async () => {
-  const { send, signIn, owners } = await setup();
+test("registering a device needs a user session and storage", async (t) => {
+  const { send, signIn, owners } = await setup(t);
   const body = { token: TOKEN, platform: "ios" };
   for (const method of ["POST", "DELETE"]) {
     assert.equal((await send(method, null, body)).status, 401);
@@ -60,14 +62,14 @@ test("registering a device needs a user session and storage", async () => {
   const { bearer } = await signIn("alice");
   assert.equal((await send("POST", bearer, body)).status, 200);
 
-  const bare = await setup({ withStore: false });
+  const bare = await setup(t, { withStore: false });
   const guest = await bare.signIn("alice");
   assert.equal((await bare.send("POST", guest.bearer, body)).status, 400);
   assert.equal((await bare.send("DELETE", guest.bearer, body)).status, 400);
 });
 
-test("registration rejects malformed devices", async () => {
-  const { send, signIn, owners } = await setup();
+test("registration rejects malformed devices", async (t) => {
+  const { send, signIn, owners } = await setup(t);
   const { bearer } = await signIn("alice");
   for (const body of [
     undefined,
@@ -85,8 +87,8 @@ test("registration rejects malformed devices", async () => {
   assert.deepEqual(await owners(), []);
 });
 
-test("users remove only their own devices", async () => {
-  const { send, signIn, owners } = await setup();
+test("users remove only their own devices", async (t) => {
+  const { send, signIn, owners } = await setup(t);
   const alice = await signIn("alice");
   const bob = await signIn("bob");
   const register = async (token: string) => {

@@ -150,7 +150,7 @@ spec:
               memory: "256Mi"
           readinessProbe:
             httpGet:
-              path: /healthz
+              path: /readyz
               port: http
             initialDelaySeconds: 3
             periodSeconds: 10
