@@ -69,6 +69,21 @@ test("keeps trying when the blinds do not answer, and reports it", async () => {
   assert.deepEqual([made, scheduler.getAlerts()], [[11], []]);
 });
 
+test("a dropped move is not made late, but the next ones are", async () => {
+  const { scheduler, made, clock, checkAt } = setup("2027-01-05T11:00:10");
+  assert.equal(scheduler.dropFailed(), false);
+  clock.reachable = false;
+  await scheduler.check();
+  clock.reachable = true;
+  assert.equal(scheduler.dropFailed(), true);
+  assert.deepEqual(scheduler.getAlerts(), []);
+  await checkAt("2027-01-05T11:05:00");
+  assert.deepEqual(made, []);
+  await checkAt("2027-01-05T19:00:10");
+  await checkAt("2027-01-06T11:00:10");
+  assert.deepEqual(made, [11, 73]);
+});
+
 test("saves changes in time order without moving for a time that just passed", async () => {
   const { scheduler, made, checkAt, store } = setup("2027-01-05T19:10:00");
   scheduler.update({

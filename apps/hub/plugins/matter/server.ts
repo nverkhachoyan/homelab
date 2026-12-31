@@ -94,7 +94,14 @@ export default definePlugin({
       });
       every(BLINDS_REFRESH_MS, () => (client.isConnecting() ? undefined : blinds.refresh()));
       every(SCHEDULE_INTERVAL_MS, () => scheduler.check());
-      return { nodeId: device.nodeId, blinds, scheduler };
+      /** Moves them for a person, whose choice a late scheduled move must not undo. */
+      const control = async (command: BlindsCommand) => {
+        await blinds.control(command);
+        if (command.action !== "stop" && scheduler.dropFailed()) {
+          events.emit("invalidate", { topic: "status" });
+        }
+      };
+      return { nodeId: device.nodeId, blinds, scheduler, control };
     });
     type Device = (typeof devices)[number];
     const lights = settings.lights.map((device) => {
@@ -154,7 +161,7 @@ export default definePlugin({
         app.post("/blinds/:id", async (c) => {
           const device = findDevice(c.req.param("id"));
           const command = await readBody(c, commandSchema);
-          await reporting(device.blinds.control(command));
+          await reporting(device.control(command));
           recordActivity({
             category: "home",
             title:

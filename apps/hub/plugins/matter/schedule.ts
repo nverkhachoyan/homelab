@@ -63,6 +63,15 @@ export class Scheduler {
     ];
   }
 
+  /** Gives up on a move that did not get through. Returns whether there was one. */
+  dropFailed(): boolean {
+    if (!this.failed) return false;
+    const { since } = this.failed;
+    this.failed = undefined;
+    this.save({ ...this.state, handledUntil: since });
+    return true;
+  }
+
   /** Makes the latest move that is due and has not been made yet. */
   async check(): Promise<void> {
     const { log, name, moveTo } = this.options;
