@@ -10,6 +10,7 @@ import { PostgresAuthStore } from "./db/auth-store.js";
 import { createDbClient, type HubDbClient } from "./db/client.js";
 import { importLegacyJsonData } from "./db/import-legacy.js";
 import { PostgresKvStore } from "./db/kv-store.js";
+import { migrateKvHubState } from "./db/migrate-kv-state.js";
 import { runMigrations } from "./db/migrations.js";
 import { PostgresPushTokenStore } from "./db/push-token-store.js";
 import { EventBus } from "./events.js";
@@ -44,6 +45,7 @@ if (config.database) {
   dbClient = createDbClient(config.database.url);
   await runMigrations(dbClient.db);
   await importLegacyJsonData(dbClient.db, config.dataDir);
+  await migrateKvHubState(dbClient.db);
   kvStore = new PostgresKvStore(dbClient.db);
   await kvStore.preload();
   authStore = new PostgresAuthStore(dbClient.db);
@@ -72,9 +74,11 @@ const activity = new ActivityLog({
   onChange: () => events.emit("invalidate", { topic: "activity" }),
 });
 const pluginSettings = new PluginSettingsManager(
-  openStore<Record<string, Partial<PluginSettings>>>("plugin-settings"),
+  db ? undefined : openStore<Record<string, Partial<PluginSettings>>>("plugin-settings"),
   () => events.emit("invalidate", { topic: "status" }),
+  db,
 );
+await pluginSettings.load();
 
 const recordActivityIfEnabled = (source: string, entry: Parameters<ActivityLog["record"]>[1]) => {
   if (pluginSettings.get(source).muteActivity) return;
@@ -116,10 +120,12 @@ notifier.speaker = host.plugins.find(({ parts }) => parts.speaker)?.parts.speake
 const permissions = new PermissionManager(
   host.plugins.map(({ id }) => id),
   config.links,
-  openStore<StoredAccessPolicy | MemberPermissions>("role-permissions"),
+  db ? undefined : openStore<StoredAccessPolicy | MemberPermissions>("role-permissions"),
   () => events.emit("invalidate", { topic: "status" }),
   config.oidc?.adminGroup,
+  db,
 );
+await permissions.load();
 
 let pocketIdSyncTimer: ReturnType<typeof setInterval> | undefined;
 const syncPocketIdGroups = config.oidc?.apiKey
@@ -147,8 +153,9 @@ if (syncPocketIdGroups) {
   pocketIdSyncTimer.unref?.();
 }
 
-const phoneAlerts = new PhoneAlerts(openStore("phone-alerts"));
-const dismissals = new AlertDismissals(openStore("dismissed-alerts"));
+const phoneAlerts = new PhoneAlerts(db ? undefined : openStore("phone-alerts"), db);
+const dismissals = new AlertDismissals(db ? undefined : openStore("dismissed-alerts"), { db });
+await Promise.all([phoneAlerts.load(), dismissals.load()]);
 
 const pushTokens = db && new PostgresPushTokenStore(db);
 const mobilePush =
@@ -222,7 +229,15 @@ function shutdown(signal: string) {
     alertWatcher?.stop();
     host.stop();
     mqtt?.stop();
-    await Promise.allSettled([kvStore?.flush(), activity.flush(), notifier.flush()]);
+    await Promise.allSettled([
+      kvStore?.flush(),
+      activity.flush(),
+      notifier.flush(),
+      pluginSettings.flush(),
+      permissions.flush(),
+      phoneAlerts.flush(),
+      dismissals.flush(),
+    ]);
     await dbClient?.close();
   };
   const forceExit = setTimeout(() => {

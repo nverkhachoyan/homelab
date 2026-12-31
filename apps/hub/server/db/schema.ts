@@ -16,10 +16,12 @@ import {
 } from "drizzle-orm/pg-core";
 import type {
   ActivityCategory,
+  MemberPermissions,
   NotificationLogEntry,
   NotifyMode,
   SessionKind,
   Tone,
+  UserPermissionOverrides,
   UserRole,
 } from "../types.js";
 
@@ -199,6 +201,61 @@ export const devicePushTokens = pgTable(
   ],
 );
 
+export const pluginSettings = pgTable("plugin_settings", {
+  pluginId: text("plugin_id").primaryKey(),
+  showOnOverview: boolean("show_on_overview").notNull().default(true),
+  showCards: boolean("show_cards").notNull().default(true),
+  muteAlerts: boolean("mute_alerts").notNull().default(false),
+  muteVoice: boolean("mute_voice").notNull().default(false),
+  muteActivity: boolean("mute_activity").notNull().default(false),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const accessRoles = pgTable(
+  "access_roles",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    source: text("source").$type<"builtin" | "oidc">().notNull(),
+    permissions: jsonb("permissions").$type<MemberPermissions>().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [check("access_roles_source_check", sql`${table.source} IN ('builtin', 'oidc')`)],
+);
+
+export const userPermissionOverrides = pgTable("user_permission_overrides", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  overrides: jsonb("overrides").$type<UserPermissionOverrides>().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const userAlertPreferences = pgTable(
+  "user_alert_preferences",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    alertId: text("alert_id").notNull(),
+    enabled: boolean("enabled").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.alertId] })],
+);
+
+export const userAlertDismissals = pgTable(
+  "user_alert_dismissals",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    alertId: text("alert_id").notNull(),
+    dismissedAt: timestamp("dismissed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.alertId] })],
+);
+
 export const schema = {
   users,
   sessions,
@@ -210,4 +267,9 @@ export const schema = {
   solarDays,
   solarSamples,
   devicePushTokens,
+  pluginSettings,
+  accessRoles,
+  userPermissionOverrides,
+  userAlertPreferences,
+  userAlertDismissals,
 };
