@@ -1,6 +1,6 @@
 # Host Configuration (Ansible)
 
-OpenTofu in `proxmox/` manages what the Proxmox API exposes: VMs, SDN and
+OpenTofu in `proxmox/` manages what the Proxmox API exposes: VMs and
 storage. This directory manages the operating systems and services underneath
 and alongside it: Proxmox nodes (files under `/etc`, kernel command line
 options, host services), guest VMs like Frigate, and the Raspberry Pi.
@@ -72,8 +72,7 @@ They do nothing until a VM uses them; having them on every node lets a VirGL VM
 migrate or be restored anywhere.
 
 Only enable `virtio-gl` on desktop VMs. Server VMs gain nothing from it,
-FreeBSD (pfSense) has no VirGL guest driver, and the Windows virtio-gpu driver
-has no 3D support.
+and the Windows virtio-gpu driver has no 3D support.
 
 ### `proxmorph`
 

@@ -1,8 +1,8 @@
 # Proxmox OpenTofu
 
 This directory manages Proxmox VM lifecycle with the `bpg/proxmox` provider.
-It is a brownfield import of the running Proxmox guests and the SDN resources
-they need in the `olympus` cluster. Node OS, guest VM, and Raspberry Pi
+It is a brownfield import of the running Proxmox guests in the
+`olympus` cluster. Node OS, guest VM, and Raspberry Pi
 configuration lives in [`../ansible/`](../ansible/README.md).
 
 Credentials are intentionally not stored here. With direnv, `.envrc` loads the
@@ -20,7 +20,6 @@ State is stored in S3:
 - `backend.tf`, `providers.tf`, `versions.tf`: OpenTofu backend and provider setup
 - `variables.tf`: shared inputs
 - `ssh-keys.tf`: cloud-init SSH key shaping
-- `sdn.tf`: brownfield Proxmox SDN resources
 - `vm-resource.tf`: direct Proxmox VM resources for imported VMs
 - `hardware-mappings.tf`: cluster PCI resource mappings (the zeus iGPU for
   GVT-g virtual GPUs, the poseidon iGPU passed through whole to Frigate)
@@ -141,10 +140,6 @@ tofu apply -parallelism=1
 
 Managed/imported:
 
-- current SDN VXLAN zone, VNet, and subnet
-  - zone: `intvxlan`
-  - VNet/bridge: `intlan`
-  - subnet: `10.0.0.0/24`
 - running k3s VM
 - running appliance VMs imported for Proxmox inventory and drift control
 - general-purpose server VMs (`inventory-general.tf`, e.g. `akademos`)

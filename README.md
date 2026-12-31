@@ -7,7 +7,7 @@ Single-node k3s media & automation cluster on Proxmox.
 - `ansible/` — Ansible playbooks for Proxmox nodes, guest VMs (Frigate), and the Raspberry Pi (Matter, gate lock)
 - `apps/hub/` — TypeScript home dashboard and automation hub built from plugins (Alexa, Frigate, thermostat, solar, backups and more), see [its README](apps/hub/README.md)
 - `kubernetes/` — k3s platform (`metallb`, `traefik`, `cloudflared`, `intel-gpu-plugin`), workloads (`media`, `automation`), and deploy scripts
-- `proxmox/` — OpenTofu VM definitions, SDN, and PCI hardware mappings
+- `proxmox/` — OpenTofu VM definitions and PCI hardware mappings
 - `docs/architecture.md` — Compact overview of the stack, storage, networking, and endpoints
 
 ## Quickstart
