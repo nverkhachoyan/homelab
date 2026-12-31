@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createMemoryStore, HttpStatusError, type Logger } from "../../server/sdk.js";
+import { HttpStatusError, type Logger } from "../../server/sdk.js";
 import { enphaseTokenAlert, parseEnphaseReading } from "./enphase.js";
 import {
   combineDays,
@@ -81,7 +81,7 @@ function sampleAt(at: Date, productionKw: number | null): SolarSample {
 }
 
 test("surfaces the house meter in the status", async () => {
-  const monitor = new SolarMonitor(settings, createMemoryStore<SolarHistory>(), log);
+  const monitor = new SolarMonitor(settings, log);
   assert.equal(monitor.getStatus().houseMeterKw, null);
 
   const variables = new Map([
@@ -103,17 +103,19 @@ test("history keeps today's samples in order and the last 14 days", () => {
     complete: true,
   }));
   days[15] = { ...days[15], endKwh: 90, complete: false };
-  const store = createMemoryStore<SolarHistory>();
-  store.write({
-    days,
-    samples: [
-      sampleAt(new Date(2026, 2, 19, 23, 55), 0),
-      sampleAt(new Date(2026, 2, 20, 12), 3),
-      sampleAt(new Date(2026, 2, 20, 8), null),
-    ],
+  const monitor = new SolarMonitor(settings, log);
+  Object.assign(monitor, {
+    history: {
+      days,
+      samples: [
+        sampleAt(new Date(2026, 2, 19, 23, 55), 0),
+        sampleAt(new Date(2026, 2, 20, 12), 3),
+        sampleAt(new Date(2026, 2, 20, 8), null),
+      ],
+    },
   });
 
-  const history = new SolarMonitor(settings, store, log).getHistory(now);
+  const history = monitor.getHistory(now);
 
   assert.deepEqual(history.samples, [
     {
@@ -190,11 +192,10 @@ test("falls back to Enphase inverter summary when production CT is inactive", ()
 });
 
 test("combines SunPower and Enphase readings and keeps separate daily history", async () => {
-  const store = createMemoryStore<SolarHistory>();
-  store.write({
+  const saved: SolarHistory = {
     days: [{ date: "2026-03-19", startKwh: 10320, endKwh: 10326, complete: true }],
     samples: [],
-  });
+  };
   const combinedSettings = {
     ...settings,
     enphase: {
@@ -203,7 +204,8 @@ test("combines SunPower and Enphase readings and keeps separate daily history", 
       token: "not-a-jwt",
     },
   };
-  const monitor = new SolarMonitor(combinedSettings, store, log);
+  const monitor = new SolarMonitor(combinedSettings, log);
+  Object.assign(monitor, { history: saved });
 
   Object.assign(monitor, {
     fetchVariables: async () =>
@@ -235,9 +237,9 @@ test("combines SunPower and Enphase readings and keeps separate daily history", 
   assert.equal(status.arrays?.[1].id, "enphase");
 
   // Enphase's first day starts in its own series without inflating SunPower's daily delta.
-  const persisted = store.read();
-  assert.equal(persisted?.enphaseDays?.length, 1);
-  assert.equal(persisted?.enphaseDays?.[0].startKwh, 28868.5);
+  const { history } = monitor as unknown as { history: SolarHistory };
+  assert.equal(history.enphaseDays?.length, 1);
+  assert.equal(history.enphaseDays?.[0].startKwh, 28868.5);
 });
 
 test("stays online with partial error if one solar gateway fails", async () => {
@@ -249,7 +251,7 @@ test("stays online with partial error if one solar gateway fails", async () => {
       token: "not-a-jwt",
     },
   };
-  const monitor = new SolarMonitor(combinedSettings, createMemoryStore<SolarHistory>(), log);
+  const monitor = new SolarMonitor(combinedSettings, log);
 
   Object.assign(monitor, {
     fetchVariables: async () => {
@@ -309,7 +311,6 @@ test("alerts when Enphase JWT is expiring soon or expired", () => {
 });
 
 test("supports consumption-inverted meter mode and computes net grid power", async () => {
-  const store = createMemoryStore<SolarHistory>();
   const monitor = new SolarMonitor(
     {
       ...settings,
@@ -320,7 +321,6 @@ test("supports consumption-inverted meter mode and computes net grid power", asy
         token: "not-a-jwt",
       },
     },
-    store,
     log,
   );
 
@@ -346,7 +346,8 @@ test("supports consumption-inverted meter mode and computes net grid power", asy
   assert.equal(status.productionKw, 4.0);
   assert.equal(status.consumptionKw, 0.8);
   assert.equal(Number(status.houseMeterKw?.toFixed(2)), -3.2);
-  assert.equal(store.read()?.consumptionDays?.[0].startKwh, 12790.5);
+  const { history } = monitor as unknown as { history: SolarHistory };
+  assert.equal(history.consumptionDays?.[0].startKwh, 12790.5);
 });
 
 test("raises alerts for a silent array or missing panels during midday production", async () => {
@@ -359,7 +360,6 @@ test("raises alerts for a silent array or missing panels during midday productio
         token: "not-a-jwt",
       },
     },
-    createMemoryStore<SolarHistory>(),
     log,
   );
 

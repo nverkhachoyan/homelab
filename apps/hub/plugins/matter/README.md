@@ -20,7 +20,7 @@ device has several parts, such as two motors. A light shows only the controls it
 
 ## Schedule
 
-Set daily times on the card. They are saved in the hub's data folder, use the hub's local time (set
+Set daily times on the card. They are saved in the hub's database, use the hub's local time (set
 `TZ`), and a move is retried for up to 30 minutes if the blinds do not answer.
 Moving them from the hub in the meantime cancels that, and clears the alert about it.
 

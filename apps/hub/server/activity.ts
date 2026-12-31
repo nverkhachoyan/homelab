@@ -2,9 +2,7 @@ import { and, desc, eq, ilike, ne, notInArray, or, type SQL } from "drizzle-orm"
 import { z } from "zod";
 import type { HubDb } from "./db/client.js";
 import { activityEvents } from "./db/schema.js";
-import { errorMessage } from "./errors.js";
 import { createLogger } from "./logger.js";
-import type { Store } from "./store.js";
 import type {
   ActivityCategory,
   ActivityEntry,
@@ -20,15 +18,12 @@ const QUERY_FLUSH_TIMEOUT_MS = 2_000;
 const log = createLogger("activity");
 
 export const activityCategorySchema = z.enum(["home", "security", "system", "notify"]);
-const CATEGORIES = new Set<ActivityCategory>(activityCategorySchema.options);
-const TONES = new Set<Tone>(["ok", "warn", "err", "muted"]);
 
 function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, "\\$&");
 }
 
 export interface ActivityLogOptions {
-  store?: Store<ActivityEntry[]>;
   db?: HubDb;
   onChange?: () => void;
   now?: () => number;
@@ -53,21 +48,6 @@ function rowToEntry(row: typeof activityEvents.$inferSelect): ActivityEntry {
     ...(row.detail ? { detail: row.detail } : {}),
     tone: row.tone,
   };
-}
-
-function isValidEntry(entry: unknown): entry is ActivityEntry {
-  if (!entry || typeof entry !== "object") return false;
-  const candidate = entry as Partial<ActivityEntry>;
-  return (
-    typeof candidate.id === "string" &&
-    typeof candidate.timestamp === "string" &&
-    typeof candidate.source === "string" &&
-    typeof candidate.title === "string" &&
-    typeof candidate.category === "string" &&
-    CATEGORIES.has(candidate.category as ActivityCategory) &&
-    typeof candidate.tone === "string" &&
-    TONES.has(candidate.tone as Tone)
-  );
 }
 
 function notificationDetail(entry: NotificationLogEntry): string {
@@ -98,23 +78,15 @@ export function notificationToActivity(entry: NotificationLogEntry): Omit<Activi
 
 export class ActivityLog {
   private entries: ActivityEntry[] = [];
-  private readonly store?: Store<ActivityEntry[]>;
   private readonly db?: HubDb;
   private readonly onChange?: () => void;
   private readonly now: () => number;
   private readonly writes = new WriteQueue(log);
 
   constructor(options: ActivityLogOptions = {}) {
-    this.store = options.store;
     this.db = options.db;
     this.onChange = options.onChange;
     this.now = options.now ?? Date.now;
-    if (!this.db) {
-      const saved = this.store?.read();
-      if (Array.isArray(saved)) {
-        this.entries = saved.filter(isValidEntry).slice(0, MAX_MEMORY_ENTRIES);
-      }
-    }
   }
 
   /** Preloads the latest entries from Postgres into the in-memory cache. */
@@ -139,11 +111,7 @@ export class ActivityLog {
       }))
       .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
     this.entries = seeded;
-    if (this.db) {
-      for (const entry of seeded) this.enqueueInsert(entry);
-    } else {
-      this.persistFile();
-    }
+    for (const entry of seeded) this.enqueueInsert(entry);
   }
 
   record(source: string, input: ActivityInput): ActivityEntry {
@@ -160,11 +128,7 @@ export class ActivityLog {
     };
     this.entries.unshift(entry);
     this.entries.length = Math.min(this.entries.length, MAX_MEMORY_ENTRIES);
-    if (this.db) {
-      this.enqueueInsert(entry);
-    } else {
-      this.persistFile();
-    }
+    this.enqueueInsert(entry);
     this.onChange?.();
     return entry;
   }
@@ -249,13 +213,5 @@ export class ActivityLog {
         })
         .onConflictDoNothing({ target: activityEvents.id });
     });
-  }
-
-  private persistFile(): void {
-    try {
-      this.store?.write(this.entries);
-    } catch (err) {
-      log.warn(`could not persist activity log: ${errorMessage(err)}`);
-    }
   }
 }

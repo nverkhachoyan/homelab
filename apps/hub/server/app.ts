@@ -249,13 +249,12 @@ export function createApp({
     new PermissionManager(
       pluginIds,
       links,
-      undefined,
       () => events?.emit("invalidate", { topic: "status" }),
       config.oidc?.adminGroup,
     );
   const settingsMgr =
     pluginSettings ??
-    new PluginSettingsManager(undefined, () => events?.emit("invalidate", { topic: "status" }));
+    new PluginSettingsManager(() => events?.emit("invalidate", { topic: "status" }));
 
   app.onError(errorResponse);
   app.use("*", async (c, next) => {

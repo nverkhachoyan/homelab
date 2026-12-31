@@ -22,8 +22,8 @@ export default definePlugin({
     enphase: enphaseSettings.optional(),
   }),
 
-  async setup({ settings, store, db, log, every }) {
-    const monitor = new SolarMonitor(settings, store("history"), log, db);
+  async setup({ settings, db, log, every }) {
+    const monitor = new SolarMonitor(settings, log, db);
     await monitor.load();
     every(POLL_INTERVAL_MS, () => monitor.poll());
 

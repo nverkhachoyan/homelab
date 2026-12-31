@@ -6,7 +6,6 @@ import {
   HttpStatusError,
   type HubDb,
   type Logger,
-  type Store,
   solarDays,
   solarSamples,
   sql,
@@ -124,16 +123,14 @@ export class SolarMonitor {
   private enphaseReading?: EnphaseReading;
   private enphaseUpdatedAt?: string;
   private enphaseError?: string;
-  private history: SolarHistory;
+  private history: SolarHistory = { days: [], samples: [] };
   private readonly writes: WriteQueue;
 
   constructor(
     private readonly settings: SolarSettings,
-    private readonly store: Store<SolarHistory>,
     private readonly log: Logger,
     private readonly db?: HubDb,
   ) {
-    this.history = db ? { days: [], samples: [] } : (store.read() ?? { days: [], samples: [] });
     this.writes = new WriteQueue(log);
   }
 
@@ -478,8 +475,6 @@ export class SolarMonitor {
             },
           });
       });
-    } else {
-      this.store.write(this.history);
     }
   }
 

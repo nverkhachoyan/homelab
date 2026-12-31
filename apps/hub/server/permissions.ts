@@ -6,7 +6,6 @@ import type { HubDb } from "./db/client.js";
 import { accessRoles, userPermissionOverrides } from "./db/schema.js";
 import { isUuid } from "./id.js";
 import { createLogger } from "./logger.js";
-import type { Store } from "./store.js";
 import type {
   AccessRole,
   AuthUser,
@@ -65,8 +64,6 @@ export const policyV2Schema = z.object({
   userOverrides: z.record(z.string().min(1), userPermissionOverridesSchema).default({}),
 });
 
-export type StoredAccessPolicy = z.output<typeof policyV2Schema>;
-
 export function defaultPluginAccess(pluginId: string): PluginAccessLevel {
   if (DEFAULT_CONTROL_PLUGINS.has(pluginId)) return "control";
   if (DEFAULT_READ_PLUGINS.has(pluginId)) return "read";
@@ -124,36 +121,12 @@ export class PermissionManager {
   constructor(
     private readonly pluginIds: readonly string[],
     private readonly links: readonly HubLink[],
-    private readonly store?: Store<StoredAccessPolicy | MemberPermissions>,
     private readonly onChange?: () => void,
     private readonly adminGroup?: string,
     private readonly db?: HubDb,
   ) {
     this.roles = new Map();
     this.userOverrides = new Map();
-
-    if (!this.db) {
-      const defaults = buildDefaultPermissions(pluginIds, links);
-      const saved = this.store?.read();
-      const v2 = saved ? policyV2Schema.safeParse(saved) : null;
-      if (v2?.success) {
-        for (const role of v2.data.roles) {
-          this.setNormalizedRole(role, defaults);
-        }
-        for (const [userId, override] of Object.entries(v2.data.userOverrides)) {
-          const cleaned = cleanOverrides(override);
-          if (cleaned) this.userOverrides.set(userId, cleaned);
-        }
-      } else if (saved) {
-        const legacy = memberPermissionsSchema.safeParse(saved);
-        if (legacy.success) {
-          this.setNormalizedRole(
-            { id: DEFAULT_ROLE_ID, name: "Default", source: "builtin", permissions: legacy.data },
-            defaults,
-          );
-        }
-      }
-    }
 
     this.ensureDefaultRole();
   }
@@ -241,15 +214,6 @@ export class PermissionManager {
     };
   }
 
-  private persistStore(): void {
-    const policy: StoredAccessPolicy = {
-      version: 2,
-      roles: [...this.roles.values()],
-      userOverrides: Object.fromEntries(this.userOverrides),
-    };
-    this.store?.write(policy);
-  }
-
   private persistChanges(changes: {
     upsertedRoles?: readonly AccessRole[];
     deletedRoleId?: string;
@@ -267,8 +231,6 @@ export class PermissionManager {
       for (const [userId, overrides] of changes.overrides ?? []) {
         this.persistUserOverrideDb(userId, overrides);
       }
-    } else {
-      this.persistStore();
     }
     this.onChange?.();
   }

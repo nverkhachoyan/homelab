@@ -1,11 +1,4 @@
-import {
-  desc,
-  type HubDb,
-  type Logger,
-  type Store,
-  thermostatEvents,
-  WriteQueue,
-} from "../../server/sdk.js";
+import { desc, type HubDb, type Logger, thermostatEvents, WriteQueue } from "../../server/sdk.js";
 import type {
   HvacAction,
   HvacMode,
@@ -127,17 +120,15 @@ export function detectEvents(
 }
 
 export class ThermostatHistory {
-  private events: ThermostatEvent[];
+  private events: ThermostatEvent[] = [];
   private request?: HubRequest;
   private readonly writes: WriteQueue;
 
   constructor(
-    private readonly store: Store<ThermostatEvent[]>,
     private readonly log: Logger,
     private readonly onEvent?: (event: ThermostatEvent) => void,
     private readonly db?: HubDb,
   ) {
-    this.events = db ? [] : (store.read() ?? []);
     this.writes = new WriteQueue(log);
   }
 
@@ -210,8 +201,6 @@ export class ThermostatHistory {
             });
         }
       });
-    } else {
-      this.store.write(this.events);
     }
   }
 }

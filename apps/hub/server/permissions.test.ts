@@ -1,12 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  buildDefaultPermissions,
-  PermissionManager,
-  type StoredAccessPolicy,
-} from "./permissions.js";
-import { createMemoryStore } from "./store.js";
-import type { MemberPermissions } from "./types.js";
+import { buildDefaultPermissions, PermissionManager } from "./permissions.js";
 
 const links = [
   { label: "Jellyfin", url: "https://tv.example.com" },
@@ -44,10 +38,9 @@ test("builds home-first defaults for family members", () => {
   ]);
 });
 
-test("enforces member permissions while keeping admin unrestricted and persisting updates", () => {
-  const store = createMemoryStore<MemberPermissions>();
+test("enforces member permissions while keeping admin unrestricted", () => {
   let changes = 0;
-  const manager = new PermissionManager(plugins, links, store, () => {
+  const manager = new PermissionManager(plugins, links, () => {
     changes += 1;
   });
 
@@ -87,16 +80,10 @@ test("enforces member permissions while keeping admin unrestricted and persistin
   assert.equal(manager.canAccessPlugin(member, "proxmox-ve", "control"), false);
   assert.equal(manager.canViewSystem(member), true);
   assert.equal(manager.canSpeak(member), false);
-
-  // Reloading from store preserves the admin's saved overrides.
-  const reloaded = new PermissionManager(plugins, links, store);
-  assert.equal(reloaded.canAccessPlugin(member, "proxmox-ve", "read"), true);
-  assert.equal(reloaded.canSpeak(member), false);
 });
 
 test("resolves Pocket ID group roles additively and applies per-user overrides on top", () => {
-  const store = createMemoryStore<StoredAccessPolicy | MemberPermissions>();
-  const manager = new PermissionManager(plugins, links, store, undefined, "admin");
+  const manager = new PermissionManager(plugins, links, undefined, "admin");
 
   manager.syncOidcGroups([
     { name: "admin", friendlyName: "Admins" },
@@ -138,10 +125,6 @@ test("resolves Pocket ID group roles additively and applies per-user overrides o
   manager.setPluginAccess("gate-lock", { users: { "u-both": null } });
   assert.equal(manager.pluginAccess(guestWithGate, "gate-lock"), "control");
 
-  // Reloading from v2 store preserves roles and overrides.
-  const reloaded = new PermissionManager(plugins, links, store, undefined, "admin");
-  assert.equal(reloaded.pluginAccess(guestWithGate, "matter"), "control");
-  assert.equal(reloaded.pluginAccess(guestWithGate, "frigate"), "read");
-  assert.equal(reloaded.deleteRole("default"), false);
-  assert.equal(reloaded.deleteRole("guests"), true);
+  assert.equal(manager.deleteRole("default"), false);
+  assert.equal(manager.deleteRole("guests"), true);
 });

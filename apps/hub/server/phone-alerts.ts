@@ -4,7 +4,6 @@ import type { HubDb } from "./db/client.js";
 import { userAlertPreferences } from "./db/schema.js";
 import { isUuid } from "./id.js";
 import { createLogger } from "./logger.js";
-import type { Store } from "./store.js";
 import type { AlertSettings, PhoneAlert } from "./types.js";
 import { WriteQueue } from "./write-queue.js";
 
@@ -36,15 +35,10 @@ type AlertChoices = z.output<typeof alertChoicesSchema>;
 
 /** What each person wants to hear about on their phones. Everything, until they turn it off. */
 export class PhoneAlerts {
-  private saved: Record<string, AlertChoices>;
+  private saved: Record<string, AlertChoices> = {};
   private readonly writes = new WriteQueue(log);
 
-  constructor(
-    private readonly store?: Store<Record<string, AlertChoices>>,
-    private readonly db?: HubDb,
-  ) {
-    this.saved = db ? {} : (store?.read() ?? {});
-  }
+  constructor(private readonly db?: HubDb) {}
 
   async load(): Promise<void> {
     if (!this.db) return;
@@ -87,8 +81,6 @@ export class PhoneAlerts {
             });
         }
       });
-    } else {
-      this.store?.write(this.saved);
     }
   }
 

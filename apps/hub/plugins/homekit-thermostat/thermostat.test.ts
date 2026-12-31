@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createMemoryStore } from "../../server/sdk.js";
 import type { HapClient } from "./hap-client.js";
 import { ThermostatHistory } from "./history.js";
 import { Thermostat } from "./thermostat.js";
@@ -42,7 +41,7 @@ function setup() {
 
   const thermostat = new Thermostat({
     name: "Test",
-    history: new ThermostatHistory(createMemoryStore(), console),
+    history: new ThermostatHistory(console),
     log: console,
     createClient: () => {
       connections += 1;

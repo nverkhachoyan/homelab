@@ -14,7 +14,7 @@ const URL_PATH = "/api/devices/push-token";
 const TOKEN = "ExponentPushToken[phone]";
 
 async function setup(t: TestContext, { withStore = true } = {}) {
-  const { hub: config } = parseConfig("apiToken: secret");
+  const { hub: config } = parseConfig("apiToken: secret\ndatabase: { url: postgres://unused }");
   const { db } = await openTestDb(t);
   const authStore = new PostgresAuthStore(db);
   const pushTokens = new PostgresPushTokenStore(db);

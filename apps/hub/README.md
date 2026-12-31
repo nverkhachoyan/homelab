@@ -22,8 +22,10 @@ It is meant for people who are happy to edit a config file and a bit of TypeScri
 pnpm install
 cp hub.example.yaml hub.yaml          # then edit it
 pnpm build
-HUB_API_TOKEN=change-me MQTT_PASSWORD=... JELLYFIN_API_KEY=... pnpm start
+HUB_DB_URL=postgres://hub:...@localhost:5432/hub HUB_API_TOKEN=change-me MQTT_PASSWORD=... JELLYFIN_API_KEY=... pnpm start
 ```
+
+The hub needs PostgreSQL, which holds everything it remembers. It creates its own tables on startup.
 
 `pnpm build` compiles the server and exports the web app to `dist/web`, which the hub serves.
 
@@ -32,15 +34,13 @@ HUB_API_TOKEN=change-me MQTT_PASSWORD=... JELLYFIN_API_KEY=... pnpm start
 ```sh
 docker build -t homelab-hub .
 docker run -p 8080:8080 --env-file secrets.env \
-  -v ./hub.yaml:/etc/hub/hub.yaml:ro -v ./data:/data homelab-hub
+  -v ./hub.yaml:/etc/hub/hub.yaml:ro homelab-hub
 ```
-
-Set `dataDir: /data` there. The data folder must be writable by user 1000.
 
 Every request (except `/healthz`, `/readyz`, `/api/auth/*`, and the SPA shell when OIDC is enabled) requires
 one of:
 
-- **Pocket ID / OIDC passkey sign-in** (when `database:` and `oidc:` are configured): standard
+- **Pocket ID / OIDC passkey sign-in** (when `oidc:` is configured): standard
   Authorization Code + PKCE flow via `/api/auth/login` → `/api/auth/callback`, backed by PostgreSQL
   `users` and sliding `sessions` tables (`HttpOnly; SameSite=Lax` cookie for web, with `Origin` /
   `Sec-Fetch-Site` CSRF protection). For a native mobile (Expo) client, pass
@@ -57,7 +57,17 @@ one of:
   speech tools, `read` for `GET /api/*`, `control` for mutating `/api/*`, `admin` for everything).
 - **Cloudflare Access** (optional / transitional): verified via `Cf-Access-Jwt-Assertion`.
 
-For local work, `DEV_BYPASS_AUTH=true pnpm dev:server` watches `server/` and `plugins/` and
+For local work, `pnpm dev:db` starts PostgreSQL in Docker and keeps its data in a volume
+(`docker compose down -v` deletes it). A `hub.yaml` for it can be as small as this:
+
+```yaml
+apiToken: dev
+database:
+  url: postgres://hub:hub@127.0.0.1:5433/hub
+plugins: {}
+```
+
+Then `DEV_BYPASS_AUTH=true pnpm dev:server` watches `server/` and `plugins/` and
 restarts the hub on changes (with auth disabled and a dev-safe MQTT `clientId`, also overridable via
 `MQTT_CLIENT_ID`), while `pnpm dev:web` serves the web app with live reload and proxies API calls to
 `HUB_URL` (default `http://127.0.0.1:8080`).
@@ -105,7 +115,7 @@ dismiss one, which hides it for them alone, on all their devices, until it happe
 ### Push notifications
 
 The app asks for permission after sign-in and registers its Expo push token with the hub. This needs
-`database:` and `oidc:`, and a real device with a build from above, not Expo Go.
+`oidc:`, and a real device with a build from above, not Expo Go.
 
 | Notification | Who can get it |
 |---|---|
@@ -136,8 +146,7 @@ no valid push key for that platform: check it with `eas credentials`.
 - `${NAME}` is replaced by an environment variable, so secrets stay out of the file.
 - Each plugin's settings are the `settings` schema at the top of its `server.ts`.
 - A plugin with wrong settings shows an error on the dashboard. The rest of the hub keeps working.
-- Notification history is persisted in PostgreSQL (or `<dataDir>/notifications.json` when no
-  database is configured).
+- `database:` is required. A `dataDir:` from an older `hub.yaml` is ignored.
 - Pinned certificates in `NODE_EXTRA_CA_CERTS` are checked automatically and raise a hub alert
   within 30 days of expiration.
 
@@ -306,7 +315,7 @@ keeps those from being shown twice. Pass a function defined outside the componen
 |---|---|
 | `settings` | Your validated settings |
 | `every(ms, task)` | Run a task now and then repeatedly. Failures are logged, and runs never overlap |
-| `store(name)` | Keep JSON in `<dataDir>/<id>-<name>.json` |
+| `store(name)` | Keep JSON in PostgreSQL, in the `kv_store` row `<id>-<name>` |
 | `mqtt` | `subscribe` and `publish` |
 | `events` | Send events to, and receive them from, other plugins. The list is in `server/events.ts` |
 | `notify(...)` | Speak through whichever plugin provides a speaker |

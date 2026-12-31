@@ -61,6 +61,7 @@ async function setup({
 }: SetupOptions = {}) {
   const { hub: config } = parseConfig(`
 ${authYaml}
+${authYaml.includes("database:") ? "" : "database: { url: postgres://unused }"}
 title: Test Hub
 links:
   - label: Docs
@@ -1303,7 +1304,7 @@ test("separates /healthz liveness from /readyz DB readiness and logs error/slow 
   let shuttingDown = false;
   let readyMode: "ok" | "fail" | "hang" = "ok";
 
-  const { hub: config } = parseConfig("apiToken: secret");
+  const { hub: config } = parseConfig("apiToken: secret\ndatabase: { url: postgres://unused }");
   const notifier = new Notifier();
   const host = new PluginHost(
     {
@@ -1578,7 +1579,6 @@ database:
   const permissions = new PermissionManager(
     ["broken", "matter", "frigate"],
     config.links,
-    undefined,
     undefined,
     "admin",
     db,

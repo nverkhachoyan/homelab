@@ -67,7 +67,6 @@ export default definePlugin({
     if (!pairing) throw new Error("Not paired yet, see the plugin's README");
 
     const history = new ThermostatHistory(
-      store("history"),
       log,
       (event) => {
         recordActivity({ category: "home", ...describeThermostatEvent(event) });

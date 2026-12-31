@@ -11,12 +11,11 @@ import { PermissionManager } from "./permissions.js";
 import { PluginHost } from "./plugin-host.js";
 import { DEFAULT_PLUGIN_SETTINGS, PluginSettingsManager } from "./plugin-settings.js";
 import { createMemoryStore } from "./store.js";
-import type { AdminOverviewResponse, HubStatus, PluginSettings } from "./types.js";
+import type { AdminOverviewResponse, HubStatus } from "./types.js";
 
-test("PluginSettingsManager persists updates and notifies on change", () => {
-  const store = createMemoryStore<Record<string, Partial<PluginSettings>>>();
+test("PluginSettingsManager applies updates and notifies on change", () => {
   let changes = 0;
-  const manager = new PluginSettingsManager(store, () => {
+  const manager = new PluginSettingsManager(() => {
     changes += 1;
   });
 
@@ -26,16 +25,13 @@ test("PluginSettingsManager persists updates and notifies on change", () => {
   assert.equal(updated.muteVoice, true);
   assert.equal(updated.showCards, true);
   assert.equal(changes, 1);
-
-  const reloaded = new PluginSettingsManager(store);
-  assert.equal(reloaded.get("frigate").showOnOverview, false);
-  assert.equal(reloaded.get("frigate").muteVoice, true);
 });
 
 test("admin routes update plugin settings, per-plugin access, roles, and user overrides", async (t) => {
   const config = parseConfig(`
 title: Test Hub
 apiToken: admin-secret
+database: { url: postgres://unused }
 links:
   - { label: Jellyfin, url: https://tv.example.com }
 plugins:
@@ -74,7 +70,6 @@ plugins:
   const permissions = new PermissionManager(
     ["frigate", "matter"],
     config.links,
-    undefined,
     undefined,
     "admin",
   );
