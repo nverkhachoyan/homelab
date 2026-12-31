@@ -1,4 +1,5 @@
 import { and, desc, eq, ilike, ne, notInArray, or, type SQL } from "drizzle-orm";
+import { z } from "zod";
 import type { HubDb } from "./db/client.js";
 import { activityEvents } from "./db/schema.js";
 import { errorMessage } from "./errors.js";
@@ -11,13 +12,20 @@ import type {
   NotificationLogEntry,
   Tone,
 } from "./types.js";
+import { WriteQueue } from "./write-queue.js";
 
 const MAX_MEMORY_ENTRIES = 100;
 const MAX_DB_QUERY_LIMIT = 500;
+const QUERY_FLUSH_TIMEOUT_MS = 2_000;
 const log = createLogger("activity");
 
-const CATEGORIES = new Set<ActivityCategory>(["home", "security", "system", "notify"]);
+export const activityCategorySchema = z.enum(["home", "security", "system", "notify"]);
+const CATEGORIES = new Set<ActivityCategory>(activityCategorySchema.options);
 const TONES = new Set<Tone>(["ok", "warn", "err", "muted"]);
+
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, "\\$&");
+}
 
 export interface ActivityLogOptions {
   store?: Store<ActivityEntry[]>;
@@ -38,10 +46,7 @@ export interface ActivityListOptions {
 function rowToEntry(row: typeof activityEvents.$inferSelect): ActivityEntry {
   return {
     id: row.id,
-    timestamp:
-      row.occurredAt instanceof Date
-        ? row.occurredAt.toISOString()
-        : new Date(row.occurredAt).toISOString(),
+    timestamp: row.occurredAt.toISOString(),
     source: row.source,
     category: row.category,
     title: row.title,
@@ -65,22 +70,29 @@ function isValidEntry(entry: unknown): entry is ActivityEntry {
   );
 }
 
+function notificationDetail(entry: NotificationLogEntry): string {
+  if (entry.status === "sent") {
+    const verb = entry.mode === "announce" ? "Announced" : "Spoke";
+    return `${verb} on ${entry.device}${entry.reason ? ` (${entry.reason})` : ""}`;
+  }
+  const label = entry.status === "skipped" ? "Skipped" : "Failed";
+  return `${label}${entry.reason ? `: ${entry.reason}` : ""}`;
+}
+
+const NOTIFICATION_TONE: Record<NotificationLogEntry["status"], Tone> = {
+  sent: "ok",
+  skipped: "muted",
+  error: "err",
+};
+
 export function notificationToActivity(entry: NotificationLogEntry): Omit<ActivityEntry, "id"> {
-  const verb = entry.mode === "announce" ? "Announced" : "Spoke";
-  const detail =
-    entry.status === "sent"
-      ? `${verb} on ${entry.device}${entry.reason ? ` (${entry.reason})` : ""}`
-      : entry.status === "skipped"
-        ? `Skipped${entry.reason ? `: ${entry.reason}` : ""}`
-        : `Failed${entry.reason ? `: ${entry.reason}` : ""}`;
-  const tone: Tone = entry.status === "error" ? "err" : entry.status === "skipped" ? "muted" : "ok";
   return {
     timestamp: entry.timestamp,
     source: entry.source,
     category: "notify",
     title: entry.message,
-    detail,
-    tone,
+    detail: notificationDetail(entry),
+    tone: NOTIFICATION_TONE[entry.status],
   };
 }
 
@@ -90,7 +102,7 @@ export class ActivityLog {
   private readonly db?: HubDb;
   private readonly onChange?: () => void;
   private readonly now: () => number;
-  private writeChain: Promise<void> = Promise.resolve();
+  private readonly writes = new WriteQueue(log);
 
   constructor(options: ActivityLogOptions = {}) {
     this.store = options.store;
@@ -111,7 +123,7 @@ export class ActivityLog {
     const rows = await this.db
       .select()
       .from(activityEvents)
-      .orderBy(desc(activityEvents.occurredAt))
+      .orderBy(desc(activityEvents.occurredAt), desc(activityEvents.id))
       .limit(MAX_MEMORY_ENTRIES);
     this.entries = rows.map(rowToEntry);
   }
@@ -180,7 +192,9 @@ export class ActivityLog {
   /** Queries full history from Postgres when configured, or falls back to in-memory list(). */
   async query(options: ActivityListOptions = {}): Promise<ActivityEntry[]> {
     if (!this.db) return this.list(options);
-    await this.flush();
+    const q = options.q?.trim();
+    if (q?.includes("\0") || options.source?.includes("\0")) return [];
+    await this.writes.flush(QUERY_FLUSH_TIMEOUT_MS);
     const limit = Math.max(1, Math.min(MAX_DB_QUERY_LIMIT, options.limit ?? 100));
     const conditions: SQL[] = [];
 
@@ -196,9 +210,8 @@ export class ActivityLog {
     if (options.source) {
       conditions.push(eq(activityEvents.source, options.source));
     }
-    const q = options.q?.trim();
     if (q) {
-      const pattern = `%${q}%`;
+      const pattern = `%${escapeLike(q)}%`;
       const searchCond = or(
         ilike(activityEvents.title, pattern),
         ilike(activityEvents.detail, pattern),
@@ -210,36 +223,32 @@ export class ActivityLog {
       .select()
       .from(activityEvents)
       .where(conditions.length > 0 ? and(...conditions) : undefined)
-      .orderBy(desc(activityEvents.occurredAt))
+      .orderBy(desc(activityEvents.occurredAt), desc(activityEvents.id))
       .limit(limit);
     return rows.map(rowToEntry);
   }
 
   async flush(): Promise<void> {
-    await this.writeChain;
+    await this.writes.flush();
   }
 
   private enqueueInsert(entry: ActivityEntry): void {
     const db = this.db;
     if (!db) return;
-    this.writeChain = this.writeChain
-      .then(async () => {
-        await db
-          .insert(activityEvents)
-          .values({
-            id: entry.id,
-            occurredAt: new Date(entry.timestamp),
-            source: entry.source,
-            category: entry.category,
-            title: entry.title,
-            detail: entry.detail ?? null,
-            tone: entry.tone,
-          })
-          .onConflictDoNothing({ target: activityEvents.id });
-      })
-      .catch((err) => {
-        log.warn(`could not persist activity entry: ${errorMessage(err)}`);
-      });
+    this.writes.enqueue("persisting activity entry", async () => {
+      await db
+        .insert(activityEvents)
+        .values({
+          id: entry.id,
+          occurredAt: new Date(entry.timestamp),
+          source: entry.source,
+          category: entry.category,
+          title: entry.title,
+          detail: entry.detail ?? null,
+          tone: entry.tone,
+        })
+        .onConflictDoNothing({ target: activityEvents.id });
+    });
   }
 
   private persistFile(): void {

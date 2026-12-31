@@ -1,4 +1,4 @@
-import { desc } from "drizzle-orm";
+import { desc, notInArray } from "drizzle-orm";
 import type { HubDb } from "./db/client.js";
 import { notifications } from "./db/schema.js";
 import { errorMessage } from "./errors.js";
@@ -7,9 +7,11 @@ import type { Speaker } from "./plugin.js";
 import type { PushSink } from "./push.js";
 import type { Store } from "./store.js";
 import type { NotificationLogEntry, NotifyRequest, NotifyResponse } from "./types.js";
+import { WriteQueue } from "./write-queue.js";
 
 const MAX_LOG_ENTRIES = 30;
 const MAX_DB_QUERY_LIMIT = 200;
+const QUERY_FLUSH_TIMEOUT_MS = 2_000;
 const log = createLogger("notify");
 
 export interface NotifierOptions {
@@ -23,8 +25,7 @@ export interface NotifierOptions {
 function rowToNotification(row: typeof notifications.$inferSelect): NotificationLogEntry {
   return {
     id: row.id,
-    timestamp:
-      row.sentAt instanceof Date ? row.sentAt.toISOString() : new Date(row.sentAt).toISOString(),
+    timestamp: row.sentAt.toISOString(),
     mode: row.mode,
     device: row.device,
     message: row.message,
@@ -43,7 +44,7 @@ export class Notifier {
   private readonly push?: PushSink;
   private readonly onChange?: () => void;
   private readonly onRecord?: (entry: NotificationLogEntry) => void;
-  private writeChain: Promise<void> = Promise.resolve();
+  private readonly writes = new WriteQueue(log);
 
   constructor(options: NotifierOptions = {}) {
     this.store = options.store;
@@ -70,7 +71,7 @@ export class Notifier {
     const rows = await this.db
       .select()
       .from(notifications)
-      .orderBy(desc(notifications.sentAt))
+      .orderBy(desc(notifications.sentAt), desc(notifications.id))
       .limit(MAX_LOG_ENTRIES);
     this.entries = rows.map(rowToNotification);
   }
@@ -79,20 +80,30 @@ export class Notifier {
     return [...this.entries];
   }
 
-  async query(limit = MAX_LOG_ENTRIES): Promise<NotificationLogEntry[]> {
-    if (!this.db) return this.getLog().slice(0, Math.max(1, limit));
-    await this.flush();
+  async query(
+    limit = MAX_LOG_ENTRIES,
+    options: { excludeSources?: readonly string[] } = {},
+  ): Promise<NotificationLogEntry[]> {
+    const excluded = options.excludeSources?.length ? new Set(options.excludeSources) : undefined;
+    if (!this.db) {
+      const list = excluded
+        ? this.entries.filter((entry) => !excluded.has(entry.source))
+        : this.entries;
+      return list.slice(0, Math.max(1, limit)).map((entry) => ({ ...entry }));
+    }
+    await this.writes.flush(QUERY_FLUSH_TIMEOUT_MS);
     const clamped = Math.max(1, Math.min(MAX_DB_QUERY_LIMIT, limit));
     const rows = await this.db
       .select()
       .from(notifications)
-      .orderBy(desc(notifications.sentAt))
+      .where(excluded ? notInArray(notifications.source, [...excluded]) : undefined)
+      .orderBy(desc(notifications.sentAt), desc(notifications.id))
       .limit(clamped);
     return rows.map(rowToNotification);
   }
 
   async flush(): Promise<void> {
-    await this.writeChain;
+    await this.writes.flush();
   }
 
   async send(request: NotifyRequest & { source: string }): Promise<NotifyResponse> {
@@ -152,26 +163,22 @@ export class Notifier {
     this.entries.length = Math.min(this.entries.length, MAX_LOG_ENTRIES);
     if (this.db) {
       const db = this.db;
-      this.writeChain = this.writeChain
-        .then(async () => {
-          await db
-            .insert(notifications)
-            .values({
-              id: saved.id,
-              sentAt: new Date(saved.timestamp),
-              mode: saved.mode,
-              device: saved.device,
-              message: saved.message,
-              urgent: saved.urgent,
-              status: saved.status,
-              reason: saved.reason ?? null,
-              source: saved.source,
-            })
-            .onConflictDoNothing({ target: notifications.id });
-        })
-        .catch((err) => {
-          log.warn(`could not persist notification: ${errorMessage(err)}`);
-        });
+      this.writes.enqueue("persisting notification", async () => {
+        await db
+          .insert(notifications)
+          .values({
+            id: saved.id,
+            sentAt: new Date(saved.timestamp),
+            mode: saved.mode,
+            device: saved.device,
+            message: saved.message,
+            urgent: saved.urgent,
+            status: saved.status,
+            reason: saved.reason ?? null,
+            source: saved.source,
+          })
+          .onConflictDoNothing({ target: notifications.id });
+      });
     } else {
       try {
         this.store?.write(this.entries);

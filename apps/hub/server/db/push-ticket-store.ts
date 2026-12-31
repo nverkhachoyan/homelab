@@ -18,10 +18,6 @@ export interface PushTicketStore {
   pruneExpired(cutoff: Date): Promise<number>;
 }
 
-function toDate(value: Date | string): Date {
-  return value instanceof Date ? value : new Date(value);
-}
-
 export class PostgresPushTicketStore implements PushTicketStore {
   constructor(private readonly db: HubDb) {}
 
@@ -52,8 +48,8 @@ export class PostgresPushTicketStore implements PushTicketStore {
       ticketId: row.ticketId,
       token: row.token,
       platform: row.platform,
-      sentAt: toDate(row.sentAt),
-      checkAfter: toDate(row.checkAfter),
+      sentAt: row.sentAt,
+      checkAfter: row.checkAfter,
     }));
   }
 
