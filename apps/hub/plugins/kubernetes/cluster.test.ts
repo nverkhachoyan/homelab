@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import type { Logger } from "../../server/sdk.js";
 import {
@@ -7,6 +9,7 @@ import {
   parseBytes,
   parseCpuCores,
   parseNodes,
+  readDiskUsage,
   summarizePods,
 } from "./client.js";
 import { KubernetesMonitor } from "./cluster.js";
@@ -186,4 +189,50 @@ test("KubernetesMonitor raises alerts for node pressure, full disk, and crashing
     "Kubernetes k3s root disk is 88% full (3.8 GB free).",
     "Kubernetes pod cloudflared/cloudflared-abc is CrashLoopBackOff.",
   ]);
+});
+
+test("KubernetesMonitor reports every disk and alerts only on those over the threshold", async () => {
+  const root = { label: "k3s root", path: "/data", usedPercent: 40, availGb: 19.3, totalGb: 32.2 };
+  const data = {
+    label: "k3s data",
+    path: "/mnt/longhorn",
+    usedPercent: 85,
+    availGb: 15,
+    totalGb: 100,
+  };
+  let disks = [root, data];
+  const monitor = new KubernetesMonitor(settings, log, async () => ({
+    nodes: [],
+    metrics: [],
+    pods: [],
+    disks,
+  }));
+
+  await monitor.poll(NOW);
+  assert.deepEqual(monitor.getStatus().disks, [root, data]);
+  assert.deepEqual(monitor.getAlerts(), ["Kubernetes k3s data disk is 85% full (15 GB free)."]);
+
+  disks = [{ ...root, usedPercent: 91, availGb: 2.9 }, data];
+  await monitor.poll(NOW);
+  assert.deepEqual(monitor.getAlerts(), [
+    "Kubernetes k3s root disk is 91% full (2.9 GB free).",
+    "Kubernetes k3s data disk is 85% full (15 GB free).",
+  ]);
+});
+
+test("readDiskUsage reads real paths and skips missing ones", () => {
+  const readable = os.tmpdir();
+  const missing = path.join(readable, "hub-disk-usage-does-not-exist");
+  const disks = readDiskUsage([
+    { label: "missing", path: missing },
+    { label: "readable", path: readable },
+  ]);
+
+  assert.equal(disks.length, 1);
+  const [disk] = disks;
+  assert.equal(disk.label, "readable");
+  assert.equal(disk.path, readable);
+  assert.ok(disk.totalGb > 0);
+  assert.ok(disk.availGb >= 0 && disk.availGb <= disk.totalGb);
+  assert.ok(disk.usedPercent >= 0 && disk.usedPercent <= 100);
 });

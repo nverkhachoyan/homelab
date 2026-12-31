@@ -116,4 +116,7 @@ plugins:
     host: 192.168.1.11
     upsName: cyberpower
 
-  kubernetes: {}
+  kubernetes:
+    diskPaths:
+      - { label: k3s root, path: /data }
+      - { label: k3s data, path: /mnt/longhorn }
