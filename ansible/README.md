@@ -237,8 +237,8 @@ upgrade, bump `frigate_version` and run the playbook. If the patch step fails,
 Frigate keeps running the old release; redo the patch against the new
 `frigate/review/maintainer.py`, or drop it if Frigate has fixed this.
 
-Frigate publishes events over Tailscale to the Mosquitto MQTT broker on
-`k3s-server-01` (`100.115.227.90:31883`) using the `frigate` login, where
+Frigate publishes events over the LAN to the Mosquitto MQTT broker on
+`k3s-server-01` (`192.168.1.21:31883`) using the `frigate` login, where
 `homelab-hub` subscribes to doorbell ring events to announce them on the Echo.
 
 Face recognition downloads its models the first time Frigate starts with it
