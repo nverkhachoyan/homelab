@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createMemoryStore } from "../../server/sdk.js";
 import { Scheduler, type ScheduleState } from "./schedule.js";
 
-const silentLog = { info() {}, warn() {}, error() {} };
+const silentLog = { debug() {}, info() {}, warn() {}, error() {} };
 const MOVES = [
   { at: "11:00", openPercent: 73 },
   { at: "19:00", openPercent: 11 },

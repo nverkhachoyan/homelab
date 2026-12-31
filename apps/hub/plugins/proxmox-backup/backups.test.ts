@@ -45,7 +45,7 @@ function setup() {
       certificateName: "pbs",
       staleAfterHours: 36,
     },
-    { info() {}, warn() {}, error() {} },
+    { debug() {}, info() {}, warn() {}, error() {} },
     async (resource) => {
       if (!pbs.up) throw new Error("unreachable");
       return resource === "snapshots" ? [] : { used: pbs.used, total: 100 };

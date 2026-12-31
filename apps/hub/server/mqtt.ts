@@ -1,6 +1,10 @@
 import os from "node:os";
 import mqtt, { type MqttClient as Connection } from "mqtt";
 import type { HubConfig } from "./config.js";
+import { errorMessage } from "./errors.js";
+import { createLogger } from "./logger.js";
+
+const log = createLogger("mqtt");
 
 export interface MqttMessage {
   topic: string;
@@ -75,17 +79,17 @@ export class MqttConnection implements MqttClient {
 
     this.client.on("connect", () => {
       this.connected = true;
-      console.log(`[mqtt] connected to ${this.settings.url}`);
+      log.info(`connected to ${this.settings.url}`);
       for (const { filter } of this.subscriptions) this.subscribeOnBroker(filter);
     });
 
     this.client.on("close", () => {
-      if (this.connected) console.warn("[mqtt] disconnected");
+      if (this.connected) log.warn("disconnected");
       this.connected = false;
     });
 
     this.client.on("error", (err) => {
-      console.error("[mqtt] error:", err.message);
+      log.error(`error: ${err.message}`);
     });
 
     this.client.on("message", (topic, payload, packet) => {
@@ -106,7 +110,7 @@ export class MqttConnection implements MqttClient {
 
   private subscribeOnBroker(filter: string): void {
     this.client?.subscribe(filter, (err) => {
-      if (err) console.error(`[mqtt] subscribe ${filter} error:`, err.message);
+      if (err) log.error(`subscribe ${filter} error: ${err.message}`);
     });
   }
 
@@ -116,7 +120,7 @@ export class MqttConnection implements MqttClient {
       try {
         handler(message);
       } catch (err) {
-        console.error(`[mqtt] handler error for ${message.topic}:`, err);
+        log.error(`handler error for ${message.topic}: ${errorMessage(err)}`);
       }
     }
   }

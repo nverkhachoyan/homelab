@@ -1020,6 +1020,102 @@ test("pushes non-admin activity visibility into SQL so limit returns authorized 
   );
 });
 
+test("separates /healthz liveness from /readyz DB readiness and logs error/slow requests", async (t) => {
+  const warnings: string[] = [];
+  t.mock.method(console, "warn", (line: string) => warnings.push(String(line)));
+
+  let shuttingDown = false;
+  let readyMode: "ok" | "fail" | "hang" = "ok";
+
+  const { hub: config } = parseConfig("apiToken: secret");
+  const notifier = new Notifier();
+  const host = new PluginHost(
+    {
+      events: new EventBus(),
+      mqtt: null,
+      store: () => createMemoryStore(),
+      notify: (req) => notifier.send(req),
+    },
+    async () => ({
+      settings: z.object({}),
+      setup: () => ({
+        routes(app) {
+          app.get("/slow", async (c) => {
+            await new Promise((resolve) => setTimeout(resolve, 25));
+            return c.json({ ok: true });
+          });
+        },
+      }),
+    }),
+  );
+  await host.loadAll({ slow: {} });
+
+  const app = createApp({
+    config,
+    host,
+    notifier,
+    isMqttConnected: () => null,
+    isShuttingDown: () => shuttingDown,
+    checkReady: async () => {
+      if (readyMode === "ok") return true;
+      if (readyMode === "fail") throw new Error("db down");
+      return new Promise<boolean>(() => {});
+    },
+    readyTimeoutMs: 25,
+    slowRequestMs: 10,
+    webDir: "/nonexistent",
+  });
+
+  // Healthy state: both /healthz and /readyz return 200 without auth.
+  assert.equal((await app.request("/healthz")).status, 200);
+  assert.equal((await app.request("/readyz")).status, 200);
+
+  // Failing DB: /healthz stays 200 (alive), /readyz returns 503.
+  readyMode = "fail";
+  assert.equal((await app.request("/healthz")).status, 200);
+  const failedReady = await app.request("/readyz");
+  assert.equal(failedReady.status, 503);
+  assert.deepEqual(await failedReady.json(), { status: "not_ready" });
+
+  // Hung DB probe times out promptly and returns 503.
+  readyMode = "hang";
+  assert.equal((await app.request("/readyz")).status, 503);
+
+  // Probe endpoints must not spam request logs even when returning 503.
+  assert.equal(warnings.length, 0);
+
+  // Shutting down: both /healthz and /readyz return 503.
+  shuttingDown = true;
+  readyMode = "ok";
+  assert.equal((await app.request("/healthz")).status, 503);
+  const shuttingReady = await app.request("/readyz");
+  assert.equal(shuttingReady.status, 503);
+  assert.deepEqual(await shuttingReady.json(), { status: "shutting_down" });
+  assert.equal(warnings.length, 0);
+
+  // Slow and 4xx requests are logged by request logging middleware.
+  const slowRes = await app.request("/api/plugins/slow/slow", {
+    headers: { authorization: "Bearer secret" },
+  });
+  assert.equal(slowRes.status, 200);
+  assert.equal(
+    (await app.request("/api/missing", { headers: { authorization: "Bearer secret" } })).status,
+    404,
+  );
+  assert.ok(warnings.some((line) => line.includes("/api/plugins/slow/slow -> 200")));
+  assert.ok(warnings.some((line) => line.includes("/api/missing -> 404")));
+
+  // Without a DB readiness check configured, /readyz returns 200 when not shutting down.
+  const noDbApp = createApp({
+    config,
+    host,
+    notifier,
+    isMqttConnected: () => null,
+    webDir: "/nonexistent",
+  });
+  assert.equal((await noDbApp.request("/readyz")).status, 200);
+});
+
 test("enforces role-based plugin/system permissions and admin user management API", async (t) => {
   const { db } = await openTestDb(t);
   const authStore = new PostgresAuthStore(db);

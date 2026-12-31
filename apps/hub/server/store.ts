@@ -1,5 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
+import { errorMessage } from "./errors.js";
+import { createLogger } from "./logger.js";
+
+const log = createLogger("store");
 
 export interface Store<T> {
   read(): T | undefined;
@@ -13,7 +17,7 @@ export function createFileStore<T>(file: string): Store<T> {
       try {
         return JSON.parse(fs.readFileSync(file, "utf8")) as T;
       } catch (err) {
-        console.warn(`[store] failed reading ${file}:`, err);
+        log.warn(`failed reading ${file}: ${errorMessage(err)}`);
         return undefined;
       }
     },
@@ -23,7 +27,7 @@ export function createFileStore<T>(file: string): Store<T> {
         fs.writeFileSync(`${file}.tmp`, JSON.stringify(value, null, 2), { mode: 0o600 });
         fs.renameSync(`${file}.tmp`, file);
       } catch (err) {
-        console.error(`[store] failed saving ${file}:`, err);
+        log.error(`failed saving ${file}: ${errorMessage(err)}`);
       }
     },
   };

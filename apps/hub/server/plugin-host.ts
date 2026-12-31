@@ -100,7 +100,7 @@ export class PluginHost {
         try {
           await parts.stop?.();
         } catch (err) {
-          console.warn(`[${id}] stopping failed: ${errorMessage(err)}`);
+          createLogger(id).warn(`stopping failed: ${errorMessage(err)}`);
         }
       }),
     );

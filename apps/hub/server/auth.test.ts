@@ -149,7 +149,7 @@ test("rejects JWTs that fail verification", async (t) => {
   }
   assert.equal(warn.mock.callCount(), Object.keys(invalid).length);
   for (const call of warn.mock.calls) {
-    assert.equal(call.arguments[0], "[auth] invalid Cf-Access-Jwt-Assertion:");
+    assert.match(String(call.arguments[0]), /\[auth\] invalid Cf-Access-Jwt-Assertion:/);
   }
 });
 

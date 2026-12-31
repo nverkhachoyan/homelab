@@ -67,7 +67,7 @@ test("treats a query without matches as empty but keeps other failures", () => {
   assert.throws(() => emptyIfNoMatches(new HttpStatusError(500)), /HTTP 500/);
 });
 
-const log: Logger = { info: () => {}, warn: () => {}, error: () => {} };
+const log: Logger = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
 const settings = { url: "https://pvs.invalid", password: "" };
 
 function sampleAt(at: Date, productionKw: number | null): SolarSample {

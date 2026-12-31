@@ -1,7 +1,11 @@
 import type { MiddlewareHandler } from "hono";
 import { type AuthMethod, hasScope } from "../auth.js";
 import type { AuthScope } from "../config.js";
+import { createLogger } from "../logger.js";
 import type { Principal } from "../permissions.js";
+
+const log = createLogger("http");
+
 import type { AuthUser } from "../types.js";
 
 export interface AppVariables {
@@ -26,7 +30,7 @@ export function getPrincipal(c: {
 export function requireScope(scope: AuthScope): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     if (!hasScope(c.get("scopes"), scope)) {
-      console.warn(`[http] rejected insufficient scope for ${c.req.method} ${c.req.path}`);
+      log.warn(`rejected insufficient scope for ${c.req.method} ${c.req.path}`);
       return c.json({ error: "forbidden" }, 403);
     }
     return next();

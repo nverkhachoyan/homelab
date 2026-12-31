@@ -37,7 +37,7 @@ docker run -p 8080:8080 --env-file secrets.env \
 
 Set `dataDir: /data` there. The data folder must be writable by user 1000.
 
-Every request (except `/healthz`, `/api/auth/*`, and the SPA shell when OIDC is enabled) requires
+Every request (except `/healthz`, `/readyz`, `/api/auth/*`, and the SPA shell when OIDC is enabled) requires
 one of:
 
 - **Pocket ID / OIDC passkey sign-in** (when `database:` and `oidc:` are configured): standard
@@ -53,9 +53,24 @@ one of:
   speech tools, `read` for `GET /api/*`, `control` for mutating `/api/*`, `admin` for everything).
 - **Cloudflare Access** (optional / transitional): verified via `Cf-Access-Jwt-Assertion`.
 
-For local work, `DEV_BYPASS_AUTH=true pnpm start` turns auth off (and uses a dev-safe MQTT
-`clientId`, also overridable via `MQTT_CLIENT_ID`), and `pnpm dev:web` serves the web app with live
-reload. It passes API calls on to the hub at `HUB_URL` (default `http://127.0.0.1:8080`).
+For local work, `DEV_BYPASS_AUTH=true pnpm dev:server` watches `server/` and `plugins/` and
+restarts the hub on changes (with auth disabled and a dev-safe MQTT `clientId`, also overridable via
+`MQTT_CLIENT_ID`), while `pnpm dev:web` serves the web app with live reload and proxies API calls to
+`HUB_URL` (default `http://127.0.0.1:8080`).
+
+### Health checks, logging, and database migrations
+
+- `GET /healthz` is the liveness probe (`200` while alive, `503` while shutting down).
+- `GET /readyz` is the readiness probe (`200` when ready, `503` while shutting down or when
+  PostgreSQL fails a short-timeout `SELECT 1` check).
+- Server logs flow through `server/logger.ts` with configurable `LOG_LEVEL` (`debug`, `info`,
+  `warn`, `error`; default `info`) and `LOG_FORMAT` (`text` default, or `json` for structured logs).
+- PostgreSQL tables are managed with Drizzle ORM (`server/db/schema.ts` and SQL migrations under
+  `server/db/migrations/`). After editing `server/db/schema.ts`, run `pnpm db:generate` to create a
+  new migration. Migrations apply automatically on startup.
+- Optional `database.retention` settings in `hub.yaml` bound append-only history tables
+  (`activityDays: 90`, `notificationsDays: 90`, `thermostatEventsDays: 365`,
+  `solarSamplesDays: 30`; `solar_days` daily rollups are kept indefinitely).
 
 ## Mobile app
 
@@ -102,9 +117,10 @@ They are sent through Expo's push service, alongside `push:`. Expo sees their te
 event ids, but no images. Set `EXPO_ACCESS_TOKEN` if the Expo project requires one. Signing out,
 revoking a session or disabling a user stops them for that device.
 
-The hub asks Expo for delivery receipts 15 minutes after sending, and logs what Apple or Google
-refused under `[expo-push]`. A restart in between skips that check. `InvalidCredentials` means that
-the Expo project has no valid push key for that platform: check it with `eas credentials`.
+The hub persists accepted Expo push tickets in PostgreSQL, checks delivery receipts once they are
+due (15 minutes after sending, surviving restarts), deletes `DeviceNotRegistered` tokens, and logs
+other delivery refusals under `[expo-push]`. `InvalidCredentials` means that the Expo project has
+no valid push key for that platform: check it with `eas credentials`.
 
 - `POST /api/devices/push-token` takes `{ token, platform: "ios" | "android", deviceName? }`.
 - `DELETE /api/devices/push-token` takes `{ token }` or `?token=`, and removes only your own devices.

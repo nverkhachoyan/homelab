@@ -51,7 +51,7 @@ const settings = {
   site: "default",
   certificateName: "unifi.local",
 };
-const log = { info() {}, warn() {}, error() {} };
+const log = { debug() {}, info() {}, warn() {}, error() {} };
 
 function fakeRouter() {
   const router = { up: true, internet: "ok", requests: 0 };

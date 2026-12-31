@@ -18,6 +18,7 @@ import type { PushTokenStore } from "./db/push-token-store.js";
 import { errorMessage } from "./errors.js";
 import type { EventBus, HubEvents } from "./events.js";
 import { errorResponse, readBody } from "./http.js";
+import { createLogger } from "./logger.js";
 import { createActivityTools } from "./mcp/activity-tools.js";
 import { createMcpRoutes } from "./mcp/routes.js";
 import { createSpeechTools } from "./mcp/speech-tools.js";
@@ -36,10 +37,15 @@ import type { HubAlert, NotifyMode } from "./types.js";
 
 export { collectHubAlerts, listPhoneAlerts };
 
+const log = createLogger("http");
+
 /** Keeps proxies and tunnels from dropping an event stream that is quiet. */
 const HEARTBEAT_MS = 25_000;
 const MAX_REQUEST_BODY_BYTES = 1024 * 1024;
+const DEFAULT_SLOW_REQUEST_MS = 1_000;
+const DEFAULT_READY_TIMEOUT_MS = 2_000;
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+const PROBE_PATHS = new Set(["/healthz", "/readyz"]);
 
 const notifySchema = z.object({
   message: z.string().trim().min(1),
@@ -64,8 +70,29 @@ interface AppOptions {
   dismissals?: AlertDismissals;
   isMqttConnected(): boolean | null;
   isShuttingDown?(): boolean;
+  checkReady?(): Promise<boolean>;
+  readyTimeoutMs?: number;
+  slowRequestMs?: number;
   systemAlerts?(): HubAlert[];
   webDir: string;
+}
+
+async function runReadinessCheck(
+  checkReady: () => Promise<boolean>,
+  timeoutMs: number,
+): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      checkReady().catch(() => false),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 export function createApp({
@@ -85,6 +112,9 @@ export function createApp({
   dismissals = new AlertDismissals(),
   isMqttConnected,
   isShuttingDown,
+  checkReady,
+  readyTimeoutMs = DEFAULT_READY_TIMEOUT_MS,
+  slowRequestMs = DEFAULT_SLOW_REQUEST_MS,
   systemAlerts,
   webDir,
 }: AppOptions) {
@@ -108,6 +138,22 @@ export function createApp({
     new PluginSettingsManager(undefined, () => events?.emit("invalidate", { topic: "status" }));
 
   app.onError(errorResponse);
+  app.use("*", async (c, next) => {
+    const start = Date.now();
+    await next();
+    const requestPath = c.req.path;
+    if (PROBE_PATHS.has(requestPath)) return;
+    const durationMs = Date.now() - start;
+    const status = c.res.status;
+    if (status >= 400 || durationMs >= slowRequestMs) {
+      log.warn(`${c.req.method} ${requestPath} -> ${status} (${durationMs}ms)`, {
+        method: c.req.method,
+        path: requestPath,
+        status,
+        durationMs,
+      });
+    }
+  });
   app.use("*", secureHeaders());
   app.use(
     "*",
@@ -120,6 +166,13 @@ export function createApp({
   app.get("/healthz", (c) =>
     isShuttingDown?.() ? c.json({ status: "shutting_down" }, 503) : c.json({ status: "ok" }),
   );
+
+  app.get("/readyz", async (c) => {
+    if (isShuttingDown?.()) return c.json({ status: "shutting_down" }, 503);
+    if (!checkReady) return c.json({ status: "ok" });
+    const ready = await runReadinessCheck(checkReady, readyTimeoutMs);
+    return ready ? c.json({ status: "ok" }) : c.json({ status: "not_ready" }, 503);
+  });
 
   app.route(
     "/api/auth",
@@ -136,7 +189,7 @@ export function createApp({
   const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
     const auth = await authenticate(c.req.raw.headers);
     if (!auth.ok) {
-      console.warn(`[http] rejected unauthenticated ${c.req.method} ${c.req.path}`);
+      log.warn(`rejected unauthenticated ${c.req.method} ${c.req.path}`);
       return c.json({ error: "unauthorized" }, 401);
     }
     if (
@@ -144,7 +197,7 @@ export function createApp({
       !SAFE_METHODS.has(c.req.method) &&
       !checkCookieCsrf(c.req.raw, config.oidc)
     ) {
-      console.warn(`[http] rejected CSRF check for ${c.req.method} ${c.req.path}`);
+      log.warn(`rejected CSRF check for ${c.req.method} ${c.req.path}`);
       return c.json({ error: "csrf check failed" }, 403);
     }
     c.set("userEmail", auth.email);
@@ -186,7 +239,7 @@ export function createApp({
         ? "read"
         : "control";
     if (!hasScope(c.get("scopes"), required)) {
-      console.warn(`[http] rejected insufficient scope for ${c.req.method} ${c.req.path}`);
+      log.warn(`rejected insufficient scope for ${c.req.method} ${c.req.path}`);
       return c.json({ error: "forbidden" }, 403);
     }
     return next();
@@ -255,7 +308,7 @@ export function createApp({
         const onInvalidate = ({ topic }: HubEvents["invalidate"]) => {
           stream
             .writeSSE({ event: "invalidate", data: JSON.stringify({ topic }) })
-            .catch((err: unknown) => console.warn("[http] writing an event failed:", err));
+            .catch((err: unknown) => log.warn(`writing an event failed: ${errorMessage(err)}`));
         };
         const heartbeat = setInterval(() => void stream.write(": ping\n\n"), HEARTBEAT_MS);
         const finish = () => {
@@ -303,9 +356,7 @@ export function createApp({
           ? "read"
           : "control";
       if (!perms.canAccessPlugin(getPrincipal(c), id, required)) {
-        console.warn(
-          `[http] rejected plugin ${id} ${required} access for ${c.req.method} ${c.req.path}`,
-        );
+        log.warn(`rejected plugin ${id} ${required} access for ${c.req.method} ${c.req.path}`);
         return c.json({ error: "forbidden" }, 403);
       }
       return next();

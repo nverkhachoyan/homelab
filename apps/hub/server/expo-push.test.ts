@@ -112,7 +112,8 @@ async function setupReceipts(t: TestContext, receipts: () => unknown) {
         : receipts(),
   );
   await sink.send(REQUEST, () => true);
-  const warnings = () => warn.mock.calls.map(({ arguments: [line] }) => String(line));
+  const warnings = () =>
+    warn.mock.calls.map(({ arguments: [line] }) => String(line).replace(/^\S+\s+WARN\s+/, ""));
   const wait = async (minutes: number) => {
     t.mock.timers.tick(minutes * 60_000);
     await new Promise((resolve) => setImmediate(resolve));

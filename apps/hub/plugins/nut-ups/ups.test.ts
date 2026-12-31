@@ -59,7 +59,7 @@ function setup() {
   const changes = { count: 0 };
   const monitor = new UpsMonitor({
     name: "Zeus",
-    log: { info() {}, warn() {}, error() {} },
+    log: { debug() {}, info() {}, warn() {}, error() {} },
     async query(): Promise<UpsVariables> {
       if (!ups.up) throw new Error("connection refused");
       return { "ups.status": ups.status, "battery.charge": ups.charge };

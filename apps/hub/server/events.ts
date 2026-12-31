@@ -1,3 +1,8 @@
+import { errorMessage } from "./errors.js";
+import { createLogger } from "./logger.js";
+
+const log = createLogger("events");
+
 export interface HubEvents {
   "hvac-started": { action: "heating" | "cooling" };
   /** Something on a dashboard topic changed, so open pages should fetch it again. */
@@ -25,7 +30,7 @@ export class EventBus {
     for (const listener of this.listeners.get(name) ?? []) {
       Promise.resolve()
         .then(() => (listener as EventListener<Name>)(event))
-        .catch((err: unknown) => console.error(`[events] a ${name} listener failed:`, err));
+        .catch((err: unknown) => log.error(`a ${name} listener failed: ${errorMessage(err)}`));
     }
   }
 }

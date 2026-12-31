@@ -1,6 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
+import { sql } from "drizzle-orm";
 import { ActivityLog, notificationToActivity } from "./activity.js";
 import { AlertDismissals } from "./alert-dismissals.js";
 import { collectHubAlerts, createApp } from "./app.js";
@@ -15,8 +16,10 @@ import { migrateKvHubState } from "./db/migrate-kv-state.js";
 import { runMigrations } from "./db/migrations.js";
 import { PostgresPushTicketStore } from "./db/push-ticket-store.js";
 import { PostgresPushTokenStore } from "./db/push-token-store.js";
+import { errorMessage } from "./errors.js";
 import { EventBus } from "./events.js";
 import { ExpoPushSink, MobilePush } from "./expo-push.js";
+import { createLogger } from "./logger.js";
 import { MqttConnection } from "./mqtt.js";
 import { Notifier } from "./notifier.js";
 import { PermissionManager, type StoredAccessPolicy } from "./permissions.js";
@@ -35,6 +38,9 @@ import type {
 
 const PRUNE_INTERVAL_MS = 6 * 60 * 60_000;
 const POCKET_ID_SYNC_INTERVAL_MS = 15 * 60_000;
+const log = createLogger("hub");
+const dbLog = createLogger("db");
+const pocketIdLog = createLogger("pocket-id");
 
 const { hub: config, plugins } = loadConfig(process.env.HUB_CONFIG ?? "hub.yaml");
 
@@ -59,7 +65,7 @@ if (config.database) {
   await runPrune();
   pruneTimer = setInterval(() => {
     void runPrune().catch((err) => {
-      console.warn("[db] failed periodic database pruning:", err);
+      dbLog.warn(`failed periodic database pruning: ${errorMessage(err)}`);
     });
   }, PRUNE_INTERVAL_MS);
   pruneTimer.unref?.();
@@ -150,11 +156,11 @@ const syncPocketIdGroups = config.oidc?.apiKey
 
 if (syncPocketIdGroups) {
   await syncPocketIdGroups().catch((err) => {
-    console.warn("[pocket-id] initial group sync failed:", err);
+    pocketIdLog.warn(`initial group sync failed: ${errorMessage(err)}`);
   });
   pocketIdSyncTimer = setInterval(() => {
     void syncPocketIdGroups().catch((err) => {
-      console.warn("[pocket-id] scheduled group sync failed:", err);
+      pocketIdLog.warn(`scheduled group sync failed: ${errorMessage(err)}`);
     });
   }, POCKET_ID_SYNC_INTERVAL_MS);
   pocketIdSyncTimer.unref?.();
@@ -220,6 +226,17 @@ const app = createApp({
   dismissals,
   isMqttConnected: () => mqtt?.connected ?? null,
   isShuttingDown: () => shuttingDown,
+  checkReady: db
+    ? async () => {
+        try {
+          await db.execute(sql`SELECT 1`);
+          return true;
+        } catch (err) {
+          dbLog.warn(`readiness check failed: ${errorMessage(err)}`);
+          return false;
+        }
+      }
+    : undefined,
   systemAlerts,
   webDir: fileURLToPath(new URL("../web", import.meta.url)),
 });
@@ -230,13 +247,13 @@ expoPushSink?.start();
 alertWatcher?.start();
 
 const server = serve({ fetch: app.fetch, port: config.port }, ({ port }) => {
-  console.log(`[hub] listening on :${port}`);
+  log.info(`listening on :${port}`, { port });
 });
 
 function shutdown(signal: string) {
   if (shuttingDown) return;
   shuttingDown = true;
-  console.log(`[hub] received ${signal}, shutting down`);
+  log.info(`received ${signal}, shutting down`, { signal });
   events.emit("shutdown", {});
   const stopServices = async () => {
     clearInterval(pruneTimer);
@@ -257,7 +274,7 @@ function shutdown(signal: string) {
     await dbClient?.close();
   };
   const forceExit = setTimeout(() => {
-    console.error("[hub] forced exit after shutdown timeout");
+    log.error("forced exit after shutdown timeout");
     void stopServices().finally(() => process.exit(1));
   }, SHUTDOWN_TIMEOUT_MS);
   forceExit.unref();

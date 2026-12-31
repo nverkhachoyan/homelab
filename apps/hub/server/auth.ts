@@ -2,7 +2,11 @@ import crypto from "node:crypto";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import type { AuthScope, HubConfig, OidcConfig } from "./config.js";
 import type { AuthStore } from "./db/auth-store.js";
+import { errorMessage } from "./errors.js";
+import { createLogger } from "./logger.js";
 import type { AuthUser, UserRole } from "./types.js";
+
+const log = createLogger("auth");
 
 export const SESSION_COOKIE_NAME = "hub_session";
 const ADMIN_SCOPES: readonly AuthScope[] = ["admin"];
@@ -174,10 +178,7 @@ export function createAuthenticator(
               : (headers.get("cf-access-authenticated-user-email") ?? undefined);
           return { ok: true, email, scopes: ADMIN_SCOPES, method: "cloudflare" };
         } catch (err) {
-          console.warn(
-            "[auth] invalid Cf-Access-Jwt-Assertion:",
-            err instanceof Error ? err.message : String(err),
-          );
+          log.warn(`invalid Cf-Access-Jwt-Assertion: ${errorMessage(err)}`);
         }
       }
     }

@@ -12,6 +12,7 @@
     "lint": "biome check .",
     "format": "biome check --write .",
     "db:generate": "drizzle-kit generate",
+    "dev:server": "node scripts/dev-server.mjs",
     "dev:web": "pnpm --filter hub-client web",
     "start": "node dist/server/index.js"
   },
