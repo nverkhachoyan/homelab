@@ -26,6 +26,18 @@ mqtt:
 #   teamDomain: example.cloudflareaccess.com
 #   audience: your-application-audience-tag
 
+# Optional: how auth rate limiting extracts client IPs.
+# - none (default): socket peer IP only; ignores X-Forwarded-For and CF-Connecting-IP.
+# - forwarded: rightmost non-trusted X-Forwarded-For IP (use behind Traefik/Nginx/Caddy).
+# - cloudflare: CF-Connecting-IP, falling back to rightmost non-trusted X-Forwarded-For IP
+#   (use only when every caller arrives through Cloudflare, with no untrusted direct/LAN path).
+# trustProxy: none
+# Optional CIDR blocks or IPs of trusted proxy hops (e.g. Kubernetes pod CIDR when Traefik
+# appends an upstream proxy hop like cloudflared to X-Forwarded-For). When set, direct TCP
+# callers outside these CIDRs cannot spoof forwarding headers.
+# trustedProxyCidrs:
+#   - 10.42.0.0/16
+
 # Optional: PostgreSQL connection (required when oidc is enabled).
 # database:
 #   url: ${HUB_DB_URL}
@@ -50,7 +62,7 @@ mqtt:
 #   apiKey: ${POCKET_ID_API_KEY}
 #   # URL schemes the mobile app may return to after sign-in. Defaults to [hub].
 #   # Add exp only on a development hub, to sign in from Expo Go (exp://<ip>:8081/--/auth/callback).
-#   mobileRedirectSchemes: [hub, exp]
+#   mobileRedirectSchemes: [hub]
 
 # A plugin runs only if it is listed here. Cards appear in this order.
 plugins:

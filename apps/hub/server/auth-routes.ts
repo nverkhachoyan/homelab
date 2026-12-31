@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import net from "node:net";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -13,7 +14,7 @@ import {
   sessionTtlMs,
   timingSafeEqualString,
 } from "./auth.js";
-import type { OidcConfig } from "./config.js";
+import { type OidcConfig, parseCidrEntry, type TrustProxyMode } from "./config.js";
 import type { AuthStore } from "./db/auth-store.js";
 import { errorMessage } from "./errors.js";
 import { readBody, upstream } from "./http.js";
@@ -28,6 +29,8 @@ const TX_TTL_SECONDS = 600;
 const HANDOFF_TTL_MS = 60_000;
 const DEFAULT_RATE_LIMIT = { max: 30, windowMs: 60_000 };
 const MAX_RATE_LIMIT_BUCKETS = 5_000;
+const MAX_REDIRECT_URI_LENGTH = 512;
+const EXPO_GO_SCHEMES = new Set(["exp", "exps"]);
 const ALLOWED_AUTH_ERRORS = new Set([
   "access_denied",
   "invalid_state",
@@ -78,6 +81,8 @@ export interface AuthRoutesOptions {
   onUserSignedIn?(groups: readonly string[]): void;
   authenticate(headers: Headers): Promise<AuthResult>;
   rateLimit?: AuthRateLimitConfig;
+  trustProxy?: TrustProxyMode;
+  trustedProxyCidrs?: readonly string[];
   now?: () => number;
 }
 
@@ -155,12 +160,96 @@ function createRateLimiter(config: AuthRateLimitConfig, now: () => number) {
   };
 }
 
-function clientKey(c: Context, bucket: string): string {
-  const cfIp = c.req.header("cf-connecting-ip")?.trim();
-  const forwarded = c.req.header("x-forwarded-for")?.split(",")[0]?.trim();
-  const peerIp = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)
-    ?.incoming?.socket?.remoteAddress;
-  const ip = (cfIp || forwarded || peerIp || "local").slice(0, 64);
+function normalizeIp(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const mappedV4 = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(trimmed);
+  if (mappedV4 && net.isIP(mappedV4[1]) === 4) return mappedV4[1];
+  const version = net.isIP(trimmed);
+  if (version === 4) return trimmed;
+  if (version === 6) return trimmed.toLowerCase();
+  return undefined;
+}
+
+function createTrustedProxyMatcher(cidrs: readonly string[]): ((ip: string) => boolean) | null {
+  if (!cidrs.length) return null;
+  const blockList = new net.BlockList();
+  for (const cidr of cidrs) {
+    const parsed = parseCidrEntry(cidr);
+    if (!parsed) throw new Error(`Invalid trustedProxyCidrs entry: ${cidr}`);
+    if (parsed.prefix === undefined) {
+      blockList.addAddress(parsed.address, parsed.family);
+    } else {
+      blockList.addSubnet(parsed.address, parsed.prefix, parsed.family);
+    }
+  }
+  return (ip: string) => {
+    const version = net.isIP(ip);
+    if (version === 0) return false;
+    return blockList.check(ip, version === 4 ? "ipv4" : "ipv6");
+  };
+}
+
+function extractForwardedIp(
+  headerValue: string | undefined,
+  isTrustedProxy: ((ip: string) => boolean) | null,
+): string | undefined {
+  if (!headerValue) return undefined;
+  const parts = headerValue
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (!parts.length) return undefined;
+
+  let lastTrusted: string | undefined;
+  for (let i = parts.length - 1; i >= 0; i -= 1) {
+    const ip = normalizeIp(parts[i]);
+    if (!ip) return undefined;
+    if (isTrustedProxy?.(ip)) {
+      lastTrusted = ip;
+      continue;
+    }
+    return ip;
+  }
+  return lastTrusted;
+}
+
+function resolveClientIp(
+  c: Context,
+  trustProxy: TrustProxyMode,
+  isTrustedProxy: ((ip: string) => boolean) | null,
+): string {
+  const incoming = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)
+    ?.incoming;
+  const peerIp = normalizeIp(incoming?.socket?.remoteAddress);
+
+  if (trustProxy === "none") {
+    return peerIp ?? "local";
+  }
+
+  // When trustedProxyCidrs is configured on a real Node socket, only trust
+  // forwarding headers if the direct TCP peer is itself a trusted proxy.
+  if (isTrustedProxy && incoming !== undefined && (!peerIp || !isTrustedProxy(peerIp))) {
+    return peerIp ?? "local";
+  }
+
+  if (trustProxy === "cloudflare") {
+    const cfIp = normalizeIp(c.req.header("cf-connecting-ip"));
+    if (cfIp) return cfIp;
+  }
+
+  const forwarded = extractForwardedIp(c.req.header("x-forwarded-for"), isTrustedProxy);
+  return forwarded ?? peerIp ?? "local";
+}
+
+function clientKey(
+  c: Context,
+  bucket: string,
+  trustProxy: TrustProxyMode,
+  isTrustedProxy: ((ip: string) => boolean) | null,
+): string {
+  const ip = resolveClientIp(c, trustProxy, isTrustedProxy).slice(0, 64);
   return `${bucket}:${ip}`;
 }
 
@@ -182,11 +271,29 @@ export function sanitizeReturnTo(raw: string | undefined): string {
   }
 }
 
-function validateMobileRedirectUri(
+export function validateMobileRedirectUri(
   raw: string | undefined,
   allowedSchemes: readonly string[],
 ): string | undefined {
-  if (!raw) return undefined;
+  if (!raw || raw.length > MAX_REDIRECT_URI_LENGTH) return undefined;
+  // Reject ASCII control characters, backslashes, and whitespace before URL parsing.
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: intentionally rejecting control characters in redirect URIs
+  if (/[\x00-\x1f\x7f\\]/.test(raw) || /\s/.test(raw)) return undefined;
+  // Reject raw query/fragment delimiters so empty `?` or `#` cannot pass `parsed.search`/`parsed.hash`.
+  if (raw.includes("?") || raw.includes("#")) return undefined;
+
+  const schemeSep = raw.indexOf("://");
+  if (schemeSep <= 0) return undefined;
+  const pathStart = raw.indexOf("/", schemeSep + 3);
+  if (pathStart === -1) return undefined;
+  const rawAuthority = raw.slice(schemeSep + 3, pathStart);
+  const rawPath = raw.slice(pathStart);
+  // Reject empty userinfo (`scheme://@host/...`) and dot-segments before URL normalization.
+  if (rawAuthority.includes("@")) return undefined;
+  if (rawPath.split("/").some((segment) => /^(?:\.|%2e){1,2}$/i.test(segment))) {
+    return undefined;
+  }
+
   let parsed: URL;
   try {
     parsed = new URL(raw);
@@ -195,7 +302,30 @@ function validateMobileRedirectUri(
   }
   const scheme = parsed.protocol.replace(/:$/, "").toLowerCase();
   if (!allowedSchemes.some((allowed) => allowed.toLowerCase() === scheme)) return undefined;
-  return parsed.toString();
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) return undefined;
+
+  if (EXPO_GO_SCHEMES.has(scheme)) {
+    if (
+      !parsed.hostname ||
+      parsed.hostname.includes("%") ||
+      rawAuthority.endsWith(":") ||
+      rawPath !== "/--/auth/callback" ||
+      parsed.pathname !== "/--/auth/callback"
+    ) {
+      return undefined;
+    }
+    return parsed.toString();
+  }
+
+  if (
+    rawAuthority !== "auth" ||
+    parsed.host !== "auth" ||
+    rawPath !== "/callback" ||
+    parsed.pathname !== "/callback"
+  ) {
+    return undefined;
+  }
+  return `${scheme}://auth/callback`;
 }
 
 export function describeDevice(userAgent: string | null): string {
@@ -244,6 +374,8 @@ export function createAuthRoutes({
   onUserSignedIn,
   authenticate,
   rateLimit = DEFAULT_RATE_LIMIT,
+  trustProxy = "none",
+  trustedProxyCidrs = [],
   now = Date.now,
 }: AuthRoutesOptions) {
   const app = new Hono();
@@ -252,9 +384,10 @@ export function createAuthRoutes({
   const txKey = oidc ? deriveTxSigningKey(oidc.clientSecret) : undefined;
   const secure = isSecureOrigin(oidc);
   const allowRequest = createRateLimiter(rateLimit, now);
+  const isTrustedProxy = createTrustedProxyMatcher(trustedProxyCidrs);
 
   const checkRateLimit = (c: Context, bucket: string) => {
-    const decision = allowRequest(clientKey(c, bucket));
+    const decision = allowRequest(clientKey(c, bucket, trustProxy, isTrustedProxy));
     if (!decision.allowed) {
       if (decision.retryAfterSec) c.header("Retry-After", String(decision.retryAfterSec));
       return c.json({ error: "too many requests" }, 429);

@@ -48,6 +48,10 @@ one of:
   handoff code at `POST /api/auth/exchange` for a long-lived `Bearer` session token. A failed sign-in
   returns to the same URL with `?authError=<code>`. The allowed URL schemes are
   `oidc.mobileRedirectSchemes` (default `[hub]`); add `exp` on a development hub to use Expo Go.
+  Auth rate limiting defaults to `trustProxy: none` (socket peer IP only). Set `trustProxy: forwarded`
+  behind a reverse proxy that strips untrusted `X-Forwarded-For` headers (with optional
+  `trustedProxyCidrs` to skip trusted upstream proxy hops and ignore headers from untrusted peers),
+  or `trustProxy: cloudflare` only when all traffic arrives exclusively through Cloudflare.
 - **Scoped Bearer tokens**: configure either a single full-access `apiToken` or named scoped
   `tokens` (`notify` for `/speak` and `/announce`, `mcp` for `/mcp` and all MCP tools including
   speech tools, `read` for `GET /api/*`, `control` for mutating `/api/*`, `admin` for everything).

@@ -1,4 +1,7 @@
 title: Homelab Hub
+trustProxy: forwarded
+trustedProxyCidrs:
+  - 10.42.0.0/16
 tokens:
   notify:
     token: ${NOTIFY_API_TOKEN}
@@ -26,7 +29,7 @@ oidc:
   publicUrl: https://hub.nverk.me
   adminGroup: admin
   sessionTtlDays: 60
-  mobileRedirectSchemes: [hub, exp]
+  mobileRedirectSchemes: [hub]
   apiUrl: http://pocket-id.auth.svc.cluster.local:1411
   apiKey: ${POCKET_ID_API_KEY}
 

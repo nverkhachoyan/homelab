@@ -313,6 +313,8 @@ export function createApp({
       onUserSignedIn: (groups) => perms.syncOidcGroups(groups.map((name) => ({ name }))),
       authenticate,
       rateLimit: authRateLimit,
+      trustProxy: config.trustProxy,
+      trustedProxyCidrs: config.trustedProxyCidrs,
     }),
   );
 

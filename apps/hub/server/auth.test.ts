@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { checkCookieCsrf, createAuthenticator, hasScope, SESSION_COOKIE_NAME } from "./auth.js";
+import { validateMobileRedirectUri } from "./auth-routes.js";
 import { PostgresAuthStore } from "./db/auth-store.js";
 import { openTestDb } from "./db/test-db.js";
 
@@ -381,4 +382,98 @@ test("never falls through to Cloudflare Access or dev bypass on invalid Bearer o
     ),
     { ok: false },
   );
+});
+
+test("validateMobileRedirectUri strictly validates app custom and Expo Go redirect URIs", () => {
+  // Valid custom schemes (case-insensitive scheme matching, canonicalized output).
+  assert.equal(validateMobileRedirectUri("hub://auth/callback", ["hub"]), "hub://auth/callback");
+  assert.equal(validateMobileRedirectUri("HUB://auth/callback", ["hub"]), "hub://auth/callback");
+  assert.equal(validateMobileRedirectUri("hub://auth/callback", ["HUB"]), "hub://auth/callback");
+  assert.equal(
+    validateMobileRedirectUri("myhub://auth/callback", ["myhub"]),
+    "myhub://auth/callback",
+  );
+
+  // Valid Expo Go schemes when explicitly allowed.
+  assert.equal(
+    validateMobileRedirectUri("exp://192.168.1.50:8081/--/auth/callback", ["hub", "exp"]),
+    "exp://192.168.1.50:8081/--/auth/callback",
+  );
+  assert.equal(
+    validateMobileRedirectUri("EXP://192.168.1.50:8081/--/auth/callback", ["exp"]),
+    "exp://192.168.1.50:8081/--/auth/callback",
+  );
+  assert.equal(
+    validateMobileRedirectUri("exp://[::1]:8081/--/auth/callback", ["exp"]),
+    "exp://[::1]:8081/--/auth/callback",
+  );
+  assert.equal(
+    validateMobileRedirectUri("exp://localhost/--/auth/callback", ["exp"]),
+    "exp://localhost/--/auth/callback",
+  );
+  assert.equal(
+    validateMobileRedirectUri("exps://my-host.exp.direct/--/auth/callback", ["exps"]),
+    "exps://my-host.exp.direct/--/auth/callback",
+  );
+
+  // Expo Go rejected when exp is not in allowedSchemes.
+  assert.equal(
+    validateMobileRedirectUri("exp://192.168.1.50:8081/--/auth/callback", ["hub"]),
+    undefined,
+  );
+
+  // Rejected URIs across missing, overlong, host/port/path/traversal/query/hash/userinfo/control/backslash cases.
+  const rejected = [
+    undefined,
+    "",
+    `exp://${"a".repeat(500)}.local/--/auth/callback`,
+    "https://hub.example.com/callback",
+    "javascript:alert(1)",
+    "hub://AUTH/callback",
+    "hub://Auth/callback",
+    "hub://auth:8080/callback",
+    "hub://auth:/callback",
+    "hub://evil.com/callback",
+    "hub://evil.com/steal?x=1",
+    "hub:///callback",
+    "hub:auth/callback",
+    "hub://auth/other",
+    "hub://auth/callback/extra",
+    "hub://auth//callback",
+    "hub://auth",
+    "hub://auth/x/../callback",
+    "hub://auth/./callback",
+    "hub://auth/x/%2e%2e/callback",
+    "hub://auth/callback?x=1",
+    "hub://auth/callback?",
+    "hub://auth/callback#frag",
+    "hub://auth/callback#",
+    "hub://user:pass@auth/callback",
+    "hub://user@auth/callback",
+    "hub://@auth/callback",
+    "hub://auth\\callback",
+    "hub://auth/callback\\",
+    "hub://auth/callback\n",
+    "hub://auth/callback\r",
+    "hub://auth/callback\t",
+    "hub://auth/callback\x00",
+    "hub://auth/callback\x7f",
+    " hub://auth/callback ",
+    "exp:///--/auth/callback",
+    "exp://192.168.1.50:8081/other",
+    "exp://192.168.1.50:8081/x/../--/auth/callback",
+    "exp://192.168.1.50:8081/--/./auth/callback",
+    "exp://192.168.1.50:/--/auth/callback",
+    "exp://a%2fb/--/auth/callback",
+    "exp://user@192.168.1.50:8081/--/auth/callback",
+    "exp://192.168.1.50:8081/--/auth/callback?x=1",
+    "exp://192.168.1.50:8081/--/auth/callback#frag",
+  ];
+  for (const uri of rejected) {
+    assert.equal(
+      validateMobileRedirectUri(uri, ["hub", "exp", "exps"]),
+      undefined,
+      `expected rejection for ${JSON.stringify(uri)}`,
+    );
+  }
 });

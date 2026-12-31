@@ -105,3 +105,43 @@ database:
     solarSamplesDays: 14,
   });
 });
+
+test("validates trustProxy and trustedProxyCidrs settings", () => {
+  const { hub: defaults } = parseConfig("apiToken: secret");
+  assert.equal(defaults.trustProxy, "none");
+  assert.deepEqual(defaults.trustedProxyCidrs, []);
+
+  for (const mode of ["none", "forwarded", "cloudflare"] as const) {
+    const { hub } = parseConfig(`apiToken: secret\ntrustProxy: ${mode}\n`);
+    assert.equal(hub.trustProxy, mode);
+  }
+  assert.throws(() => parseConfig("apiToken: secret\ntrustProxy: all\n"), /trustProxy/);
+
+  const { hub: withCidrs } = parseConfig(`
+apiToken: secret
+trustProxy: forwarded
+trustedProxyCidrs:
+  - " 10.42.0.0/16 "
+  - 127.0.0.1
+  - "fd00::/8"
+  - "::1"
+`);
+  assert.deepEqual(withCidrs.trustedProxyCidrs, ["10.42.0.0/16", "127.0.0.1", "fd00::/8", "::1"]);
+
+  for (const bad of [
+    "not-an-ip",
+    "10.42.0.0/33",
+    "10.42.0.0/-1",
+    "10.42.0.0/abc",
+    "10.42.0.0/",
+    "10.42.0.0/16/8",
+    "::1/129",
+    "",
+  ]) {
+    assert.throws(
+      () => parseConfig(`apiToken: secret\ntrustedProxyCidrs: [${JSON.stringify(bad)}]\n`),
+      /trustedProxyCidrs/,
+      bad,
+    );
+  }
+});
