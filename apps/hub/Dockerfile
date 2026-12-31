@@ -1,4 +1,5 @@
-FROM node:24-alpine AS base
+# node:24.24.0-alpine
+FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS base
 RUN corepack enable && corepack prepare pnpm@12.28.0 --activate
 WORKDIR /app
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
@@ -14,7 +15,8 @@ RUN pnpm run build
 FROM base AS dependencies
 RUN pnpm install --frozen-lockfile --filter homelab-hub --prod
 
-FROM node:24-alpine
+# node:24.24.0-alpine
+FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
 WORKDIR /app
 ENV NODE_ENV=production HUB_CONFIG=/etc/hub/hub.yaml
 COPY --from=dependencies --chown=1000:1000 /app/node_modules node_modules
