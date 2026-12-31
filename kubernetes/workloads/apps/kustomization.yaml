@@ -8,3 +8,4 @@ resources:
   - ../decypharr
   - ../jellyfin
   - ../jellyseerr
+  - networkpolicy.yaml

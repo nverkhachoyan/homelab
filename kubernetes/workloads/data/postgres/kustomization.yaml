@@ -6,6 +6,7 @@ resources:
   - service.yaml
   - statefulset.yaml
   - backup-cronjob.yaml
+  - networkpolicy.yaml
 
 configMapGenerator:
   - name: postgres-init
