@@ -256,6 +256,21 @@ export const userAlertDismissals = pgTable(
   (table) => [primaryKey({ columns: [table.userId, table.alertId] })],
 );
 
+export const expoPushTickets = pgTable(
+  "expo_push_tickets",
+  {
+    ticketId: text("ticket_id").primaryKey(),
+    token: text("token").notNull(),
+    platform: text("platform").$type<"ios" | "android">().notNull(),
+    sentAt: timestamp("sent_at", { withTimezone: true }).notNull().defaultNow(),
+    checkAfter: timestamp("check_after", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    check("expo_push_tickets_platform_check", sql`${table.platform} IN ('ios', 'android')`),
+    index("expo_push_tickets_check_after_idx").on(table.checkAfter),
+  ],
+);
+
 export const schema = {
   users,
   sessions,
@@ -272,4 +287,5 @@ export const schema = {
   userPermissionOverrides,
   userAlertPreferences,
   userAlertDismissals,
+  expoPushTickets,
 };

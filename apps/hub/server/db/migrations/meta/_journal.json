@@ -15,6 +15,13 @@
       "when": 1798689816131,
       "tag": "0001_normalized_hub_state",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798689977133,
+      "tag": "0002_expo_push_tickets",
+      "breakpoints": true
     }
   ]
 }

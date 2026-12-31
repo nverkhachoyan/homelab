@@ -10,8 +10,10 @@ import { PostgresAuthStore } from "./db/auth-store.js";
 import { createDbClient, type HubDbClient } from "./db/client.js";
 import { importLegacyJsonData } from "./db/import-legacy.js";
 import { PostgresKvStore } from "./db/kv-store.js";
+import { pruneDatabase } from "./db/maintenance.js";
 import { migrateKvHubState } from "./db/migrate-kv-state.js";
 import { runMigrations } from "./db/migrations.js";
+import { PostgresPushTicketStore } from "./db/push-ticket-store.js";
 import { PostgresPushTokenStore } from "./db/push-token-store.js";
 import { EventBus } from "./events.js";
 import { ExpoPushSink, MobilePush } from "./expo-push.js";
@@ -49,10 +51,15 @@ if (config.database) {
   kvStore = new PostgresKvStore(dbClient.db);
   await kvStore.preload();
   authStore = new PostgresAuthStore(dbClient.db);
-  await authStore.pruneExpired();
+  const retention = config.database.retention;
+  const runPrune = async () => {
+    await authStore?.pruneExpired();
+    if (dbClient) await pruneDatabase(dbClient.db, retention);
+  };
+  await runPrune();
   pruneTimer = setInterval(() => {
-    void authStore?.pruneExpired().catch((err) => {
-      console.warn("[db] failed pruning expired auth rows:", err);
+    void runPrune().catch((err) => {
+      console.warn("[db] failed periodic database pruning:", err);
     });
   }, PRUNE_INTERVAL_MS);
   pruneTimer.unref?.();
@@ -158,10 +165,17 @@ const dismissals = new AlertDismissals(db ? undefined : openStore("dismissed-ale
 await Promise.all([phoneAlerts.load(), dismissals.load()]);
 
 const pushTokens = db && new PostgresPushTokenStore(db);
-const mobilePush =
+const pushTicketStore = db && new PostgresPushTicketStore(db);
+const expoPushSink =
   pushTokens &&
+  new ExpoPushSink(pushTokens, {
+    accessToken: process.env.EXPO_ACCESS_TOKEN,
+    tickets: pushTicketStore,
+  });
+const mobilePush =
+  expoPushSink &&
   new MobilePush({
-    sink: new ExpoPushSink(pushTokens, { accessToken: process.env.EXPO_ACCESS_TOKEN }),
+    sink: expoPushSink,
     permissions,
     phoneAlerts,
     hubTitle: config.title,
@@ -212,6 +226,7 @@ const app = createApp({
 
 mqtt?.start();
 host.start();
+expoPushSink?.start();
 alertWatcher?.start();
 
 const server = serve({ fetch: app.fetch, port: config.port }, ({ port }) => {
@@ -226,6 +241,7 @@ function shutdown(signal: string) {
   const stopServices = async () => {
     clearInterval(pruneTimer);
     clearInterval(pocketIdSyncTimer);
+    expoPushSink?.stop();
     alertWatcher?.stop();
     host.stop();
     mqtt?.stop();

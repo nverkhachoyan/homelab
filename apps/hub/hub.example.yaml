@@ -29,6 +29,13 @@ mqtt:
 # Optional: PostgreSQL connection (required when oidc is enabled).
 # database:
 #   url: ${HUB_DB_URL}
+#   # Optional retention windows (in days) for append-only history tables.
+#   # Daily solar rollups (`solar_days`) are kept indefinitely.
+#   retention:
+#     activityDays: 90
+#     notificationsDays: 90
+#     thermostatEventsDays: 365
+#     solarSamplesDays: 30
 
 # Optional: Pocket ID (or any standard OIDC provider) passkey sign-in + Postgres sessions.
 # oidc:

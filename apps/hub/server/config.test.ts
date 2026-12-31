@@ -105,7 +105,28 @@ oidc:
   publicUrl: https://hub.example.com
 `);
   assert.equal(hub.database?.url, "postgres://hub:pw@postgres:5432/hub");
+  assert.deepEqual(hub.database?.retention, {
+    activityDays: 90,
+    notificationsDays: 90,
+    thermostatEventsDays: 365,
+    solarSamplesDays: 30,
+  });
   assert.equal(hub.oidc?.adminGroup, "admin");
   assert.equal(hub.oidc?.sessionTtlDays, 60);
   assert.deepEqual(hub.oidc?.mobileRedirectSchemes, ["hub"]);
+
+  const { hub: customRetention } = parseConfig(`
+apiToken: secret
+database:
+  url: postgres://hub:pw@postgres:5432/hub
+  retention:
+    activityDays: 30
+    solarSamplesDays: 14
+`);
+  assert.deepEqual(customRetention.database?.retention, {
+    activityDays: 30,
+    notificationsDays: 90,
+    thermostatEventsDays: 365,
+    solarSamplesDays: 14,
+  });
 });
