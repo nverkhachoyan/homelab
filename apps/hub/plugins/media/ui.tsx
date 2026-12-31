@@ -221,6 +221,7 @@ function MediaCard() {
 }
 
 export default {
+  label: "Media Pipeline",
   icon: Tv,
   section: "media",
   cards: [MediaCard],

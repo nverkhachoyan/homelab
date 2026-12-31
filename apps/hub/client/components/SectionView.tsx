@@ -6,8 +6,7 @@ import type { PluginStatus } from "../../server/types.js";
 import { useHub } from "../hooks/useHub";
 import { useLayout } from "../hooks/useLayout";
 import { PollingScope } from "../hooks/usePolling";
-import { pluginLabel } from "../lib/admin";
-import { findPluginSection, findPluginUi } from "../plugin";
+import { findPluginLabel, findPluginSection, findPluginUi } from "../plugin";
 import { SECTIONS, type SectionId } from "../sections";
 import { Boundary } from "./Boundary";
 import { Button } from "./Button";
@@ -15,7 +14,7 @@ import { Card } from "./Card";
 import { Columns } from "./Columns";
 import { Overview } from "./Overview";
 import { SectionProblems } from "./ProblemLine";
-import { AdminShortcutCard, ConnectionsCard } from "./SystemCards";
+import { ConnectionsCard, SettingsShortcutCard } from "./SystemCards";
 import { Text } from "./Text";
 
 interface PluginErrorProps {
@@ -26,7 +25,7 @@ interface PluginErrorProps {
 
 function PluginError({ id, message, onRetry }: PluginErrorProps) {
   return (
-    <Card icon={TriangleAlert} title={pluginLabel(id)} tone="err">
+    <Card icon={TriangleAlert} title={findPluginLabel(id)} tone="err">
       <Text role="alert" color="err" size={13}>
         {message}
       </Text>
@@ -35,8 +34,9 @@ function PluginError({ id, message, onRetry }: PluginErrorProps) {
   );
 }
 
-function listCards({ id, error }: PluginStatus): ReactElement[] {
+function listCards({ id, error, showCards }: PluginStatus): ReactElement[] {
   if (error) return [<PluginError key={id} id={id} message={error} />];
+  if (showCards === false) return [];
   return (findPluginUi(id)?.cards ?? []).map((PluginCard, index) => (
     <Boundary
       // biome-ignore lint/suspicious/noArrayIndexKey: plugin card order is static
@@ -68,7 +68,7 @@ function SectionCards({ section }: { section: SectionId }) {
     <>
       <SectionProblems section={section} />
       {section === "system" && Platform.OS !== "ios" && !hasSidebar && capabilities?.admin && (
-        <AdminShortcutCard />
+        <SettingsShortcutCard />
       )}
       {cards.length > 0 ? <Columns>{cards}</Columns> : <EmptySection section={section} />}
     </>

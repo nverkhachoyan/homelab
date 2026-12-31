@@ -69,6 +69,7 @@ function UpsCard() {
 }
 
 export default {
+  label: "UPS Battery",
   icon: BatteryCharging,
   section: "system",
   cards: [UpsCard],

@@ -37,6 +37,8 @@ const oidcSchema = z.strictObject({
   adminGroup: z.string().min(1).default("admin"),
   sessionTtlDays: z.number().int().min(1).max(365).default(60),
   mobileRedirectSchemes: z.array(z.string().regex(/^[a-z][a-z0-9+.-]*$/i)).default(["hub"]),
+  apiUrl: z.url().optional(),
+  apiKey: z.string().min(1).optional(),
 });
 
 const configSchema = z

@@ -86,6 +86,7 @@ test("builds authorization URL from OIDC discovery and verifies exchanged ID tok
     email: "nver@example.com",
     name: "Nver",
     role: "admin",
+    groups: ["family", "admin"],
   });
 });
 
@@ -139,5 +140,6 @@ test("rejects OIDC ID token with mismatched nonce and maps non-admin group to me
     email: "mom@example.com",
     name: "Mom",
     role: "member",
+    groups: ["family"],
   });
 });

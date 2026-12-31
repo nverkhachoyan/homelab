@@ -16,6 +16,7 @@ export interface PushRecipient {
   token: string;
   userId: string;
   role: UserRole;
+  groups?: string[];
   platform: PushPlatform;
 }
 
@@ -30,6 +31,7 @@ interface RecipientRow {
   token: string;
   user_id: string;
   role: UserRole;
+  oidc_groups: string[] | null;
   platform: PushPlatform;
 }
 
@@ -74,7 +76,7 @@ export class PostgresPushTokenStore implements PushTokenStore {
   async listActiveRecipients(): Promise<PushRecipient[]> {
     const result = await this.db.query<RecipientRow>(
       `
-      SELECT t.token, t.user_id, u.role, t.platform
+      SELECT t.token, t.user_id, u.role, u.oidc_groups, t.platform
       FROM device_push_tokens t
       JOIN users u ON u.id = t.user_id
       JOIN sessions s ON s.id = t.session_id
@@ -83,10 +85,11 @@ export class PostgresPushTokenStore implements PushTokenStore {
       `,
       [new Date(this.now())],
     );
-    return result.rows.map(({ token, user_id, role, platform }) => ({
+    return result.rows.map(({ token, user_id, role, oidc_groups, platform }) => ({
       token,
       userId: user_id,
       role,
+      groups: Array.isArray(oidc_groups) ? oidc_groups : [],
       platform,
     }));
   }
@@ -118,7 +121,7 @@ export class MemoryPushTokenStore implements PushTokenStore {
       if (!user || user.disabledAt) continue;
       const sessions = await this.auth.listUserSessions(userId);
       if (sessions.some(({ id }) => id === sessionId)) {
-        recipients.push({ token, userId, role: user.role, platform });
+        recipients.push({ token, userId, role: user.role, groups: user.groups, platform });
       }
     }
     return recipients;

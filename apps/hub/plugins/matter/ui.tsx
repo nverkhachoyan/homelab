@@ -47,6 +47,7 @@ function LightsCard() {
 }
 
 export default {
+  label: "Lights & Blinds",
   icon: Blinds,
   section: "devices",
   cards: [LightsCard, BlindsCard],

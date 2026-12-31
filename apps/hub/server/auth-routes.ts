@@ -40,6 +40,7 @@ export interface AuthRoutesOptions {
   oidc?: OidcConfig;
   oidcClient?: OidcClient;
   authStore?: AuthStore;
+  onUserSignedIn?(groups: readonly string[]): void;
   authenticate(headers: Headers): Promise<AuthResult>;
 }
 
@@ -166,7 +167,13 @@ function redirectWithError(c: Context, code: string, mobileRedirectUri?: string)
   return c.redirect(target.toString(), 302);
 }
 
-export function createAuthRoutes({ oidc, oidcClient, authStore, authenticate }: AuthRoutesOptions) {
+export function createAuthRoutes({
+  oidc,
+  oidcClient,
+  authStore,
+  onUserSignedIn,
+  authenticate,
+}: AuthRoutesOptions) {
   const app = new Hono();
   const oidcEnabled = Boolean(oidc && authStore);
   const client = oidc ? (oidcClient ?? createOidcClient(oidc)) : undefined;
@@ -263,6 +270,7 @@ export function createAuthRoutes({ oidc, oidcClient, authStore, authenticate }: 
       });
 
       const user = await authStore.upsertUserFromOidc(identity);
+      onUserSignedIn?.(identity.groups);
       if (user.disabledAt) {
         log.warn(`rejected sign-in for disabled user ${user.id}`);
         return fail("account_disabled");

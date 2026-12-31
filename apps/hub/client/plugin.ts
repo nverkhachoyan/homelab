@@ -4,14 +4,14 @@ import type { HomePlace } from "./lib/home";
 import type { SectionId } from "./sections";
 
 export interface PluginUi {
+  label?: string;
   icon: LucideIcon;
-  /** The page that holds the cards. */
   section: SectionId;
   cards: ComponentType[];
-  /** What to show on the Overview, by the place it goes to. */
   home?: Partial<Record<HomePlace, ComponentType>>;
-  /** Whether what it shows on the Overview already says this, so that nothing is said twice. */
   homeSays?(alert: string): boolean;
+  /** Optional plugin-owned settings UI rendered inside Settings -> Plugins -> <plugin>. */
+  settings?: ComponentType;
 }
 
 const modules = require.context("../plugins", true, /^\.\/[^/]+\/ui\.tsx$/);
@@ -24,4 +24,8 @@ export function findPluginUi(id: string): PluginUi | undefined {
 
 export function findPluginSection(id: string): SectionId {
   return findPluginUi(id)?.section ?? "system";
+}
+
+export function findPluginLabel(id: string): string {
+  return findPluginUi(id)?.label ?? id;
 }

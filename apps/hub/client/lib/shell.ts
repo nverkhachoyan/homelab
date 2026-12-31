@@ -9,11 +9,15 @@ export function visibleSections(
   status: HubStatus | null,
   findSection: FindSection,
 ): Section[] {
-  if (!status) return sections.filter(({ id }) => id !== "admin");
-  const used = new Set(status.plugins.map(({ id }) => findSection(id)));
+  if (!status) return sections.filter(({ id }) => id !== "settings");
+  const used = new Set(
+    status.plugins
+      .filter(({ showCards, error }) => showCards !== false || Boolean(error))
+      .map(({ id }) => findSection(id)),
+  );
   return sections.filter(({ id }) => {
     if (id === "overview") return true;
-    if (id === "admin") return Boolean(status.capabilities?.admin);
+    if (id === "settings") return Boolean(status.user || status.capabilities?.admin);
     if (id === "system") return status.capabilities?.system !== false;
     return used.has(id);
   });

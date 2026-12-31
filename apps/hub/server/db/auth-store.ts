@@ -21,6 +21,7 @@ export interface UpsertOidcUserInput {
   email?: string;
   name: string;
   role: UserRole;
+  groups?: string[];
 }
 
 export interface CreateSessionInput {
@@ -67,6 +68,9 @@ export interface AuthStore {
   listUserSessions(userId: string, currentSessionId?: string): Promise<AuthSessionSummary[]>;
   listUsers(): Promise<AdminUserSummary[]>;
   setUserDisabled(userId: string, disabled: boolean): Promise<boolean>;
+  syncUserGroupsByOidcSub?(
+    memberships: ReadonlyMap<string, { groups: string[]; role: UserRole }>,
+  ): Promise<number>;
   createHandoffCode(input: CreateHandoffInput): Promise<string>;
   consumeHandoffCode(code: string): Promise<ConsumedHandoff | null>;
   pruneExpired(): Promise<void>;
@@ -86,6 +90,7 @@ interface UserRow {
   email: string | null;
   name: string;
   role: UserRole;
+  oidc_groups: string[] | null;
   disabled_at: Date | string | null;
 }
 
@@ -98,6 +103,7 @@ interface SessionValidationRow {
   email: string | null;
   name: string;
   role: UserRole;
+  oidc_groups: string[] | null;
   disabled_at: Date | string | null;
 }
 
@@ -116,6 +122,7 @@ interface HandoffConsumeRow {
   email: string | null;
   name: string;
   role: UserRole;
+  oidc_groups: string[] | null;
   disabled_at: Date | string | null;
 }
 
@@ -124,6 +131,7 @@ interface AdminUserRow {
   email: string | null;
   name: string;
   role: UserRole;
+  oidc_groups: string[] | null;
   disabled_at: Date | string | null;
   created_at: Date | string;
   active_session_count: string | number;
@@ -134,6 +142,10 @@ function toDate(value: Date | string): Date {
   return value instanceof Date ? value : new Date(value);
 }
 
+function normalizeGroups(groups: string[] | null | undefined): string[] {
+  return Array.isArray(groups) ? [...new Set(groups.filter(Boolean))] : [];
+}
+
 function toStoredUser(row: UserRow): StoredUser {
   return {
     id: row.id,
@@ -141,6 +153,7 @@ function toStoredUser(row: UserRow): StoredUser {
     ...(row.email ? { email: row.email } : {}),
     name: row.name,
     role: row.role,
+    groups: normalizeGroups(row.oidc_groups),
     disabledAt: row.disabled_at ? toDate(row.disabled_at) : null,
   };
 }
@@ -152,18 +165,20 @@ export class PostgresAuthStore implements AuthStore {
   ) {}
 
   async upsertUserFromOidc(input: UpsertOidcUserInput): Promise<StoredUser> {
+    const groups = normalizeGroups(input.groups);
     const result = await this.db.query<UserRow>(
       `
-      INSERT INTO users (oidc_sub, email, name, role)
-      VALUES ($1, $2, $3, $4)
+      INSERT INTO users (oidc_sub, email, name, role, oidc_groups)
+      VALUES ($1, $2, $3, $4, $5)
       ON CONFLICT (oidc_sub) DO UPDATE SET
         email = EXCLUDED.email,
         name = EXCLUDED.name,
         role = EXCLUDED.role,
+        oidc_groups = EXCLUDED.oidc_groups,
         updated_at = now()
-      RETURNING id, oidc_sub, email, name, role, disabled_at
+      RETURNING id, oidc_sub, email, name, role, oidc_groups, disabled_at
       `,
-      [input.sub, input.email ?? null, input.name, input.role],
+      [input.sub, input.email ?? null, input.name, input.role, groups],
     );
     return toStoredUser(result.rows[0]);
   }
@@ -202,6 +217,7 @@ export class PostgresAuthStore implements AuthStore {
         u.email,
         u.name,
         u.role,
+        u.oidc_groups,
         u.disabled_at
       FROM sessions s
       JOIN users u ON u.id = s.user_id
@@ -233,6 +249,7 @@ export class PostgresAuthStore implements AuthStore {
         ...(row.email ? { email: row.email } : {}),
         name: row.name,
         role: row.role,
+        groups: normalizeGroups(row.oidc_groups),
       },
     };
   }
@@ -266,6 +283,7 @@ export class PostgresAuthStore implements AuthStore {
         u.email,
         u.name,
         u.role,
+        u.oidc_groups,
         u.disabled_at,
         u.created_at,
         COUNT(s.id) FILTER (WHERE s.expires_at > $1) AS active_session_count,
@@ -282,11 +300,31 @@ export class PostgresAuthStore implements AuthStore {
       ...(row.email ? { email: row.email } : {}),
       name: row.name,
       role: row.role,
+      groups: normalizeGroups(row.oidc_groups),
       disabledAt: row.disabled_at ? toDate(row.disabled_at).toISOString() : null,
       createdAt: toDate(row.created_at).toISOString(),
       activeSessionCount: Number(row.active_session_count ?? 0),
       lastSeenAt: row.last_seen_at ? toDate(row.last_seen_at).toISOString() : null,
     }));
+  }
+
+  async syncUserGroupsByOidcSub(
+    memberships: ReadonlyMap<string, { groups: string[]; role: UserRole }>,
+  ): Promise<number> {
+    let updated = 0;
+    for (const [sub, { groups, role }] of memberships) {
+      const result = await this.db.query(
+        `
+        UPDATE users
+        SET oidc_groups = $2, role = $3, updated_at = now()
+        WHERE oidc_sub = $1
+          AND (oidc_groups IS DISTINCT FROM $2 OR role IS DISTINCT FROM $3)
+        `,
+        [sub, normalizeGroups(groups), role],
+      );
+      updated += result.rowCount ?? 0;
+    }
+    return updated;
   }
 
   async setUserDisabled(userId: string, disabled: boolean): Promise<boolean> {
@@ -350,6 +388,7 @@ export class PostgresAuthStore implements AuthStore {
         u.email,
         u.name,
         u.role,
+        u.oidc_groups,
         u.disabled_at
       FROM consumed c
       JOIN users u ON u.id = c.user_id
@@ -364,6 +403,7 @@ export class PostgresAuthStore implements AuthStore {
         ...(row.email ? { email: row.email } : {}),
         name: row.name,
         role: row.role,
+        groups: normalizeGroups(row.oidc_groups),
       },
       ...(row.device_name ? { deviceName: row.device_name } : {}),
     };
@@ -408,6 +448,7 @@ export class MemoryAuthStore implements AuthStore {
   }
 
   async upsertUserFromOidc(input: UpsertOidcUserInput): Promise<StoredUser> {
+    const groups = normalizeGroups(input.groups);
     const existingId = this.usersBySub.get(input.sub);
     if (existingId) {
       const existing = this.users.get(existingId);
@@ -416,6 +457,7 @@ export class MemoryAuthStore implements AuthStore {
           ...existing,
           name: input.name,
           role: input.role,
+          groups,
           ...(input.email ? { email: input.email } : { email: undefined }),
         };
         this.users.set(existingId, updated);
@@ -430,6 +472,7 @@ export class MemoryAuthStore implements AuthStore {
       ...(input.email ? { email: input.email } : {}),
       name: input.name,
       role: input.role,
+      groups,
       disabledAt: null,
       createdAt: new Date(this.now()),
     };
@@ -483,6 +526,7 @@ export class MemoryAuthStore implements AuthStore {
         ...(user.email ? { email: user.email } : {}),
         name: user.name,
         role: user.role,
+        groups: [...(user.groups ?? [])],
       },
     };
   }
@@ -529,12 +573,32 @@ export class MemoryAuthStore implements AuthStore {
           ...(user.email ? { email: user.email } : {}),
           name: user.name,
           role: user.role,
+          groups: [...(user.groups ?? [])],
           disabledAt: user.disabledAt ? user.disabledAt.toISOString() : null,
           createdAt: user.createdAt.toISOString(),
           activeSessionCount: active.length,
           lastSeenAt: latest ? latest.toISOString() : null,
         };
       });
+  }
+
+  async syncUserGroupsByOidcSub(
+    memberships: ReadonlyMap<string, { groups: string[]; role: UserRole }>,
+  ): Promise<number> {
+    let updated = 0;
+    for (const [sub, { groups, role }] of memberships) {
+      const id = this.usersBySub.get(sub);
+      if (!id) continue;
+      const user = this.users.get(id);
+      if (!user) continue;
+      const nextGroups = normalizeGroups(groups);
+      if (user.role !== role || JSON.stringify(user.groups ?? []) !== JSON.stringify(nextGroups)) {
+        user.role = role;
+        user.groups = nextGroups;
+        updated += 1;
+      }
+    }
+    return updated;
   }
 
   async setUserDisabled(userId: string, disabled: boolean): Promise<boolean> {
@@ -588,6 +652,7 @@ export class MemoryAuthStore implements AuthStore {
         ...(user.email ? { email: user.email } : {}),
         name: user.name,
         role: user.role,
+        groups: [...(user.groups ?? [])],
       },
       ...(record.deviceName ? { deviceName: record.deviceName } : {}),
     };

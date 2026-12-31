@@ -26,6 +26,7 @@ function DiffuserCard() {
 }
 
 export default {
+  label: "Scent Diffuser",
   icon: Wind,
   section: "devices",
   cards: [DiffuserCard],

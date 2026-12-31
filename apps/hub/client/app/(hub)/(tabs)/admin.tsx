@@ -1,10 +1,5 @@
-import { AdminPanel } from "../../../components/AdminPanel";
-import { SectionScreen } from "../../../components/SectionScreen";
+import { Redirect } from "expo-router";
 
-export default function AdminScreen() {
-  return (
-    <SectionScreen id="admin">
-      <AdminPanel />
-    </SectionScreen>
-  );
+export default function OldAdminRedirect() {
+  return <Redirect href="/settings" />;
 }

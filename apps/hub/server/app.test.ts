@@ -648,6 +648,7 @@ test("supports Pocket ID OIDC web login, cookie sessions, CSRF protection, and m
         email: "family@example.com",
         name: "Family Member",
         role: "member",
+        groups: ["family"],
       };
     },
   };
@@ -801,7 +802,7 @@ async function setupMobileAuth(mobileRedirectSchemes?: string) {
     },
     async exchangeCode({ code }) {
       if (code !== "provider-code") throw new Error("bad code");
-      return { sub: "pocket-user-1", name: "Family Member", role: "member" };
+      return { sub: "pocket-user-1", name: "Family Member", role: "member", groups: [] };
     },
   };
   const { app } = await setup({

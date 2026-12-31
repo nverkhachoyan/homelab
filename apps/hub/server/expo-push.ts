@@ -174,8 +174,11 @@ export class MobilePush {
     const { alert, ...message } = request;
     await sink.send(
       { ...message, data: { ...message.data, plugin: pluginId } },
-      ({ userId, role }) => {
-        const principal = { user: { id: userId, name: "", role }, scopes: scopesForRole(role) };
+      ({ userId, role, groups }) => {
+        const principal = {
+          user: { id: userId, name: "", role, groups },
+          scopes: scopesForRole(role),
+        };
         return (
           permissions.canAccessPlugin(principal, pluginId, "read") &&
           phoneAlerts.isWanted(userId, phoneAlertId(pluginId, alert))

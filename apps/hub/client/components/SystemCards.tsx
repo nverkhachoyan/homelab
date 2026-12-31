@@ -1,5 +1,5 @@
 import { Link } from "expo-router";
-import { ChevronRight, Shield, Waypoints } from "lucide-react-native";
+import { ChevronRight, Settings, Waypoints } from "lucide-react-native";
 import { Pressable, StyleSheet, View } from "react-native";
 import type { Tone } from "../../server/types.js";
 import { useHover } from "../hooks/useHover";
@@ -43,11 +43,11 @@ export function ConnectionsCard() {
   );
 }
 
-export function AdminShortcutCard() {
+export function SettingsShortcutCard() {
   const { colors } = useTheme();
   const { hovered, hoverProps } = useHover();
   return (
-    <Link href={sectionHref("admin")} asChild>
+    <Link href={sectionHref("settings")} asChild>
       <Pressable
         {...hoverProps}
         style={StyleSheet.flatten([
@@ -59,11 +59,11 @@ export function AdminShortcutCard() {
           },
         ])}
       >
-        <Icon icon={Shield} size={17} color={colors.accent} />
+        <Icon icon={Settings} size={17} color={colors.accent} />
         <View style={styles.shortcutText}>
-          <Text weight="600">Admin & Family Access</Text>
+          <Text weight="600">Settings</Text>
           <Text color="muted" size={12}>
-            Manage permissions, users & devices
+            Manage plugins, roles, alerts & devices
           </Text>
         </View>
         <Icon icon={ChevronRight} size={16} color={colors.muted} />

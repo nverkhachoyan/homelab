@@ -4,7 +4,7 @@ import type { HubStatus } from "../../server/types.js";
 import { sectionHealth, visibleSections } from "../lib/shell.ts";
 import type { Section, SectionId } from "../sections";
 
-const IDS: SectionId[] = ["overview", "devices", "cameras", "solar", "media", "system", "admin"];
+const IDS: SectionId[] = ["overview", "devices", "cameras", "solar", "media", "system", "settings"];
 const sections = IDS.map((id) => ({ id, label: id })) as Section[];
 const findSection = (plugin: string): SectionId => (plugin === "matter" ? "devices" : "system");
 
@@ -22,7 +22,7 @@ const capabilities = { admin: true, system: true, activity: true, speech: true, 
 const visibleIds = (current: HubStatus | null) =>
   visibleSections(sections, current, findSection).map(({ id }) => id);
 
-test("every section but admin shows until the hub has answered", () => {
+test("every section but settings shows until the hub has answered", () => {
   assert.deepEqual(visibleIds(null), [
     "overview",
     "devices",
@@ -39,18 +39,29 @@ test("sections without plugins or permission are hidden", () => {
     "overview",
     "devices",
     "system",
-    "admin",
+    "settings",
   ]);
-  assert.deepEqual(visibleIds({ ...status, capabilities: { ...capabilities, admin: false } }), [
-    "overview",
-    "devices",
-    "system",
-  ]);
+  assert.deepEqual(
+    visibleIds({
+      ...status,
+      user: { id: "u1", name: "Alex", role: "member" },
+      capabilities: { ...capabilities, admin: false },
+    }),
+    ["overview", "devices", "system", "settings"],
+  );
   assert.deepEqual(visibleIds({ ...status, capabilities: { ...capabilities, system: false } }), [
     "overview",
     "devices",
-    "admin",
+    "settings",
   ]);
+  assert.deepEqual(
+    visibleIds({
+      ...status,
+      plugins: [{ id: "matter", showCards: false }],
+      capabilities,
+    }),
+    ["overview", "system", "settings"],
+  );
 });
 
 test("an error outranks a warning in the same section", () => {

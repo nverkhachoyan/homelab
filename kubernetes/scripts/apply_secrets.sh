@@ -94,7 +94,8 @@ apply_secret automation automation-secrets \
   --from-file=ntfy_auth_tokens=<(printf 'admin:%s:hub' "$NTFY_TOKEN") \
   --from-file=hub_db_url=<(printf '%s' "$HUB_DB_URL") \
   --from-file=hub_oidc_client_id=<(printf '%s' "${HUB_OIDC_CLIENT_ID:-}") \
-  --from-file=hub_oidc_client_secret=<(printf '%s' "${HUB_OIDC_CLIENT_SECRET:-}")
+  --from-file=hub_oidc_client_secret=<(printf '%s' "${HUB_OIDC_CLIENT_SECRET:-}") \
+  --from-file=pocket_id_api_key=<(printf '%s' "${POCKET_ID_API_KEY:-}")
 
 if [[ -z "${HUB_OIDC_CLIENT_ID:-}" || -z "${HUB_OIDC_CLIENT_SECRET:-}" ]]; then
   echo "Note: HUB_OIDC_CLIENT_ID / HUB_OIDC_CLIENT_SECRET are not set yet. Bootstrap Pocket ID at https://auth.nverk.me, register the hub OIDC client, set both in .env, and re-run this script before rolling out hub."

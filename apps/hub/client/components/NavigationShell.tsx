@@ -16,7 +16,11 @@ export function NavigationShell() {
   const { status, sections, health } = useSections();
   const pathname = usePathname();
   const title = status?.title ?? "Homelab Hub";
-  const current = SECTIONS.find(({ id }) => sectionHref(id) === pathname) ?? SECTIONS[0];
+  const current =
+    SECTIONS.find(({ id }) => {
+      const href = sectionHref(id);
+      return pathname === href || pathname.startsWith(`${href}/`);
+    }) ?? SECTIONS[0];
 
   useSectionShortcuts(sections);
 

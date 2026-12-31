@@ -1,4 +1,5 @@
 import type {
+  AccessRole,
   ActivityEntry,
   AdminOverviewResponse,
   AlertSettings,
@@ -10,6 +11,9 @@ import type {
   NotificationLogEntry,
   NotifyRequest,
   NotifyResponse,
+  PluginAccessLevel,
+  PluginSettings,
+  UserPermissionOverrides,
 } from "../server/types.js";
 import { getConnection } from "./auth/session";
 import { type ActivityQuery, activityPath } from "./lib/activity";
@@ -51,6 +55,45 @@ export const adminApi = {
   updatePermissions: (permissions: MemberPermissions) =>
     request<{ permissions: MemberPermissions }>("PUT", "/api/admin/permissions", {
       body: permissions,
+    }),
+  updateRole: (roleId: string, permissions: MemberPermissions) =>
+    request<{ role: AccessRole; roles: AccessRole[] }>(
+      "PUT",
+      `/api/admin/roles/${encodeURIComponent(roleId)}`,
+      { body: permissions },
+    ),
+  deleteRole: (roleId: string) =>
+    request<{ ok: boolean; roles: AccessRole[] }>(
+      "DELETE",
+      `/api/admin/roles/${encodeURIComponent(roleId)}`,
+    ),
+  syncGroups: () => request<AdminOverviewResponse>("POST", "/api/admin/sync-groups"),
+  updatePluginSettings: (pluginId: string, patch: Partial<PluginSettings>) =>
+    request<{ settings: PluginSettings }>(
+      "PATCH",
+      `/api/admin/plugins/${encodeURIComponent(pluginId)}/settings`,
+      { body: patch },
+    ),
+  updatePluginAccess: (
+    pluginId: string,
+    update: {
+      roles?: Record<string, PluginAccessLevel>;
+      users?: Record<string, PluginAccessLevel | null>;
+    },
+  ) =>
+    request<{
+      roles: AccessRole[];
+      userOverrides: Record<string, UserPermissionOverrides>;
+      permissions: MemberPermissions;
+    }>("PATCH", `/api/admin/plugins/${encodeURIComponent(pluginId)}/access`, {
+      body: update,
+    }),
+  updateUserOverrides: (userId: string, overrides: UserPermissionOverrides | null) =>
+    request<{
+      overrides: UserPermissionOverrides | null;
+      userOverrides: Record<string, UserPermissionOverrides>;
+    }>("PUT", `/api/admin/users/${encodeURIComponent(userId)}/overrides`, {
+      body: { overrides },
     }),
   setUserDisabled: (id: string, disabled: boolean) =>
     request<{ ok: boolean }>("PATCH", `/api/admin/users/${encodeURIComponent(id)}`, {

@@ -94,6 +94,7 @@ function PanelDetails() {
 }
 
 export default {
+  label: "Solar Energy",
   icon: Sun,
   section: "solar",
   cards: [NowCard, DaysCard, PanelDetails],

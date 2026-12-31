@@ -4,18 +4,19 @@ import {
   LayoutDashboard,
   type LucideIcon,
   Server,
-  Shield,
+  Settings,
   SlidersHorizontal,
   Sun,
 } from "lucide-react-native";
 
-export type SectionId = "overview" | "devices" | "cameras" | "solar" | "media" | "system" | "admin";
+export type SectionId =
+  "overview" | "devices" | "cameras" | "solar" | "media" | "system" | "settings";
 
 export interface Section {
   id: SectionId;
   label: string;
   icon: LucideIcon;
-  /** Reached some other way on phones, where only five tabs fit. */
+  /** Reached outside the phone bottom tab bar, where only five tabs fit. */
   desktopOnlyTab?: boolean;
 }
 
@@ -26,13 +27,15 @@ export const SECTIONS: Section[] = [
   { id: "solar", label: "Solar", icon: Sun },
   { id: "media", label: "Media", icon: Clapperboard, desktopOnlyTab: true },
   { id: "system", label: "System", icon: Server },
-  { id: "admin", label: "Admin", icon: Shield, desktopOnlyTab: true },
+  { id: "settings", label: "Settings", icon: Settings, desktopOnlyTab: true },
 ];
 
-type TabId = Exclude<SectionId, "media">;
-export type SectionHref = `/${TabId}` | "/overview/media";
+type TabId = Exclude<SectionId, "media" | "settings">;
+export type SectionHref = `/${TabId}` | "/overview/media" | "/settings";
 
-export const hasOwnTab = (id: SectionId): id is TabId => id !== "media";
+export const hasOwnTab = (id: SectionId): id is TabId => id !== "media" && id !== "settings";
 
-export const sectionHref = (id: SectionId): SectionHref =>
-  hasOwnTab(id) ? `/${id}` : `/overview/${id}`;
+export const sectionHref = (id: SectionId): SectionHref => {
+  if (id === "settings") return "/settings";
+  return hasOwnTab(id) ? `/${id}` : `/overview/${id}`;
+};

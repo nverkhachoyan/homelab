@@ -24,6 +24,7 @@ export function RootStack() {
     <ThemeProvider value={theme}>
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="settings" options={{ presentation: "modal" }} />
         <Stack.Screen name="account" options={{ presentation: "modal" }} />
       </Stack>
     </ThemeProvider>

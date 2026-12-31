@@ -76,6 +76,7 @@ export default definePlugin({
         });
       },
       alerts: () => diffuser.getAlerts(),
+      announces: true,
     };
   },
 });

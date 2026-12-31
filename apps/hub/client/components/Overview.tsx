@@ -15,8 +15,8 @@ type Pieces = Map<HomePlace, ComponentType>;
 
 function collectPieces(plugins: PluginStatus[]): Pieces {
   const pieces: Pieces = new Map();
-  for (const { id, error } of plugins) {
-    if (error) continue;
+  for (const { id, error, showOnOverview } of plugins) {
+    if (error || showOnOverview === false) continue;
     for (const [place, Piece] of Object.entries(findPluginUi(id)?.home ?? {})) {
       pieces.set(place as HomePlace, Piece);
     }

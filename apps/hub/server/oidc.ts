@@ -18,6 +18,7 @@ export interface VerifiedOidcIdentity {
   email?: string;
   name: string;
   role: UserRole;
+  groups: string[];
 }
 
 export interface OidcClient {
@@ -154,6 +155,7 @@ export function createOidcClient(config: OidcConfig, fetchImpl: typeof fetch = f
         ...(email ? { email } : {}),
         name: pickDisplayName(payload as Record<string, unknown>, payload.sub),
         role,
+        groups,
       };
     },
   };

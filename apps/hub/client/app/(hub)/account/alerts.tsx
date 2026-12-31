@@ -1,5 +1,5 @@
-import { AlertSettingsScreen } from "../../../components/AlertSettingsScreen";
+import { Redirect } from "expo-router";
 
-export default function AlertSettings() {
-  return <AlertSettingsScreen />;
+export default function OldAccountAlertsRedirect() {
+  return <Redirect href="/settings/alerts" />;
 }

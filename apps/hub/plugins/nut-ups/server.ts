@@ -29,6 +29,7 @@ export default definePlugin({
     return {
       routes: (app) => app.get("/status", (c) => c.json(ups.getStatus())),
       alerts: () => ups.getAlerts(),
+      announces: true,
       tools: [
         defineTool({
           name: "get_ups_status",

@@ -68,6 +68,7 @@ export default definePlugin({
     return {
       readOnlyPosts: [WEBRTC_ROUTE],
       viewerPosts: [TALK_ROUTE],
+      announces: Boolean(settings.doorbell),
       phoneAlerts: [
         ...(settings.doorbell
           ? [{ id: "doorbell", title: "Doorbell", detail: "Someone rings" }]

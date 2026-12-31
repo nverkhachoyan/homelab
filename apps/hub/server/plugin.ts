@@ -45,6 +45,8 @@ export interface PluginParts {
   alerts?(): Array<string | Omit<HubAlert, "plugin">>;
   /** What this plugin sends with `pushToEligible`. */
   phoneAlerts?: PhoneAlert[];
+  /** True when this plugin speaks or announces through `notify`. */
+  announces?: boolean;
   pill?(): StatusPill;
   speaker?: Speaker;
   tools?: McpTool[];

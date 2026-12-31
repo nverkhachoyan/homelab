@@ -123,6 +123,11 @@ spec:
                 secretKeyRef:
                   name: automation-secrets
                   key: hub_oidc_client_secret
+            - name: POCKET_ID_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: automation-secrets
+                  key: pocket_id_api_key
             - name: FRIGATE_PASSWORD
               valueFrom:
                 secretKeyRef:

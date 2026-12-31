@@ -1,5 +1,5 @@
-import { AccountAdminScreen } from "../../../components/AccountAdminScreen";
+import { Redirect } from "expo-router";
 
-export default function AccountAdmin() {
-  return <AccountAdminScreen />;
+export default function OldAccountAdminRedirect() {
+  return <Redirect href="/settings" />;
 }

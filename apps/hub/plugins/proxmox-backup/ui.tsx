@@ -66,6 +66,7 @@ function BackupsCard() {
 }
 
 export default {
+  label: "Proxmox Backups",
   icon: DatabaseBackup,
   section: "system",
   cards: [BackupsCard],
