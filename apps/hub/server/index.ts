@@ -118,12 +118,8 @@ const host: PluginHost = new PluginHost({
   mqtt,
   store: openStore,
   db,
-  notify: async (request) => {
-    if (pluginSettings.get(request.source).muteVoice) {
-      return { status: "sent" };
-    }
-    return notifier.send(request);
-  },
+  notify: async (request) =>
+    notifier.send({ ...request, skipSpeaker: pluginSettings.get(request.source).muteVoice }),
   pushToEligible: async (pluginId, request) => mobilePush?.pushToEligible(pluginId, request),
   recordActivity: recordActivityIfEnabled,
 });

@@ -16,8 +16,11 @@ const MAX_RECEIPT_BATCH = 300;
 const TIMEOUT_MS = 10_000;
 /** Expo advises waiting this long, and keeps receipts for a day. */
 const RECEIPT_DELAY_MS = 15 * 60_000;
+const MISSING_RECEIPT_RETRY_MS = 30 * 60_000;
 const RECEIPT_POLL_INTERVAL_MS = 5 * 60_000;
 const TICKET_EXPIRY_MS = 24 * 60 * 60_000;
+const DEFAULT_MAX_SEND_RETRIES = 2;
+const DEFAULT_RETRY_DELAY_MS = 500;
 const log = createLogger("expo-push");
 
 const resultSchema = z.object({
@@ -29,10 +32,48 @@ const ticketsSchema = z.object({
   data: z.array(resultSchema.extend({ id: z.string().optional() })),
 });
 const receiptsSchema = z.object({ data: z.record(z.string(), resultSchema) });
+const expoErrorBodySchema = z.object({
+  errors: z
+    .array(z.object({ code: z.string().optional(), message: z.string().optional() }))
+    .optional(),
+});
 
 type PushResult = z.infer<typeof resultSchema>;
 export type PushContent = Omit<MobilePushRequest, "alert">;
 type Target = Pick<PushRecipient, "token" | "platform">;
+interface FailedDelivery {
+  target: Target;
+  result: PushResult;
+  sentAt?: Date;
+}
+
+class ExpoHttpError extends Error {
+  constructor(
+    readonly status: number,
+    detail?: string,
+  ) {
+    super(detail ? `Expo returned HTTP ${status} (${detail})` : `Expo returned HTTP ${status}`);
+  }
+}
+
+function isRetryableSendError(err: unknown, urgent: boolean): boolean {
+  if (err instanceof ExpoHttpError) {
+    return err.status === 429 || err.status >= 500;
+  }
+  if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) {
+    return urgent;
+  }
+  // Retry network/transport errors (TypeError from fetch, ECONNRESET, etc.), not Zod schema errors.
+  return !(err instanceof z.ZodError);
+}
+
+function delay(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    timer.unref?.();
+  });
+}
 
 export interface ExpoPushOptions {
   accessToken?: string;
@@ -40,6 +81,8 @@ export interface ExpoPushOptions {
   tickets?: PushTicketStore;
   now?: () => number;
   receiptPollIntervalMs?: number;
+  maxSendRetries?: number;
+  retryDelayMs?: number;
 }
 
 export class ExpoPushSink {
@@ -92,7 +135,7 @@ export class ExpoPushSink {
     }
     for (let start = 0; start < targets.length; start += MAX_BATCH) {
       try {
-        await this.sendBatch(targets.slice(start, start + MAX_BATCH), request);
+        await this.sendBatchWithRetry(targets.slice(start, start + MAX_BATCH), request);
       } catch (err) {
         log.warn(`sending failed: ${errorMessage(err)}`);
       }
@@ -105,7 +148,8 @@ export class ExpoPushSink {
     if (!ticketStore || this.activeReceiptCheck) return;
     const run = (async () => {
       const nowMs = this.now();
-      await ticketStore.pruneExpired(new Date(nowMs - TICKET_EXPIRY_MS));
+      const expired = await ticketStore.pruneExpired(new Date(nowMs - TICKET_EXPIRY_MS));
+      if (expired > 0) log.warn(`expired ${expired} Expo push ticket(s) with no receipt`);
 
       while (true) {
         const due = await ticketStore.listDueTickets(new Date(nowMs), MAX_RECEIPT_BATCH);
@@ -115,26 +159,35 @@ export class ExpoPushSink {
           await this.post("getReceipts", { ids: due.map((ticket) => ticket.ticketId) }),
         );
 
-        const failed: Array<[Target, PushResult]> = [];
+        const failed: FailedDelivery[] = [];
         const checkedIds: string[] = [];
-        let missing = 0;
+        const missingIds: string[] = [];
         for (const ticket of due) {
           const receipt = receipts[ticket.ticketId];
           if (!receipt) {
-            missing += 1;
+            missingIds.push(ticket.ticketId);
             continue;
           }
           checkedIds.push(ticket.ticketId);
           if (receipt.status !== "ok") {
-            failed.push([{ token: ticket.token, platform: ticket.platform }, receipt]);
+            failed.push({
+              target: { token: ticket.token, platform: ticket.platform },
+              result: receipt,
+              sentAt: ticket.sentAt,
+            });
           }
         }
-        if (missing > 0) log.warn(`Expo has no receipt for ${missing} message(s)`);
+        if (missingIds.length > 0) {
+          log.debug(`Expo has no receipt yet for ${missingIds.length} message(s)`);
+          await ticketStore.rescheduleTickets(
+            missingIds,
+            new Date(nowMs + MISSING_RECEIPT_RETRY_MS),
+          );
+        }
         await this.handleFailures("a message was not delivered", failed);
         await ticketStore.deleteTickets(checkedIds);
 
-        // Stop if we fetched fewer than a full page or none were resolved (to avoid spinning).
-        if (due.length < MAX_RECEIPT_BATCH || checkedIds.length === 0) break;
+        if (due.length < MAX_RECEIPT_BATCH) break;
       }
     })();
     this.activeReceiptCheck = run;
@@ -142,6 +195,25 @@ export class ExpoPushSink {
       await run;
     } finally {
       if (this.activeReceiptCheck === run) this.activeReceiptCheck = undefined;
+    }
+  }
+
+  private async sendBatchWithRetry(targets: Target[], request: PushContent): Promise<void> {
+    const maxRetries = this.options.maxSendRetries ?? DEFAULT_MAX_SEND_RETRIES;
+    const baseDelayMs = this.options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
+    const urgent = Boolean(request.urgent);
+    let attempt = 0;
+    while (true) {
+      try {
+        await this.sendBatch(targets, request);
+        return;
+      } catch (err) {
+        if (attempt >= maxRetries || !isRetryableSendError(err, urgent)) {
+          throw err;
+        }
+        attempt += 1;
+        await delay(baseDelayMs * attempt);
+      }
     }
   }
 
@@ -162,76 +234,63 @@ export class ExpoPushSink {
       ),
     );
 
-    const rejected: Array<[Target, PushResult]> = [];
+    if (tickets.length !== targets.length) {
+      log.warn(`Expo returned ${tickets.length} ticket(s) for ${targets.length} message(s)`);
+    }
+
+    const rejected: FailedDelivery[] = [];
     const accepted = new Map<string, Target>();
     // Expo answers with one ticket for each message, in the same order.
     for (const [index, ticket] of tickets.entries()) {
       const target = targets[index];
       if (!target) break;
-      if (ticket.status !== "ok") rejected.push([target, ticket]);
+      if (ticket.status !== "ok") rejected.push({ target, result: ticket });
       else if (ticket.id) accepted.set(ticket.id, target);
     }
 
-    if (accepted.size > 0) {
-      if (this.options.tickets) {
-        const nowMs = this.now();
-        const rows: PendingPushTicket[] = [...accepted.entries()].map(
-          ([ticketId, { token, platform }]) => ({
-            ticketId,
-            token,
-            platform,
-            sentAt: new Date(nowMs),
-            checkAfter: new Date(nowMs + RECEIPT_DELAY_MS),
-          }),
-        );
-        try {
-          await this.options.tickets.saveTickets(rows);
-        } catch (err) {
-          log.warn(`could not persist push tickets: ${errorMessage(err)}`);
-        }
-      } else {
-        this.scheduleReceiptCheck(accepted);
+    if (accepted.size > 0 && this.options.tickets) {
+      const nowMs = this.now();
+      const rows: PendingPushTicket[] = [...accepted.entries()].map(
+        ([ticketId, { token, platform }]) => ({
+          ticketId,
+          token,
+          platform,
+          sentAt: new Date(nowMs),
+          checkAfter: new Date(nowMs + RECEIPT_DELAY_MS),
+        }),
+      );
+      try {
+        await this.options.tickets.saveTickets(rows);
+      } catch (err) {
+        log.warn(`could not persist push tickets: ${errorMessage(err)}`);
       }
     }
     await this.handleFailures("Expo rejected a message", rejected);
   }
 
-  /** Fallback when no DB ticket store is configured. */
-  private scheduleReceiptCheck(sent: Map<string, Target>): void {
-    setTimeout(() => {
-      this.checkReceipts(sent).catch((err: unknown) => {
-        log.warn(`checking the receipts failed: ${errorMessage(err)}`);
-      });
-    }, RECEIPT_DELAY_MS).unref();
-  }
-
-  private async checkReceipts(sent: Map<string, Target>): Promise<void> {
-    const { data: receipts } = receiptsSchema.parse(
-      await this.post("getReceipts", { ids: [...sent.keys()] }),
-    );
-    const failed: Array<[Target, PushResult]> = [];
-    let missing = 0;
-    for (const [id, target] of sent) {
-      const receipt = receipts[id];
-      if (!receipt) missing += 1;
-      else if (receipt.status !== "ok") failed.push([target, receipt]);
+  private async handleFailures(summary: string, failures: FailedDelivery[]): Promise<void> {
+    const unregisteredImmediate: string[] = [];
+    const unregisteredDated: Array<{ token: string; before: Date }> = [];
+    for (const { target, result, sentAt } of failures) {
+      if (result.details?.error === "DeviceNotRegistered") {
+        if (sentAt) unregisteredDated.push({ token: target.token, before: sentAt });
+        else unregisteredImmediate.push(target.token);
+      } else {
+        log.warn(`${summary} (${target.platform}): ${result.details?.error ?? result.message}`);
+      }
     }
-    if (missing > 0) log.warn(`Expo has no receipt for ${missing} message(s)`);
-    await this.handleFailures("a message was not delivered", failed);
-  }
-
-  private async handleFailures(
-    summary: string,
-    failures: Array<[Target, PushResult]>,
-  ): Promise<void> {
-    const unregistered: string[] = [];
-    for (const [{ token, platform }, { details, message }] of failures) {
-      if (details?.error === "DeviceNotRegistered") unregistered.push(token);
-      else log.warn(`${summary} (${platform}): ${details?.error ?? message}`);
+    let removed = 0;
+    if (unregisteredImmediate.length > 0) {
+      removed += await this.tokens.deleteTokens(unregisteredImmediate);
     }
-    if (unregistered.length === 0) return;
-    await this.tokens.deleteTokens(unregistered);
-    log.info(`removed ${unregistered.length} unregistered device(s)`);
+    if (unregisteredDated.length > 0) {
+      if (this.tokens.deleteTokensBefore) {
+        removed += await this.tokens.deleteTokensBefore(unregisteredDated);
+      } else {
+        removed += await this.tokens.deleteTokens(unregisteredDated.map((entry) => entry.token));
+      }
+    }
+    if (removed > 0) log.info(`removed ${removed} unregistered device(s)`);
   }
 
   private async post(path: string, body: unknown): Promise<unknown> {
@@ -247,7 +306,17 @@ export class ExpoPushSink {
       redirect: "error",
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (!response.ok) throw new Error(`Expo returned HTTP ${response.status}`);
+    if (!response.ok) {
+      let detail: string | undefined;
+      try {
+        const parsed = expoErrorBodySchema.safeParse(await response.json());
+        const first = parsed.success ? parsed.data.errors?.[0] : undefined;
+        detail = first?.code ?? undefined;
+      } catch {
+        // Ignore non-JSON error bodies.
+      }
+      throw new ExpoHttpError(response.status, detail);
+    }
     return response.json();
   }
 }

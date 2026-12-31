@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
+import type { PendingPushTicket, PushTicketStore } from "./db/push-ticket-store.js";
 import type { PushRecipient, PushTokenStore } from "./db/push-token-store.js";
 import { EXPO_PUSH_TOKEN, ExpoPushSink, MobilePush, type PushContent } from "./expo-push.js";
 import { PermissionManager } from "./permissions.js";
@@ -24,15 +25,65 @@ const recipient = (token: string, role: UserRole = "member"): PushRecipient => (
   platform: "ios",
 });
 
+function createMemoryTicketStore(): PushTicketStore & { items: Map<string, PendingPushTicket> } {
+  const items = new Map<string, PendingPushTicket>();
+  return {
+    items,
+    async saveTickets(tickets) {
+      for (const ticket of tickets) {
+        if (!items.has(ticket.ticketId)) items.set(ticket.ticketId, { ...ticket });
+      }
+    },
+    async listDueTickets(now, limit = 300) {
+      return [...items.values()]
+        .filter((ticket) => ticket.checkAfter.getTime() <= now.getTime())
+        .sort((a, b) => a.checkAfter.getTime() - b.checkAfter.getTime())
+        .slice(0, limit);
+    },
+    async rescheduleTickets(ticketIds, checkAfter) {
+      let updated = 0;
+      for (const id of ticketIds) {
+        const ticket = items.get(id);
+        if (ticket) {
+          ticket.checkAfter = checkAfter;
+          updated += 1;
+        }
+      }
+      return updated;
+    },
+    async deleteTickets(ticketIds) {
+      let deleted = 0;
+      for (const id of ticketIds) {
+        if (items.delete(id)) deleted += 1;
+      }
+      return deleted;
+    },
+    async pruneExpired(cutoff) {
+      let deleted = 0;
+      for (const [id, ticket] of items) {
+        if (ticket.sentAt.getTime() <= cutoff.getTime()) {
+          items.delete(id);
+          deleted += 1;
+        }
+      }
+      return deleted;
+    },
+  };
+}
+
 function setup(
   recipients: PushRecipient[],
   reply?: (batch: SentMessage[], call: number) => unknown,
+  options: { now?: () => number; tickets?: PushTicketStore; maxSendRetries?: number } = {},
 ) {
   const calls: Array<{ url: string; init: RequestInit; messages: SentMessage[] }> = [];
   const removed: string[] = [];
   const store = {
     listActiveRecipients: async () => recipients,
-    deleteTokens: async (tokens: string[]) => removed.push(...tokens),
+    deleteTokens: async (tokens: string[]) => {
+      removed.push(...tokens);
+      return tokens.length;
+    },
   } as unknown as PushTokenStore;
   const fetchImpl: typeof fetch = async (input, init = {}) => {
     const messages = JSON.parse(String(init.body)) as SentMessage[];
@@ -41,7 +92,19 @@ function setup(
     if (answer instanceof Response) return answer;
     return Response.json(answer ?? { data: messages.map(() => ({ status: "ok", id: "x" })) });
   };
-  return { calls, removed, store, fetchImpl, sink: new ExpoPushSink(store, { fetchImpl }) };
+  return {
+    calls,
+    removed,
+    store,
+    fetchImpl,
+    sink: new ExpoPushSink(store, {
+      fetchImpl,
+      retryDelayMs: 0,
+      maxSendRetries: options.maxSendRetries ?? 0,
+      now: options.now,
+      tickets: options.tickets,
+    }),
+  };
 }
 
 test("only Expo push tokens are recognized", () => {
@@ -95,7 +158,8 @@ test("forgets only the devices Expo no longer knows", async (t) => {
 });
 
 async function setupReceipts(t: TestContext, receipts: () => unknown) {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let nowMs = Date.parse("2026-12-30T12:00:00Z");
+  const tickets = createMemoryTicketStore();
   const warn = t.mock.method(console, "warn", () => {});
   t.mock.method(console, "log", () => {});
   const { sink, calls, removed } = setup(
@@ -110,15 +174,16 @@ async function setupReceipts(t: TestContext, receipts: () => unknown) {
             ],
           }
         : receipts(),
+    { now: () => nowMs, tickets },
   );
   await sink.send(REQUEST, () => true);
   const warnings = () =>
     warn.mock.calls.map(({ arguments: [line] }) => String(line).replace(/^\S+\s+WARN\s+/, ""));
   const wait = async (minutes: number) => {
-    t.mock.timers.tick(minutes * 60_000);
-    await new Promise((resolve) => setImmediate(resolve));
+    nowMs += minutes * 60_000;
+    await sink.processDueReceipts();
   };
-  return { calls, removed, warnings, wait };
+  return { sink, tickets, calls, removed, warnings, wait };
 }
 
 test("asks once for the receipts of accepted messages, 15 minutes later", async (t) => {
@@ -151,24 +216,33 @@ test("receipts reveal failed deliveries and devices that are gone", async (t) =>
   ]);
 });
 
-test("missing receipts are logged", async (t) => {
+test("missing receipts are rescheduled silently and warned once when expired", async (t) => {
   const missing = await setupReceipts(t, () => ({ data: { "1": { status: "ok" } } }));
   await missing.wait(15);
+  // Missing receipt for "3" is pushed 30 minutes forward rather than warning every poll.
+  assert.deepEqual(missing.warnings().slice(1), []);
+  assert.deepEqual([...missing.tickets.items.keys()], ["3"]);
+  // Not polled again 10 minutes later because check_after was pushed forward.
+  await missing.wait(10);
+  assert.equal(missing.calls.length, 2);
+  // After 24h, the unanswered ticket expires with a single warning.
+  await missing.wait(24 * 60);
+  assert.equal(missing.tickets.items.size, 0);
   assert.deepEqual(missing.warnings().slice(1), [
-    "[expo-push] Expo has no receipt for 1 message(s)",
+    "[expo-push] expired 1 Expo push ticket(s) with no receipt",
   ]);
 });
 
-test("a failing receipt check does not throw", async (t) => {
-  const { warnings, removed, wait } = await setupReceipts(
+test("a failing receipt check keeps tickets for retry and surfaces error", async (t) => {
+  const { sink, tickets, removed, wait } = await setupReceipts(
     t,
     () => new Response("oops", { status: 500 }),
   );
-  await wait(15);
+  await assert.rejects(() => wait(15), /Expo returned HTTP 500/);
   assert.deepEqual(removed, []);
-  assert.deepEqual(warnings().slice(1), [
-    "[expo-push] checking the receipts failed: Expo returned HTTP 500",
-  ]);
+  assert.equal(tickets.items.size, 2);
+  // Safe when called via periodic poller too.
+  await sink.stop();
 });
 
 test("a failing batch neither throws nor stops the next one", async (t) => {

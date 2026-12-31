@@ -12,12 +12,28 @@ import { WriteQueue } from "./write-queue.js";
 const MAX_LOG_ENTRIES = 30;
 const MAX_DB_QUERY_LIMIT = 200;
 const QUERY_FLUSH_TIMEOUT_MS = 2_000;
+const DEFAULT_SPEAKER_TIMEOUT_MS = 15_000;
 const log = createLogger("notify");
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  if (timeoutMs <= 0) return promise;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise,
+    new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+      timer.unref?.();
+    }),
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
 
 export interface NotifierOptions {
   store?: Store<NotificationLogEntry[]>;
   db?: HubDb;
   push?: PushSink;
+  speakerTimeoutMs?: number;
   onChange?: () => void;
   onRecord?: (entry: NotificationLogEntry) => void;
 }
@@ -42,6 +58,7 @@ export class Notifier {
   private readonly store?: Store<NotificationLogEntry[]>;
   private readonly db?: HubDb;
   private readonly push?: PushSink;
+  private readonly speakerTimeoutMs: number;
   private readonly onChange?: () => void;
   private readonly onRecord?: (entry: NotificationLogEntry) => void;
   private readonly writes = new WriteQueue(log);
@@ -50,6 +67,7 @@ export class Notifier {
     this.store = options.store;
     this.db = options.db;
     this.push = options.push;
+    this.speakerTimeoutMs = options.speakerTimeoutMs ?? DEFAULT_SPEAKER_TIMEOUT_MS;
     this.onChange = options.onChange;
     this.onRecord = options.onRecord;
     if (!this.db) {
@@ -106,35 +124,68 @@ export class Notifier {
     await this.writes.flush();
   }
 
-  async send(request: NotifyRequest & { source: string }): Promise<NotifyResponse> {
-    const { mode, message, source, urgent = false } = request;
+  async send(
+    request: NotifyRequest & { source: string; skipSpeaker?: boolean },
+  ): Promise<NotifyResponse> {
+    const { mode, message, source, urgent = false, skipSpeaker = false } = request;
+    const canSpeak = !skipSpeaker && Boolean(this.speaker);
     const canPush = urgent && Boolean(this.push);
-    if (!this.speaker && !canPush) throw new Error("No enabled plugin can speak");
 
-    const device = request.device?.trim() || this.speaker?.defaultDevice || "push";
+    if (skipSpeaker && !canPush) {
+      const device = request.device?.trim() || this.speaker?.defaultDevice || "speaker";
+      this.record({
+        mode,
+        message,
+        urgent,
+        source,
+        device,
+        status: "skipped",
+        reason: "voice muted",
+      });
+      return { status: "skipped" };
+    }
+    if (!canSpeak && !canPush) throw new Error("No enabled plugin can speak");
+
+    const device = canSpeak
+      ? request.device?.trim() || this.speaker?.defaultDevice || "push"
+      : "push";
     const entry = { mode, message, urgent, source, device };
+
+    const speakPromise =
+      canSpeak && this.speaker
+        ? withTimeout(
+            this.speaker.speak(mode, message, device),
+            this.speakerTimeoutMs,
+            `speaker timed out after ${this.speakerTimeoutMs}ms`,
+          )
+        : null;
+    const pushPromise = canPush && this.push ? this.push.send({ message, urgent, source }) : null;
 
     let speakerError: unknown;
     let speakerDelivered = false;
-    if (this.speaker) {
-      try {
-        await this.speaker.speak(mode, message, device);
+    let pushError: unknown;
+    let pushDelivered = false;
+
+    const [speakOutcome, pushOutcome] = await Promise.allSettled([
+      speakPromise ?? Promise.resolve(null),
+      pushPromise ?? Promise.resolve(null),
+    ]);
+
+    if (speakPromise) {
+      if (speakOutcome.status === "fulfilled") {
         speakerDelivered = true;
-      } catch (err) {
-        speakerError = err;
-        log.error(`${source} ${mode} failed: ${errorMessage(err)}`);
+      } else {
+        speakerError = speakOutcome.reason;
+        log.error(`${source} ${mode} failed: ${errorMessage(speakerError)}`);
       }
     }
 
-    let pushError: unknown;
-    let pushDelivered = false;
-    if (canPush && this.push) {
-      try {
-        await this.push.send({ message, urgent, source });
+    if (pushPromise) {
+      if (pushOutcome.status === "fulfilled") {
         pushDelivered = true;
-      } catch (err) {
-        pushError = err;
-        log.warn(`push delivery failed for ${source} ${mode}: ${errorMessage(err)}`);
+      } else {
+        pushError = pushOutcome.reason;
+        log.warn(`push delivery failed for ${source} ${mode}: ${errorMessage(pushError)}`);
       }
     }
 

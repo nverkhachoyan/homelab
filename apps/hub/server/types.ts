@@ -179,7 +179,7 @@ export interface NotifyRequest {
 }
 
 export interface NotifyResponse {
-  status: "sent";
+  status: "sent" | "skipped";
 }
 
 export interface MobilePushRequest {

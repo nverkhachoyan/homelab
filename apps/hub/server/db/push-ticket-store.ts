@@ -14,6 +14,7 @@ export interface PendingPushTicket {
 export interface PushTicketStore {
   saveTickets(tickets: readonly PendingPushTicket[]): Promise<void>;
   listDueTickets(now: Date, limit?: number): Promise<PendingPushTicket[]>;
+  rescheduleTickets(ticketIds: readonly string[], checkAfter: Date): Promise<number>;
   deleteTickets(ticketIds: readonly string[]): Promise<number>;
   pruneExpired(cutoff: Date): Promise<number>;
 }
@@ -51,6 +52,16 @@ export class PostgresPushTicketStore implements PushTicketStore {
       sentAt: row.sentAt,
       checkAfter: row.checkAfter,
     }));
+  }
+
+  async rescheduleTickets(ticketIds: readonly string[], checkAfter: Date): Promise<number> {
+    if (ticketIds.length === 0) return 0;
+    const updated = await this.db
+      .update(expoPushTickets)
+      .set({ checkAfter })
+      .where(inArray(expoPushTickets.ticketId, [...ticketIds]))
+      .returning({ ticketId: expoPushTickets.ticketId });
+    return updated.length;
   }
 
   async deleteTickets(ticketIds: readonly string[]): Promise<number> {

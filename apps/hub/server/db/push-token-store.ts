@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
 import type { UserRole } from "../types.js";
 import type { HubDb } from "./client.js";
 import { devicePushTokens, sessions, users } from "./schema.js";
@@ -25,6 +25,7 @@ export interface PushTokenStore {
   upsertToken(input: UpsertPushTokenInput): Promise<void>;
   deleteToken(token: string, userId: string): Promise<boolean>;
   deleteTokens(tokens: string[]): Promise<number>;
+  deleteTokensBefore?(entries: ReadonlyArray<{ token: string; before: Date }>): Promise<number>;
   listActiveRecipients(): Promise<PushRecipient[]>;
 }
 
@@ -35,6 +36,7 @@ export class PostgresPushTokenStore implements PushTokenStore {
   ) {}
 
   async upsertToken(input: UpsertPushTokenInput): Promise<void> {
+    const nowDate = new Date(this.now());
     await this.db
       .insert(devicePushTokens)
       .values({
@@ -43,6 +45,8 @@ export class PostgresPushTokenStore implements PushTokenStore {
         sessionId: input.sessionId,
         platform: input.platform,
         deviceName: input.deviceName ?? null,
+        createdAt: nowDate,
+        updatedAt: nowDate,
       })
       .onConflictDoUpdate({
         target: devicePushTokens.token,
@@ -51,7 +55,7 @@ export class PostgresPushTokenStore implements PushTokenStore {
           sessionId: sql`excluded.session_id`,
           platform: sql`excluded.platform`,
           deviceName: sql`excluded.device_name`,
-          updatedAt: sql`now()`,
+          updatedAt: nowDate,
         },
       });
   }
@@ -71,6 +75,21 @@ export class PostgresPushTokenStore implements PushTokenStore {
       .where(inArray(devicePushTokens.token, tokens))
       .returning({ token: devicePushTokens.token });
     return deleted.length;
+  }
+
+  async deleteTokensBefore(
+    entries: ReadonlyArray<{ token: string; before: Date }>,
+  ): Promise<number> {
+    if (entries.length === 0) return 0;
+    let total = 0;
+    for (const { token, before } of entries) {
+      const deleted = await this.db
+        .delete(devicePushTokens)
+        .where(and(eq(devicePushTokens.token, token), lte(devicePushTokens.updatedAt, before)))
+        .returning({ token: devicePushTokens.token });
+      total += deleted.length;
+    }
+    return total;
   }
 
   async listActiveRecipients(): Promise<PushRecipient[]> {
