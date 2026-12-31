@@ -1,16 +1,10 @@
 import { StyleSheet, View } from "react-native";
-import {
-  Badge,
-  Button,
-  formatTimeAgo,
-  ListRow,
-  useAction,
-  useCanControl,
-} from "../../../client/sdk";
-import type { BlindsCommand, ScheduledBlinds } from "../types.js";
-import { controlBlinds, PLUGIN_ID } from "./api";
+import { Badge, Button, formatTimeAgo, ListRow, Text, useCanControl } from "../../../client/sdk";
+import type { ScheduledBlinds } from "../types.js";
+import { PLUGIN_ID } from "./api";
+import { LevelControl } from "./LevelControl";
 import { SchedulePanel } from "./SchedulePanel";
-import { Slider } from "./Slider";
+import { useBlinds } from "./useBlinds";
 
 function describePosition(openPercent: number | null): string {
   if (openPercent === null) return "Position unknown";
@@ -25,16 +19,9 @@ interface BlindsPanelProps {
 }
 
 export function BlindsPanel({ blinds, onChange }: BlindsPanelProps) {
-  const move = useAction();
-  const stop = useAction();
+  const { position, isMoving, isStopping, failure, stop } = useBlinds(blinds, onChange);
   const canControl = useCanControl(PLUGIN_ID);
   const { name, online, openPercent, batteryPercent, updatedAt } = blinds;
-  const isMoving = blinds.moving || move.busy;
-  const moveDisabled = move.busy || !canControl;
-
-  const send = async (command: BlindsCommand) => onChange(await controlBlinds(blinds.id, command));
-  const moveTo = (command: BlindsCommand) =>
-    move.run(() => send(command), `Could not move ${name}`);
 
   const details = [
     batteryPercent !== null && `Battery ${batteryPercent}%`,
@@ -48,7 +35,7 @@ export function BlindsPanel({ blinds, onChange }: BlindsPanelProps) {
         title={name}
         detail={details.filter(Boolean).join(" · ")}
         trailing={
-          !online && !move.busy ? (
+          !online && !position.pending ? (
             <Badge tone="muted">Not answering</Badge>
           ) : (
             <Badge tone={isMoving ? "accent" : "muted"}>
@@ -60,40 +47,41 @@ export function BlindsPanel({ blinds, onChange }: BlindsPanelProps) {
       <View style={styles.buttons}>
         <View style={styles.button}>
           <Button
-            selected={!isMoving && openPercent === 100}
-            disabled={moveDisabled}
-            onPress={() => void moveTo({ action: "open" })}
+            selected={position.value === 100}
+            disabled={!canControl}
+            onPress={() => position.want(100)}
           >
             Open
           </Button>
         </View>
         <View style={styles.button}>
-          <Button
-            disabled={stop.busy || !canControl}
-            onPress={() => void stop.run(() => send({ action: "stop" }), `Could not stop ${name}`)}
-          >
+          <Button disabled={isStopping || !canControl} onPress={stop}>
             Stop
           </Button>
         </View>
         <View style={styles.button}>
           <Button
-            selected={!isMoving && openPercent === 0}
-            disabled={moveDisabled}
-            onPress={() => void moveTo({ action: "close" })}
+            selected={position.value === 0}
+            disabled={!canControl}
+            onPress={() => position.want(0)}
           >
             Close
           </Button>
         </View>
       </View>
-      <Slider
+      <LevelControl
         label="Open"
-        min={0}
-        max={100}
-        value={openPercent}
-        disabled={moveDisabled}
-        format={(value) => (value === null ? "—" : `${value}%`)}
-        onCommit={(value) => moveTo({ action: "position", openPercent: value })}
+        lessLabel={`Close ${name} a little`}
+        moreLabel={`Open ${name} a little`}
+        setpoint={position}
+        disabled={!canControl}
+        format={(value) => `${value}%`}
       />
+      {failure && (
+        <Text role="alert" color="err" size={12.5}>
+          {failure}
+        </Text>
+      )}
       <SchedulePanel blinds={blinds} onChange={onChange} />
     </View>
   );

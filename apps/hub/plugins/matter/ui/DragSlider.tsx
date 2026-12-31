@@ -49,7 +49,12 @@ export interface SliderProps {
   format(value: number | null): string;
   /** Replaces the formatted value on screen, but not for screen readers. */
   renderValue?(value: number | null): ReactNode;
-  onCommit(value: number): Promise<void>;
+  /** For a value that is shown elsewhere. */
+  hideValue?: boolean;
+  /** The value under the handle while it is being dragged, and then null. */
+  onPreview?(value: number | null): void;
+  /** From here on, the slider shows `value` again, which should be the new one by then. */
+  onCommit(value: number): void;
 }
 
 /** Sends the value once the handle is let go, not on every step. */
@@ -64,6 +69,8 @@ export function DragSlider({
   track,
   format,
   renderValue,
+  hideValue = false,
+  onPreview,
   onCommit,
 }: SliderProps) {
   const { colors } = useTheme();
@@ -74,19 +81,20 @@ export function DragSlider({
   const start = useRef({ x: 0, pageX: 0, pageY: 0 });
 
   const shown = draft ?? value;
-  const position = shown ?? min;
+  const position = Math.max(shown ?? min, min);
   const filled = `${ratioOf(position, scale) * 100}%` as const;
 
   const preview = (next: number | null) => {
     pending.current = next;
     setDraft(next);
+    onPreview?.(next);
   };
   const commit = () => {
     const next = pending.current;
     if (next === null) return;
-    pending.current = null;
+    preview(null);
     haptics.selection();
-    void onCommit(next).finally(() => setDraft(null));
+    onCommit(next);
   };
   const previewAt = (x: number) => {
     if (width.current <= THUMB) return;
@@ -170,13 +178,15 @@ export function DragSlider({
           </View>
         </View>
       </View>
-      <View style={styles.value}>
-        {renderValue?.(shown) ?? (
-          <Text size={13} style={styles.valueText}>
-            {format(shown)}
-          </Text>
-        )}
-      </View>
+      {!hideValue && (
+        <View style={styles.value}>
+          {renderValue?.(shown) ?? (
+            <Text size={13} style={styles.valueText}>
+              {format(shown)}
+            </Text>
+          )}
+        </View>
+      )}
     </View>
   );
 }

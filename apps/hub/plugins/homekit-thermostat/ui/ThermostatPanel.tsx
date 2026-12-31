@@ -10,8 +10,8 @@ import {
 import type { HvacMode, ThermostatStatus } from "../types.js";
 import { control, PLUGIN_ID } from "./api";
 import { describeMode } from "./describe";
-import { Stepper } from "./Stepper";
-import { useSetpoint } from "./useSetpoint";
+import { TargetStepper } from "./TargetStepper";
+import { useTarget } from "./useTarget";
 
 const MODES: SegmentedOption<HvacMode>[] = [
   { value: "off", label: "Off" },
@@ -27,11 +27,11 @@ interface ThermostatPanelProps {
 
 export function ThermostatPanel({ polled, status }: ThermostatPanelProps) {
   const { busy, failure, run } = useChange();
-  const setpoint = useSetpoint(polled);
+  const setpoint = useTarget(polled);
   const canControl = useCanControl(PLUGIN_ID);
   const isConnected = useIsConnected();
   const { currentTempF, targetTempF, online, mode } = status;
-  const { target, failed } = setpoint;
+  const { value: target, failed } = setpoint;
 
   const problem = failed !== null ? `Didn't change. Still set to ${targetTempF ?? "—"}°.` : failure;
   const hasTarget = online && mode !== "off" && target !== null;
@@ -48,7 +48,9 @@ export function ThermostatPanel({ polled, status }: ThermostatPanelProps) {
         detail={problem ?? detail}
         detailColor={problem ? "err" : undefined}
       />
-      {canControl && hasTarget && <Stepper setpoint={setpoint} disabled={busy || !isConnected} />}
+      {canControl && hasTarget && (
+        <TargetStepper setpoint={setpoint} disabled={busy || !isConnected} />
+      )}
       {canControl && online && (
         <SegmentedControl
           label="Thermostat mode"

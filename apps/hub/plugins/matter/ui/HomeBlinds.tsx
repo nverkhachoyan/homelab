@@ -4,12 +4,13 @@ import {
   formatWhen,
   HomeCard,
   type Polled,
+  Stepper,
   useCanControl,
-  useChange,
   useIsConnected,
 } from "../../../client/sdk";
-import type { BlindsCommand, MatterOverview, ScheduledBlinds } from "../types.js";
-import { controlBlinds, PLUGIN_ID } from "./api";
+import type { MatterOverview, ScheduledBlinds } from "../types.js";
+import { PLUGIN_ID } from "./api";
+import { useBlinds } from "./useBlinds";
 import { useMatter } from "./useMatter";
 
 const LOW_BATTERY_PERCENT = 15;
@@ -27,14 +28,13 @@ interface HomeBlindProps {
 }
 
 function HomeBlind({ polled, blinds, onChange }: HomeBlindProps) {
-  const move = useChange();
-  const stop = useChange();
+  const { position, isMoving, isStopping, failure, stop } = useBlinds(blinds, onChange);
   const canControl = useCanControl(PLUGIN_ID);
   const isConnected = useIsConnected();
-  const { id, name, online, openPercent, batteryPercent, updatedAt } = blinds;
+  const { name, online, openPercent, batteryPercent, updatedAt } = blinds;
   const card = { polled, icon: Blinds, title: name, section: "devices" } as const;
 
-  if (!online && !move.busy) {
+  if (!online && !position.pending) {
     return (
       <HomeCard
         {...card}
@@ -43,10 +43,7 @@ function HomeBlind({ polled, blinds, onChange }: HomeBlindProps) {
       />
     );
   }
-  const send = async (command: BlindsCommand) => onChange(await controlBlinds(id, command));
-  const isMoving = blinds.moving || move.busy;
   const isClosed = openPercent === 0;
-  const failure = move.failure ?? stop.failure;
   const isLow = batteryPercent !== null && batteryPercent <= LOW_BATTERY_PERCENT;
   return (
     <HomeCard
@@ -60,8 +57,8 @@ function HomeBlind({ polled, blinds, onChange }: HomeBlindProps) {
           <Button
             size="sm"
             label={`Stop ${name}`}
-            disabled={!isConnected || stop.busy}
-            onPress={() => stop.run(() => send({ action: "stop" }), "It didn't stop")}
+            disabled={!isConnected || isStopping}
+            onPress={stop}
           >
             Stop
           </Button>
@@ -70,15 +67,24 @@ function HomeBlind({ polled, blinds, onChange }: HomeBlindProps) {
             size="sm"
             label={`${isClosed ? "Open" : "Close"} ${name}`}
             disabled={!isConnected}
-            onPress={() =>
-              move.run(() => send({ action: isClosed ? "open" : "close" }), "It didn't move")
-            }
+            onPress={() => position.want(isClosed ? 100 : 0)}
           >
             {isClosed ? "Open" : "Close"}
           </Button>
         ))
       }
-    />
+    >
+      {canControl && (
+        <Stepper
+          compact
+          setpoint={position}
+          lessLabel={`Close ${name} a little`}
+          moreLabel={`Open ${name} a little`}
+          disabled={!isConnected}
+          format={(value) => `${value}%`}
+        />
+      )}
+    </HomeCard>
   );
 }
 

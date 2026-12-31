@@ -3,13 +3,15 @@ import {
   formatWhen,
   HomeCard,
   type Polled,
+  Stepper,
   Switch,
   useCanControl,
-  useChange,
   useIsConnected,
 } from "../../../client/sdk";
 import type { LightStatus, MatterOverview } from "../types.js";
-import { controlLight, PLUGIN_ID } from "./api";
+import { PLUGIN_ID } from "./api";
+import { describeBrightness } from "./describe";
+import { useLight } from "./useLight";
 import { useMatter } from "./useMatter";
 
 interface HomeLightProps {
@@ -19,10 +21,10 @@ interface HomeLightProps {
 }
 
 function HomeLight({ polled, light, onChange }: HomeLightProps) {
-  const { busy, failure, run } = useChange();
+  const { isOn, brightness, failure, toggle } = useLight(light, onChange);
   const canControl = useCanControl(PLUGIN_ID);
   const isConnected = useIsConnected();
-  const { id, name, online, on, brightness, updatedAt } = light;
+  const { name, online, updatedAt } = light;
   const card = { polled, icon: Lightbulb, title: name, section: "devices" } as const;
 
   if (!online) {
@@ -34,29 +36,30 @@ function HomeLight({ polled, light, onChange }: HomeLightProps) {
       />
     );
   }
-  const toggle = (next: boolean) =>
-    run(
-      async () => onChange(await controlLight(id, { action: next ? "on" : "off" })),
-      `It didn't turn ${next ? "on" : "off"}`,
-    );
+  const canDim = canControl && brightness.value !== null;
   return (
     <HomeCard
       {...card}
-      value={!on ? "Off" : brightness === null ? "On" : `${brightness}%`}
+      value={!isOn ? "Off" : canDim ? "On" : describeBrightness(brightness.value)}
       detail={failure}
       detailColor="err"
       trailing={
         canControl && (
-          <Switch
-            label={name}
-            hideLabel
-            checked={on}
-            disabled={busy || !isConnected}
-            onChange={toggle}
-          />
+          <Switch label={name} hideLabel checked={isOn} disabled={!isConnected} onChange={toggle} />
         )
       }
-    />
+    >
+      {canDim && (
+        <Stepper
+          compact
+          setpoint={brightness}
+          lessLabel={`Dim ${name}`}
+          moreLabel={`Brighten ${name}`}
+          disabled={!isConnected}
+          format={describeBrightness}
+        />
+      )}
+    </HomeCard>
   );
 }
 

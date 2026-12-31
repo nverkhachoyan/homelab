@@ -5,13 +5,16 @@ import {
   formatTimeAgo,
   ListRow,
   Switch,
-  useAction,
+  Text,
   useCanControl,
   useTheme,
 } from "../../../client/sdk";
-import type { LightCommand, LightStatus } from "../types.js";
-import { controlLight, PLUGIN_ID } from "./api";
+import type { LightStatus } from "../types.js";
+import { PLUGIN_ID } from "./api";
+import { describeBrightness } from "./describe";
+import { LevelControl } from "./LevelControl";
 import { Slider, type TrackStop } from "./Slider";
+import { useLight } from "./useLight";
 
 const RAINBOW: TrackStop[] = [
   { offset: 0, color: "#ff0000" },
@@ -30,7 +33,6 @@ const WARM_TO_COOL: TrackStop[] = [
 const BRIGHTNESS_PRESETS = [25, 50, 75, 100].map((value) => ({ value, label: `${value}%` }));
 const LABEL_WIDTH = 68;
 
-const formatPercent = (value: number | null) => (value === null ? "—" : `${value}%`);
 const formatKelvin = (value: number | null) => (value === null ? "—" : `${value} K`);
 const formatHue = (value: number | null) => (value === null ? "—" : `${value}°`);
 
@@ -52,16 +54,14 @@ interface LightPanelProps {
 }
 
 export function LightPanel({ light, onChange }: LightPanelProps) {
-  const { busy, run } = useAction();
+  const { isOn, brightness, hue, kelvin, failure, toggle } = useLight(light, onChange);
   const canControl = useCanControl(PLUGIN_ID);
-  const { name, online, on, brightness, hasColor, hue, kelvin, kelvinRange, updatedAt } = light;
-  const disabled = busy || !canControl;
-
-  const send = (command: LightCommand) =>
-    run(async () => onChange(await controlLight(light.id, command)), `Could not control ${name}`);
+  const { name, online, hasColor, kelvinRange, updatedAt } = light;
+  const canDim = brightness.value !== null;
+  const disabled = !canControl;
 
   const details = [
-    on ? "On" : "Off",
+    isOn ? "On" : "Off",
     updatedAt && `checked ${formatTimeAgo(updatedAt)}`,
     !canControl && "View only",
   ];
@@ -76,36 +76,40 @@ export function LightPanel({ light, onChange }: LightPanelProps) {
             <Switch
               label={`${name} power`}
               hideLabel
-              checked={on}
+              checked={isOn}
               disabled={disabled}
-              onChange={(next) => void send({ action: next ? "on" : "off" })}
+              onChange={toggle}
             />
           ) : (
             <Badge tone="muted">Not answering</Badge>
           )
         }
       />
-      {(brightness !== null || hasColor || kelvinRange) && (
-        <View style={[styles.controls, !on && styles.off]}>
-          {brightness !== null && (
-            <Slider
+      {failure && (
+        <Text role="alert" color="err" size={12.5}>
+          {failure}
+        </Text>
+      )}
+      {(canDim || hasColor || kelvinRange) && (
+        <View style={[styles.controls, !isOn && styles.off]}>
+          {canDim && (
+            <LevelControl
               label="Brightness"
               labelWidth={LABEL_WIDTH}
-              min={1}
-              max={100}
-              value={brightness}
+              lessLabel={`Dim ${name}`}
+              moreLabel={`Brighten ${name}`}
+              setpoint={brightness}
               disabled={disabled}
-              format={formatPercent}
-              onCommit={(value) => send({ action: "brightness", brightness: value })}
+              format={describeBrightness}
             />
           )}
-          {brightness !== null && online && (
+          {canDim && online && (
             <ChipGroup
               label={`${name} brightness presets`}
               options={BRIGHTNESS_PRESETS}
-              value={on ? brightness : 0}
+              value={brightness.value ?? 0}
               disabled={disabled}
-              onChange={(value) => void send({ action: "brightness", brightness: value })}
+              onChange={(value) => brightness.want(value)}
             />
           )}
           {hasColor && (
@@ -114,12 +118,12 @@ export function LightPanel({ light, onChange }: LightPanelProps) {
               labelWidth={LABEL_WIDTH}
               min={0}
               max={359}
-              value={hue}
+              value={hue.value}
               disabled={disabled}
               track={RAINBOW}
               format={formatHue}
               renderValue={(value) => (value === null ? null : <HueSwatch hue={value} />)}
-              onCommit={(value) => send({ action: "color", hue: value })}
+              onCommit={hue.want}
             />
           )}
           {kelvinRange && (
@@ -128,11 +132,11 @@ export function LightPanel({ light, onChange }: LightPanelProps) {
               labelWidth={LABEL_WIDTH}
               {...kelvinRange}
               step={50}
-              value={kelvin}
+              value={kelvin.value}
               disabled={disabled}
               track={WARM_TO_COOL}
               format={formatKelvin}
-              onCommit={(value) => send({ action: "white", kelvin: value })}
+              onCommit={kelvin.want}
             />
           )}
         </View>

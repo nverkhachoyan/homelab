@@ -48,6 +48,8 @@ export interface BlindsOptions {
 /** The latest move, until the blinds have arrived. */
 interface Motion {
   action: BlindsCommand["action"];
+  /** The blinds have reported since the command where they are going. */
+  sawTarget: boolean;
   /** The blinds have reported since the command that they are moving. */
   sawMoving: boolean;
   /** The blinds have reported since the command that they stand still. */
@@ -60,6 +62,12 @@ interface Motion {
 function toOpenPercent(value: unknown): number | null {
   const hundredths = toNumber(value);
   return hundredths === null ? null : 100 - Math.round(hundredths / 100);
+}
+
+/** Where a command sends the blinds. Only they know where a stop leaves them. */
+function toTarget(command: BlindsCommand): number | null {
+  if (command.action === "position") return command.openPercent;
+  return command.action === "stop" ? null : command.action === "open" ? 100 : 0;
 }
 
 export class Blinds {
@@ -128,6 +136,7 @@ export class Blinds {
       error: undefined,
     };
     const { motion } = this;
+    if (motion && target !== null) motion.sawTarget = true;
     if (motion && operation !== null) {
       if (operation === 0) motion.stopped = true;
       else motion.sawMoving = true;
@@ -175,6 +184,7 @@ export class Blinds {
     // Set up before sending, as the blinds may report back before the command is answered.
     const motion: Motion = {
       action: command.action,
+      sawTarget: false,
       sawMoving: false,
       stopped: false,
       following: false,
@@ -188,6 +198,9 @@ export class Blinds {
       if (isLatest()) throw err;
     }
     if (isLatest()) {
+      // The app shows this while they move, and the old one would look as if nothing had happened.
+      const target = toTarget(command);
+      if (target !== null && !motion.sawTarget) this.status.targetPercent = target;
       const arrived = this.hasArrived(motion);
       this.status = { ...this.status, moving: !arrived, error: undefined };
       if (arrived) this.endMotion();

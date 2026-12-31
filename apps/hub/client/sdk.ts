@@ -22,6 +22,7 @@ export { SheetRow, type SheetRowProps } from "./components/SheetRow";
 export { CardSkeleton, Skeleton } from "./components/Skeleton";
 export { Stat, type StatProps, StatRow } from "./components/Stat";
 export { StatusLine, type StatusLineProps, type StatusTone } from "./components/StatusLine";
+export { Stepper, type StepperProps } from "./components/Stepper";
 export { Subsection } from "./components/Subsection";
 export { Switch } from "./components/Switch";
 export { FONT_FAMILY, Text, TextOrNode, type TextProps } from "./components/Text";
@@ -45,6 +46,8 @@ export {
   useRefreshAll,
 } from "./hooks/usePolling";
 export { useScrollToTop } from "./hooks/useScrollToTop";
+export { type Setpoint, type SetpointOptions, useSetpoint } from "./hooks/useSetpoint";
+export { useWanted, type Wanted } from "./hooks/useWanted";
 export * from "./lib/format";
 export { haptics } from "./lib/haptics";
 export { type CallAudioMode, setCallAudio } from "./modules/call-audio";

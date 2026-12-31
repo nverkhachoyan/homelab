@@ -1,4 +1,4 @@
-import type { LockStatus } from "../types.js";
+import type { LockAction, LockStatus } from "../types.js";
 
 /** After this long the gate may well have been used, so a reading only says how it was. */
 export const FRESH_MS = 2 * 60_000;
@@ -10,6 +10,8 @@ export interface GateView {
   /** Decides the icon. Null when the position is not known for sure. */
   locked: boolean | null;
   busy: boolean;
+  /** The command that is on its way, for people who could have sent it. */
+  sending: "lock" | "unlock" | null;
   title: string;
   detail: string;
   /** What the button next to the status says, if there is one. */
@@ -26,6 +28,16 @@ export interface GateContext {
   userName?: string;
   timeAgo(iso: string): string;
   clockTime(iso: string): string;
+}
+
+/**
+ * Counts what this device is still waiting for as running. An answer that left the hub just before
+ * the command arrived would otherwise show the gate as it was.
+ */
+export function withSent(status: LockStatus, sent: readonly LockAction[]): LockStatus {
+  const command = sent.filter((action) => action !== "refresh").at(-1);
+  const running = command ?? status.running ?? sent[0] ?? null;
+  return { ...status, running };
 }
 
 export function isFresh({ checkedAt }: LockStatus, now: number): boolean {
@@ -48,7 +60,7 @@ export function pollInterval(status: LockStatus | null, now: number): number {
 export function describeGate(status: LockStatus, context: GateContext): GateView {
   const view = describe(status, context);
   if (context.canControl) return view;
-  return { ...view, check: null, canUnlock: false, canLock: false };
+  return { ...view, sending: null, check: null, canUnlock: false, canLock: false };
 }
 
 function describe(status: LockStatus, context: GateContext): GateView {
@@ -59,6 +71,7 @@ function describe(status: LockStatus, context: GateContext): GateView {
     tone: "muted",
     locked: null,
     busy: false,
+    sending: null,
     title: `${name} not known`,
     detail: "",
     check: null,
@@ -73,6 +86,7 @@ function describe(status: LockStatus, context: GateContext): GateView {
       ...view,
       tone: running === "unlock" ? "warn" : "muted",
       busy: true,
+      sending: running,
       title: running === "unlock" ? "Unlocking…" : "Locking…",
       detail: "Up to a minute. It can't be cancelled.",
     };

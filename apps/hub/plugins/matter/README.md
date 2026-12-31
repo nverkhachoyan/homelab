@@ -55,6 +55,12 @@ On a weak Thread connection this can report "Operation aborted" although the dev
 Restart the server and send `get_nodes` the same way before trying again. The plugin loads the
 missing details itself.
 
+## What the app shows
+
+A slider or stepper shows what was asked for right away, and goes back only if the device did not accept it.
+While blinds move, it shows where they are going, and the card says "Moving". Several quick steps are
+sent as one change.
+
 ## How it works
 
 The hub keeps one connection to the Matter server, which pushes changes as they happen, so a move

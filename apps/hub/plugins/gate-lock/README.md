@@ -26,6 +26,8 @@ hub  →  MQTT  →  bridge (Raspberry Pi)  →  WiFi  →  relay (ESP32 near th
 - "Locked" or "unlocked" only for a reading less than 2 minutes old. An older one says how the gate was.
 - After a command without an answer, "may be unlocked" until the lock has been read again, also if the
   hub restarts in between.
+- While a command runs, "Unlocking…" with the slider kept at the end, and never "unlocked" before the lock
+  has confirmed it.
 - Unlocking takes a drag across the whole slider. Screen readers and keyboards get a question instead.
 
 ## Settings

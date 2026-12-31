@@ -82,6 +82,26 @@ test("moves to a position and follows the blinds until they arrive", async () =>
   assert.deepEqual([moving, openPercent], [false, 60]);
 });
 
+test("says where the blinds are going as soon as they accept a move", async () => {
+  const { blinds, link } = setup();
+  link.listening = true;
+  await blinds.refresh();
+  const accepted = await blinds.control({ action: "position", openPercent: 60 });
+  assert.deepEqual([accepted.moving, accepted.openPercent, accepted.targetPercent], [true, 71, 60]);
+  assert.equal((await blinds.control({ action: "close" })).targetPercent, 0);
+  assert.equal((await blinds.control({ action: "stop" })).targetPercent, 0);
+  blinds.stop();
+});
+
+test("believes the blinds about where they are going", async () => {
+  const { blinds, link } = setup();
+  link.listening = true;
+  const move = blinds.control({ action: "position", openPercent: 60 });
+  blinds.applyAttributes({ "1/258/11": 4100 });
+  assert.equal((await move).targetPercent, 59);
+  blinds.stop();
+});
+
 test("never repeats a lost move after stop was pressed", async () => {
   const { blinds, sent, failures } = setup();
   const lostMove = Promise.withResolvers<string>();
