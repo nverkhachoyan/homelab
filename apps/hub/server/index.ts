@@ -52,12 +52,12 @@ async function main() {
   let pruneTimer: ReturnType<typeof setInterval> | undefined;
 
   if (config.database) {
-    dbClient = createDbClient(config.database.url);
-    await withStartupLock(dbClient.pool, async (startupDb) => {
+    await withStartupLock(config.database.url, async (startupDb) => {
       await runMigrations(startupDb);
       await importLegacyJsonData(startupDb, config.dataDir);
       await migrateKvHubState(startupDb);
     });
+    dbClient = createDbClient(config.database.url);
     kvStore = new PostgresKvStore(dbClient.db);
     await kvStore.preload();
     authStore = new PostgresAuthStore(dbClient.db);
@@ -159,6 +159,7 @@ async function main() {
             if (authStore) {
               const updated = await authStore.syncUserGroupsByOidcSub(result.userMemberships, {
                 disableMissing: result.complete,
+                missingCreatedBefore: result.fetchedAt,
               });
               if (updated > 0) events.emit("invalidate", { topic: "status" });
             }

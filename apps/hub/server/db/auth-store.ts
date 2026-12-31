@@ -7,6 +7,7 @@ import {
   gt,
   inArray,
   isNull,
+  lt,
   lte,
   max,
   ne,
@@ -93,7 +94,7 @@ export interface AuthStore {
   setUserDisabled(userId: string, disabled: boolean): Promise<boolean>;
   syncUserGroupsByOidcSub(
     memberships: ReadonlyMap<string, { groups: string[]; role: UserRole; disabled?: boolean }>,
-    options?: { disableMissing?: boolean },
+    options?: { disableMissing?: boolean; missingCreatedBefore?: Date },
   ): Promise<number>;
   createHandoffCode(input: CreateHandoffInput): Promise<string>;
   consumeHandoffCode(code: string): Promise<ConsumedHandoff | null>;
@@ -226,7 +227,15 @@ export class PostgresAuthStore implements AuthStore {
       (options.slidingTtlMs !== undefined ? options.slidingTtlMs * 2 : undefined);
     const absoluteExpiresAtMs =
       maxAbsoluteTtlMs !== undefined ? row.createdAt.getTime() + maxAbsoluteTtlMs : undefined;
-    if (absoluteExpiresAtMs !== undefined && nowMs >= absoluteExpiresAtMs) return null;
+    if (absoluteExpiresAtMs !== undefined && nowMs >= absoluteExpiresAtMs) {
+      await this.db
+        .delete(sessions)
+        .where(eq(sessions.tokenHash, tokenHash))
+        .catch((err) =>
+          log.warn(`could not delete expired session ${row.sessionId}: ${errorMessage(err)}`),
+        );
+      return null;
+    }
 
     let expiresAt = row.expiresAt;
     let refreshedTtlMs: number | undefined;
@@ -327,13 +336,14 @@ export class PostgresAuthStore implements AuthStore {
 
   async syncUserGroupsByOidcSub(
     memberships: ReadonlyMap<string, { groups: string[]; role: UserRole; disabled?: boolean }>,
-    options: { disableMissing?: boolean } = {},
+    options: { disableMissing?: boolean; missingCreatedBefore?: Date } = {},
   ): Promise<number> {
     if (memberships.size === 0) return 0;
     const nowDate = new Date(this.now());
     return this.db.transaction(async (tx) => {
       let updated = 0;
-      const disabledUserIds: string[] = [];
+      const disabledByFlag: string[] = [];
+      const disabledByAbsence: string[] = [];
 
       for (const [sub, { groups, role, disabled }] of memberships) {
         const nextGroups = normalizeGroups(groups);
@@ -356,24 +366,38 @@ export class PostgresAuthStore implements AuthStore {
             .set({ disabledAt: nowDate, updatedAt: sql`now()` })
             .where(and(eq(users.oidcSub, sub), isNull(users.disabledAt)))
             .returning({ id: users.id });
-          for (const row of disabledRows) disabledUserIds.push(row.id);
+          for (const row of disabledRows) disabledByFlag.push(row.id);
         }
       }
 
       if (options.disableMissing) {
         const presentSubs = [...memberships.keys()];
+        const missingConditions = [
+          isNull(users.disabledAt),
+          notInArray(users.oidcSub, presentSubs),
+        ];
+        if (options.missingCreatedBefore) {
+          missingConditions.push(lt(users.createdAt, options.missingCreatedBefore));
+        }
         const missingRows = await tx
           .update(users)
           .set({ disabledAt: nowDate, updatedAt: sql`now()` })
-          .where(and(isNull(users.disabledAt), notInArray(users.oidcSub, presentSubs)))
+          .where(and(...missingConditions))
           .returning({ id: users.id });
-        for (const row of missingRows) disabledUserIds.push(row.id);
+        for (const row of missingRows) disabledByAbsence.push(row.id);
       }
 
+      const disabledUserIds = [...disabledByFlag, ...disabledByAbsence];
       if (disabledUserIds.length > 0) {
         await tx.delete(sessions).where(inArray(sessions.userId, disabledUserIds));
         await tx.delete(authHandoffCodes).where(inArray(authHandoffCodes.userId, disabledUserIds));
         updated += disabledUserIds.length;
+        if (disabledByFlag.length > 0) {
+          log.warn(`disabled ${disabledByFlag.length} user(s) marked disabled in Pocket ID`);
+        }
+        if (disabledByAbsence.length > 0) {
+          log.warn(`disabled ${disabledByAbsence.length} user(s) removed from Pocket ID`);
+        }
       }
 
       return updated;

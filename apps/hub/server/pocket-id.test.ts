@@ -94,4 +94,33 @@ test("syncPocketId parses disabled users and flags truncated user lists", async 
     role: "member",
     disabled: true,
   });
+
+  // Missing pagination metadata or empty intermediate pages must also be treated as incomplete.
+  const noPagination = await syncPocketId(
+    { issuer: "https://auth.example.com", apiKey: "pk-key", adminGroup: "admin" },
+    async (input) => {
+      const url = String(input);
+      if (url.includes("user-groups"))
+        return Response.json({ data: [], pagination: { totalPages: 1 } });
+      return Response.json({ data: [{ id: "sub-1", userGroups: [] }] });
+    },
+  );
+  assert.equal(noPagination.complete, false);
+
+  const emptyMiddlePage = await syncPocketId(
+    { issuer: "https://auth.example.com", apiKey: "pk-key", adminGroup: "admin" },
+    async (input) => {
+      const url = String(input);
+      if (url.includes("user-groups"))
+        return Response.json({ data: [], pagination: { totalPages: 1 } });
+      if (url.includes("page%5D=1")) {
+        return Response.json({
+          data: [{ id: "sub-1", userGroups: [] }],
+          pagination: { totalPages: 3 },
+        });
+      }
+      return Response.json({ data: [], pagination: { totalPages: 3 } });
+    },
+  );
+  assert.equal(emptyMiddlePage.complete, false);
 });

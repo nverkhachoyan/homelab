@@ -55,8 +55,10 @@ export interface PocketIdUserMembership {
 export interface PocketIdSyncResult {
   groups: PocketIdGroup[];
   userMemberships: Map<string, PocketIdUserMembership>;
-  /** True when all pages of users were fetched without hitting MAX_PAGES truncation. */
+  /** True when all pages of users were fetched with complete pagination metadata. */
   complete: boolean;
+  /** Timestamp captured before fetching Pocket ID users so concurrent sign-ins are not disabled. */
+  fetchedAt: Date;
 }
 
 class NotFoundError extends Error {}
@@ -86,10 +88,15 @@ async function fetchPaginated<T>(
     }
     const parsed = schema.parse(await res.json());
     items.push(...parsed.data);
-    const totalPages = parsed.pagination?.totalPages ?? 1;
-    if (page >= totalPages || parsed.data.length === 0) break;
-    if (page === MAX_PAGES && page < totalPages) {
+    if (!parsed.pagination) {
       truncated = true;
+      break;
+    }
+    const totalPages = parsed.pagination.totalPages;
+    if (page >= totalPages) break;
+    if (parsed.data.length === 0 || page === MAX_PAGES) {
+      truncated = true;
+      break;
     }
   }
   return { items, truncated };
@@ -125,6 +132,7 @@ export async function syncPocketId(
     throw new Error("Pocket ID API key is not configured");
   }
   const baseUrl = oidc.apiUrl ?? oidc.issuer;
+  const fetchedAt = new Date();
   const [rawGroupsResult, rawUsersResult] = await Promise.all([
     fetchFirstAvailable(baseUrl, GROUP_PATHS, oidc.apiKey, groupsResponseSchema, fetchImpl),
     fetchFirstAvailable(baseUrl, USER_PATHS, oidc.apiKey, usersResponseSchema, fetchImpl),
@@ -150,5 +158,5 @@ export async function syncPocketId(
     });
   }
 
-  return { groups, userMemberships, complete: !rawUsersResult.truncated };
+  return { groups, userMemberships, complete: !rawUsersResult.truncated, fetchedAt };
 }

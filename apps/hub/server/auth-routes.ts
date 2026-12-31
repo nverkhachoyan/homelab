@@ -268,8 +268,7 @@ export function createAuthRoutes({
     c.header("Vary", "Cookie, Authorization");
   });
 
-  app.get("/me", async (c) => {
-    const auth = await authenticate(c.req.raw.headers);
+  const applyRefreshedCookie = (c: Context, auth: AuthResult) => {
     if (auth.ok && auth.refreshedCookie) {
       c.header(
         "Set-Cookie",
@@ -277,6 +276,11 @@ export function createAuthRoutes({
         { append: true },
       );
     }
+  };
+
+  app.get("/me", async (c) => {
+    const auth = await authenticate(c.req.raw.headers);
+    applyRefreshedCookie(c, auth);
     const body: AuthMeResponse = auth.ok
       ? {
           authenticated: true,
@@ -469,6 +473,7 @@ export function createAuthRoutes({
   app.get("/sessions", async (c) => {
     const auth = await authenticate(c.req.raw.headers);
     if (!auth.ok) return c.json({ error: "unauthorized" }, 401);
+    applyRefreshedCookie(c, auth);
     if (!authStore || !auth.user) return c.json({ sessions: [] });
     const sessions = await authStore.listUserSessions(auth.user.id, auth.sessionId);
     return c.json({ sessions });
@@ -485,6 +490,7 @@ export function createAuthRoutes({
     const revoked = await authStore.revokeSessionById(id, auth.user.id);
     if (!revoked) return c.json({ error: "not found" }, 404);
     if (id === auth.sessionId) clearSessionCookie(c, secure);
+    else applyRefreshedCookie(c, auth);
     return c.json({ ok: true });
   });
 

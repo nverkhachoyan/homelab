@@ -253,37 +253,52 @@ test("PostgresAuthStore handles OIDC upserts, token hashing, sliding sessions, r
   assert.equal(usersList.length, 2);
 });
 
-test("withStartupLock acquires advisory lock, disables statement_timeout, and releases on error", async () => {
+test("withStartupLock uses a dedicated client without query_timeout, locks, and always closes it", async () => {
   const queries: string[] = [];
-  let released = false;
-  const fakePool = {
-    async connect() {
-      return {
-        async query(text: string) {
-          queries.push(text);
-          return { rows: [] };
-        },
-        release() {
-          released = true;
-        },
-      };
-    },
-  } as unknown as Parameters<typeof withStartupLock>[0];
+  let connected = false;
+  let ended = false;
+  let errorListenerAttached = false;
+  let receivedConfig: Record<string, unknown> | undefined;
 
   await assert.rejects(
     () =>
-      withStartupLock(fakePool, async () => {
-        throw new Error("migration failed");
-      }),
+      withStartupLock(
+        "postgres://example/hub",
+        async () => {
+          throw new Error("migration failed");
+        },
+        (config) => {
+          receivedConfig = config as Record<string, unknown>;
+          return {
+            on(event: string) {
+              if (event === "error") errorListenerAttached = true;
+              return this as never;
+            },
+            async connect() {
+              connected = true;
+            },
+            async query(text: string) {
+              queries.push(text);
+              return { rows: [] } as never;
+            },
+            async end() {
+              ended = true;
+            },
+          } as unknown as Parameters<typeof withStartupLock>[2] extends
+            | ((config: never) => infer R)
+            | undefined
+            ? R
+            : never;
+        },
+      ),
     /migration failed/,
   );
-  assert.equal(released, true);
-  assert.deepEqual(queries, [
-    "SET statement_timeout = 0",
-    "SELECT pg_advisory_lock($1)",
-    "SELECT pg_advisory_unlock($1)",
-    "RESET statement_timeout",
-  ]);
+  assert.equal(connected, true);
+  assert.equal(ended, true);
+  assert.equal(errorListenerAttached, true);
+  assert.equal(receivedConfig?.query_timeout, undefined);
+  assert.equal(receivedConfig?.statement_timeout, undefined);
+  assert.deepEqual(queries, ["SELECT pg_advisory_lock($1)", "SELECT pg_advisory_unlock($1)"]);
 });
 
 test("validateSession enforces absolute TTL cap and reports refreshedTtlMs on slide", async (t) => {
@@ -312,7 +327,7 @@ test("validateSession enforces absolute TTL cap and reports refreshedTtlMs on sl
   assert.equal(slid.expiresAt.getTime(), Date.parse("2026-01-01T00:00:00Z") + maxAbsoluteTtlMs);
   assert.equal(slid.refreshedTtlMs, 7 * dayMs);
 
-  // At day 15 (absolute cap reached), session is rejected even if previously slid.
+  // At day 15 (absolute cap reached), session is rejected and removed from active sessions.
   nowMs = Date.parse("2026-01-01T00:00:00Z") + maxAbsoluteTtlMs;
   assert.equal(
     await store.validateSession(session.token, {
@@ -322,9 +337,11 @@ test("validateSession enforces absolute TTL cap and reports refreshedTtlMs on sl
     }),
     null,
   );
+  assert.deepEqual(await store.listUserSessions(user.id), []);
 });
 
 test("syncUserGroupsByOidcSub disables Pocket ID disabled and deleted users when complete", async (t) => {
+  t.mock.method(console, "warn", () => {});
   const { db } = await openTestDb(t);
   const store = new PostgresAuthStore(db);
   const kept = await store.upsertUserFromOidc({ sub: "sub-kept", name: "Kept", role: "member" });
@@ -361,8 +378,28 @@ test("syncUserGroupsByOidcSub disables Pocket ID disabled and deleted users when
   assert.equal(await store.validateSession(disSess.token, { kind: "bearer" }), null);
   assert.ok(await store.validateSession(delSess.token, { kind: "bearer" }));
 
-  // Complete sync disables users absent from Pocket ID and revokes their sessions.
-  await store.syncUserGroupsByOidcSub(partialMemberships, { disableMissing: true });
+  // A user who signs in concurrently after the Pocket ID fetch started must not be disabled.
+  const fetchedBeforeNewUser = new Date(Date.now() - 10_000);
+  const brandNew = await store.upsertUserFromOidc({
+    sub: "sub-new",
+    name: "Brand New",
+    role: "member",
+  });
+  const newSess = await store.createSession({ userId: brandNew.id, kind: "bearer", ttlMs: 60_000 });
+
+  // Complete sync disables users created before the fetch (simulated via future cutoff for deletedInIdp).
+  await store.syncUserGroupsByOidcSub(partialMemberships, {
+    disableMissing: true,
+    missingCreatedBefore: fetchedBeforeNewUser,
+  });
+  assert.ok(await store.validateSession(newSess.token, { kind: "bearer" }));
+  assert.ok(await store.validateSession(delSess.token, { kind: "bearer" }));
+
+  // Once cutoff is after deletedInIdp's creation, deletedInIdp is disabled and revoked.
+  await store.syncUserGroupsByOidcSub(partialMemberships, {
+    disableMissing: true,
+    missingCreatedBefore: new Date(Date.now() + 60_000),
+  });
   assert.ok(await store.validateSession(keptSess.token, { kind: "bearer" }));
   assert.equal(await store.validateSession(delSess.token, { kind: "bearer" }), null);
 });
