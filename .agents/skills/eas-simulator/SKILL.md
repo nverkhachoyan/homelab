@@ -3,6 +3,7 @@ name: eas-simulator
 description: "Run, control, and inspect apps on remote iOS simulators or Android emulators with Expo Simulators (EAS Simulator). Read before using eas simulator commands. Use to run a build, drive an app, take screenshots, share a preview, or inspect an existing session for app logs, crash reports, HTTP requests, or HAR files. Use for cloud or headless environments that lack the requested simulator. On macOS, use for remote or shareable sessions, an iOS version that is unavailable locally, or a requested remote agent workflow. Local simulators, physical devices, web previews, and EAS Build or Update use other workflows."
 license: MIT
 allowed-tools: "Bash(npx *eas-cli@*), Bash(npx *agent-device@*), Bash(xcodebuild*), Bash(pod*), Bash(argent *), Bash(ffmpeg*), Bash(npx --yes @expo/agent-cli@latest *)"
+disable-model-invocation: true
 ---
 
 # Expo Simulators

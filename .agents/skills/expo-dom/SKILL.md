@@ -2,6 +2,7 @@
 name: expo-dom
 description: Use Expo DOM components to run web code in a webview on native and as-is on web. Migrate web code to native incrementally. For the end-to-end migration of a whole web app, use the expo-web-to-native skill.
 license: MIT
+disable-model-invocation: true
 ---
 
 ## What are DOM Components?

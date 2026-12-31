@@ -2,6 +2,7 @@
 name: expo-overview
 description: Entry point for Expo and EAS tasks. Load first when the request mentions Expo, EAS, Expo Go, or an expo-* package, or the project has an expo dependency. Identify the goal, apply shared SDK and setup rules, and select the relevant skill. Includes fully specified tasks; excludes React Native projects without Expo or EAS signals.
 license: MIT
+disable-model-invocation: true
 ---
 
 # `expo-overview` — router & shared rules for Expo / EAS

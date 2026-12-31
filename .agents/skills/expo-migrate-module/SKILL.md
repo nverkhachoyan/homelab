@@ -2,6 +2,7 @@
 name: expo-migrate-module
 description: Migrate an existing Expo native module from the Expo Modules API 1.0 definition DSL to 2.0 (v2) with Apple/Swift macros or Android/Kotlin annotations. Use when migrating ModuleDefinition or definition() to @ExpoModule, @JS, @Event, @Record, @SharedObject, @ExpoSharedObject, or @ExpoView while preserving the JavaScript and TypeScript contract. Excludes creating new modules and general Expo SDK upgrades. Requires Expo SDK 59 or later.
 license: MIT
+disable-model-invocation: true
 ---
 
 # Migrate an Expo Module
