@@ -67,6 +67,8 @@ export const alertsApi = {
   getSettings: () => request<AlertSettings>("GET", "/api/alert-settings"),
   updateSettings: (choices: Record<string, boolean>) =>
     request<AlertSettings>("PATCH", "/api/alert-settings", { body: choices }),
+  dismiss: (id: string) =>
+    request<{ ok: boolean }>("POST", "/api/alerts/dismiss", { body: { id } }),
 };
 
 export const devicesApi = {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { arrangeHome, type HomePlace, listProblems } from "../lib/home.ts";
+import { arrangeHome, type HomePlace, listProblems, withoutAlerts } from "../lib/home.ts";
 
 const places = (...offered: HomePlace[]) =>
   arrangeHome(new Set(offered)).map((row) => row.places.join("+"));
@@ -52,4 +52,31 @@ test("problems are listed once each, with what is broken first", () => {
       "warn Network slow",
     ],
   );
+});
+
+test("a plugin that did not start is said once, as something broken", () => {
+  const plugins = [{ id: "media", error: "TypeError" }];
+  const alerts = [{ id: "a", plugin: "media", message: "The media plugin could not start." }];
+  assert.deepEqual(listProblems({ ...status, plugins, alerts }, label), [
+    { id: "a", plugin: "media", message: "The media plugin could not start.", tone: "err" },
+  ]);
+});
+
+test("a dismissed alert goes away without its pill taking its place", () => {
+  const before = {
+    ...status,
+    plugins: [
+      { id: "alexa", pill: { text: "Alexa offline", tone: "err" as const } },
+      { id: "unifi", pill: { text: "Network slow", tone: "warn" as const } },
+    ],
+    alerts: [
+      { id: "a", plugin: "alexa", message: "Sign in to Alexa again." },
+      { id: "b", plugin: "matter", message: "Bedroom is unreachable." },
+    ],
+  };
+  const messages = (ids: string[]) =>
+    listProblems(withoutAlerts(before, new Set(ids)), label).map(({ message }) => message);
+  assert.deepEqual(messages(["a"]), ["Bedroom is unreachable.", "Network slow"]);
+  assert.deepEqual(messages(["a", "b"]), ["Network slow"]);
+  assert.equal(withoutAlerts(before, new Set(["gone"])), before);
 });

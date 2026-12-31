@@ -5,11 +5,12 @@ import {
   type LucideIcon,
   RefreshCw,
   TriangleAlert,
+  X,
 } from "lucide-react-native";
 import { type ReactNode, useContext, useState } from "react";
 import { Platform, Pressable, StyleSheet, View } from "react-native";
 import { HubContext } from "../hooks/useHub";
-import { useHubConnection } from "../hooks/useHubStatus";
+import { useDismissAlert, useHubConnection } from "../hooks/useHubStatus";
 import { useRefreshAll } from "../hooks/usePolling";
 import { pluginLabel } from "../lib/admin";
 import { formatWhen } from "../lib/format";
@@ -80,21 +81,46 @@ export function ConnectionLine() {
   );
 }
 
-function ProblemLink({ problem: { plugin, tone, message } }: { problem: Problem }) {
+type DismissButtonProps = Pick<Problem, "id" | "tone" | "message">;
+
+function DismissButton({ id, tone, message }: DismissButtonProps) {
+  const { colors } = useTheme();
+  const dismiss = useDismissAlert();
+  if (!id) return null;
+  return (
+    <Pressable
+      role="button"
+      aria-label={`Dismiss: ${message}`}
+      onPress={() => dismiss(id)}
+      style={({ pressed }) => [styles.dismiss, { opacity: pressed ? 0.5 : 1 }]}
+    >
+      <Icon icon={X} size={Platform.OS === "ios" ? 12 : 16} color={colors[tone]} />
+    </Pressable>
+  );
+}
+
+function ProblemLink({ problem: { id, plugin, tone, message } }: { problem: Problem }) {
   const { colors } = useTheme();
   return (
-    <Link href={sectionHref(findPluginSection(plugin))} asChild>
-      <Pressable>
-        <Line
-          icon={findPluginUi(plugin)?.icon ?? TriangleAlert}
-          tone={tone}
-          text={message}
-          trailing={
-            <Icon icon={ChevronRight} size={Platform.OS === "ios" ? 11 : 15} color={colors[tone]} />
-          }
-        />
-      </Pressable>
-    </Link>
+    <View style={styles.row}>
+      <Link href={sectionHref(findPluginSection(plugin))} asChild>
+        <Pressable style={styles.text}>
+          <Line
+            icon={findPluginUi(plugin)?.icon ?? TriangleAlert}
+            tone={tone}
+            text={message}
+            trailing={
+              <Icon
+                icon={ChevronRight}
+                size={Platform.OS === "ios" ? 11 : 15}
+                color={colors[tone]}
+              />
+            }
+          />
+        </Pressable>
+      </Link>
+      <DismissButton id={id} tone={tone} message={message} />
+    </View>
   );
 }
 
@@ -158,15 +184,19 @@ export function SectionProblems({ section }: { section: SectionId }) {
     ({ plugin, message }) =>
       findPluginSection(plugin) === section && !findPluginUi(plugin)?.homeSays?.(message),
   );
-  return alerts.map(({ plugin, message, urgent }) => (
-    <Box key={`${plugin}:${message}`} tone={urgent ? "err" : "warn"}>
-      <Line
-        icon={findPluginUi(plugin)?.icon ?? TriangleAlert}
-        tone={urgent ? "err" : "warn"}
-        text={message}
-      />
-    </Box>
-  ));
+  return alerts.map(({ id, plugin, message, urgent }) => {
+    const tone = urgent ? "err" : "warn";
+    return (
+      <Box key={`${plugin}:${message}`} tone={tone}>
+        <Line
+          icon={findPluginUi(plugin)?.icon ?? TriangleAlert}
+          tone={tone}
+          text={message}
+          trailing={<DismissButton id={id} tone={tone} message={message} />}
+        />
+      </Box>
+    );
+  });
 }
 
 const styles = StyleSheet.create({
@@ -184,4 +214,12 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   text: { flex: 1 },
+  row: { flexDirection: "row", alignItems: "center" },
+  dismiss: {
+    width: metrics.touchTarget,
+    height: metrics.touchTarget,
+    marginRight: -14,
+    alignItems: "center",
+    justifyContent: "center",
+  },
 });

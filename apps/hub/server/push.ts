@@ -38,12 +38,13 @@ function encodeHeader(value: string): string {
   return `=?UTF-8?B?${Buffer.from(clean, "utf8").toString("base64")}?=`;
 }
 
-/** Normalizes changing countdown/percentage values so recurring alerts do not re-push every tick. */
+/** Normalizes changing countdowns, percentages and amounts so recurring alerts do not re-push every tick. */
 export function alertKey({ plugin, message }: HubAlert): string {
   const normalized = message
     .replace(/\b\d{4}-\d{2}-\d{2}\b/g, "<date>")
     .replace(/\b\d+\s+days?\b/g, "<days>")
     .replace(/\b\d+%/g, "<pct>")
+    .replace(/\b\d+(\.\d+)?\s?(kW|GB)\b/g, "<amount>")
     .replace(/\s+/g, " ")
     .trim();
   return `${plugin}:${normalized}`;

@@ -77,6 +77,12 @@ Android can receive notifications only with two files from the Firebase project,
   EAS, upload it as the file variable `GOOGLE_SERVICES_JSON`.
 - The key of a service account, uploaded with `eas credentials -p android` as the FCM V1 key.
 
+### Alerts on the dashboard
+
+They are shown to everyone who may view the plugin. Anyone who is signed in can
+dismiss one, which hides it for them alone, on all their devices, until it happens again. That is
+`POST /api/alerts/dismiss` with the `id` from `/api/status`.
+
 ### Push notifications
 
 The app asks for permission after sign-in and registers its Expo push token with the hub. This needs
@@ -290,7 +296,8 @@ keeps those from being shown twice. Pass a function defined outside the componen
 ### What `setup` can return
 
 All of these are optional: `routes` (served under `/api/plugins/<id>/`), `alerts` (what is wrong, as text
-or as `{ message, urgent, quiet }`, where a `quiet` one is only kept in the activity list), `phoneAlerts` (what people can turn off), `pill` (a status on
+or as `{ message, urgent, quiet, since }`, where a `quiet` one is only kept in the activity list, and `since`
+tells apart two times that the same thing went wrong), `phoneAlerts` (what people can turn off), `pill` (a status on
 the System page, and in the header when it is a problem), `speaker`, `tools` (for AI agents, served at
 `/mcp`), `stop`, `readOnlyPosts` and `viewerPosts`. Requests other than `GET` need control of the plugin, except `POST`
 to a path that matches one of `readOnlyPosts`, such as `/^\/search$/`.

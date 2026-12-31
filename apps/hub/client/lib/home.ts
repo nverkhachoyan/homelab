@@ -32,6 +32,8 @@ export interface Problem {
   plugin: string;
   message: string;
   tone: "warn" | "err";
+  /** What to dismiss it by, if that is possible. */
+  id?: string;
 }
 
 type Status = Pick<HubStatus, "plugins" | "alerts" | "mqttConnected">;
@@ -42,15 +44,18 @@ export function listProblems(
   labelOf: (plugin: string) => string,
 ): Problem[] {
   const alerted = new Set(alerts.map(({ plugin }) => plugin));
-  const problems: Problem[] = alerts.map(({ plugin, message, urgent }) => ({
+  const failed = new Set(plugins.filter(({ error }) => error).map(({ id }) => id));
+  const problems: Problem[] = alerts.map(({ id, plugin, message, urgent }) => ({
+    id,
     plugin,
     message,
-    tone: urgent ? "err" : "warn",
+    tone: urgent || failed.has(plugin) ? "err" : "warn",
   }));
-  for (const { id, error, pill } of plugins) {
+  for (const { id, error, pill, alertsDismissed } of plugins) {
+    if (alerted.has(id) || alertsDismissed) continue;
     if (error) {
       problems.push({ plugin: id, message: `${labelOf(id)} did not start.`, tone: "err" });
-    } else if (pill && (pill.tone === "warn" || pill.tone === "err") && !alerted.has(id)) {
+    } else if (pill && (pill.tone === "warn" || pill.tone === "err")) {
       problems.push({ plugin: id, message: pill.text, tone: pill.tone });
     }
   }
@@ -61,4 +66,21 @@ export function listProblems(
     ...problems.filter(({ tone }) => tone === "err"),
     ...problems.filter(({ tone }) => tone === "warn"),
   ];
+}
+
+/** The status as it will be once these alerts are dismissed. */
+export function withoutAlerts<T extends Pick<HubStatus, "plugins" | "alerts">>(
+  status: T,
+  ids: ReadonlySet<string>,
+): T {
+  const isGone = ({ id }: HubStatus["alerts"][number]) => id !== undefined && ids.has(id);
+  const affected = new Set(status.alerts.filter(isGone).map(({ plugin }) => plugin));
+  if (affected.size === 0) return status;
+  return {
+    ...status,
+    alerts: status.alerts.filter((alert) => !isGone(alert)),
+    plugins: status.plugins.map((plugin) =>
+      affected.has(plugin.id) ? { ...plugin, alertsDismissed: true } : plugin,
+    ),
+  };
 }

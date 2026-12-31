@@ -81,3 +81,14 @@ test("a lost MQTT connection marks the system section", () => {
   );
   assert.equal(sectionHealth({ ...status, mqttConnected: null }, findSection).size, 0);
 });
+
+test("a dismissed alert leaves no mark, but a plugin that did not start does", () => {
+  const pill = { text: "offline", tone: "err" as const };
+  const plugins = [{ id: "matter", pill, alertsDismissed: true }];
+  assert.equal(sectionHealth({ ...status, plugins }, findSection).size, 0);
+  const failed = [{ id: "matter", error: "down", alertsDismissed: true }];
+  assert.deepEqual(
+    [...sectionHealth({ ...status, plugins: failed }, findSection)],
+    [["devices", "err"]],
+  );
+});

@@ -27,8 +27,10 @@ export function sectionHealth(
   const report = (section: SectionId, level: SectionHealth) => {
     if (level === "err" || !health.has(section)) health.set(section, level);
   };
-  for (const { id, error, pill } of status?.plugins ?? []) {
-    if (error || pill?.tone === "err") report(findSection(id), "err");
+  for (const { id, error, pill, alertsDismissed } of status?.plugins ?? []) {
+    if (error) report(findSection(id), "err");
+    else if (alertsDismissed) continue;
+    else if (pill?.tone === "err") report(findSection(id), "err");
     else if (pill?.tone === "warn") report(findSection(id), "warn");
   }
   for (const { plugin } of status?.alerts ?? []) report(findSection(plugin), "warn");

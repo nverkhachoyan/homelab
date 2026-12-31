@@ -5,6 +5,14 @@ export interface HubAlert {
   urgent?: boolean;
   /** Only kept in the history. Nobody is told, and the dashboard does not warn about it. */
   quiet?: boolean;
+  /** When it happened, if it can happen again before it is resolved. */
+  since?: string;
+}
+
+/** An alert as one person sees it. */
+export interface StatusAlert extends HubAlert {
+  /** What to dismiss it by. Only people who are signed in can. */
+  id?: string;
 }
 
 /** A kind of push that people can turn off. */
@@ -30,6 +38,8 @@ export interface PluginStatus {
   id: string;
   error?: string;
   pill?: StatusPill;
+  /** This person has dismissed some of its alerts, so its pill is no news to them. */
+  alertsDismissed?: boolean;
 }
 
 export interface HubLink {
@@ -113,7 +123,7 @@ export interface HubStatus {
   mqttConnected: boolean | null;
   links: HubLink[];
   plugins: PluginStatus[];
-  alerts: HubAlert[];
+  alerts: StatusAlert[];
 }
 
 export type NotifyMode = "speak" | "announce";
