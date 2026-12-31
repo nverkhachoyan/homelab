@@ -10,7 +10,6 @@ interface DiscoveryDocument {
   authorization_endpoint: string;
   token_endpoint: string;
   jwks_uri: string;
-  end_session_endpoint?: string;
 }
 
 export interface VerifiedOidcIdentity {
@@ -55,8 +54,19 @@ function pickDisplayName(payload: Record<string, unknown>, sub: string): string 
   return sub;
 }
 
+function assertAllowedProtocol(endpoint: string, allowedProtocols: ReadonlySet<string>): URL {
+  const parsed = new URL(endpoint);
+  if (!allowedProtocols.has(parsed.protocol)) {
+    throw new Error(`OIDC discovery endpoint has disallowed protocol: ${parsed.protocol}`);
+  }
+  return parsed;
+}
+
 export function createOidcClient(config: OidcConfig, fetchImpl: typeof fetch = fetch): OidcClient {
-  const discoveryUrl = `${config.issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`;
+  const normalizedIssuer = config.issuer.replace(/\/+$/, "");
+  const issuerProtocol = new URL(normalizedIssuer).protocol;
+  const allowedProtocols = new Set(issuerProtocol === "http:" ? ["https:", "http:"] : ["https:"]);
+  const discoveryUrl = `${normalizedIssuer}/.well-known/openid-configuration`;
   let cached: Promise<{
     doc: DiscoveryDocument;
     jwks: ReturnType<typeof createRemoteJWKSet>;
@@ -76,10 +86,16 @@ export function createOidcClient(config: OidcConfig, fetchImpl: typeof fetch = f
         if (!doc.issuer || !doc.authorization_endpoint || !doc.token_endpoint || !doc.jwks_uri) {
           throw new Error("OIDC discovery document is missing required endpoints");
         }
+        if (doc.issuer.replace(/\/+$/, "") !== normalizedIssuer) {
+          throw new Error("OIDC discovery document issuer does not match configured issuer");
+        }
+        assertAllowedProtocol(doc.authorization_endpoint, allowedProtocols);
+        assertAllowedProtocol(doc.token_endpoint, allowedProtocols);
+        const jwksUrl = assertAllowedProtocol(doc.jwks_uri, allowedProtocols);
         const complete = doc as DiscoveryDocument;
         return {
           doc: complete,
-          jwks: createRemoteJWKSet(new URL(complete.jwks_uri)),
+          jwks: createRemoteJWKSet(jwksUrl),
         };
       })().catch((err) => {
         cached = null;

@@ -5,14 +5,16 @@ import { z } from "zod";
 import {
   type AuthResult,
   checkCookieCsrf,
+  parseBearerToken,
   parseCookieHeader,
   SESSION_COOKIE_NAME,
   sessionTtlMs,
+  timingSafeEqualString,
 } from "./auth.js";
 import type { OidcConfig } from "./config.js";
 import type { AuthStore } from "./db/auth-store.js";
 import { errorMessage } from "./errors.js";
-import { readBody } from "./http.js";
+import { readBody, upstream } from "./http.js";
 import { createLogger } from "./logger.js";
 import { createOidcClient, createPkcePair, type OidcClient } from "./oidc.js";
 import type { AuthMeResponse } from "./types.js";
@@ -23,6 +25,30 @@ const TX_HKDF_INFO = "homelab-hub:oidc-tx-cookie:v1";
 const TX_TTL_SECONDS = 600;
 const HANDOFF_TTL_MS = 60_000;
 const DEFAULT_RATE_LIMIT = { max: 30, windowMs: 60_000 };
+const MAX_RATE_LIMIT_BUCKETS = 5_000;
+const ALLOWED_AUTH_ERRORS = new Set([
+  "access_denied",
+  "invalid_state",
+  "account_disabled",
+  "auth_failed",
+]);
+
+const BROWSER_MATCHERS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/Edg\//, "Edge"],
+  [/Firefox\//, "Firefox"],
+  [/Chrome\/|CriOS\//, "Chrome"],
+  [/Safari\//, "Safari"],
+  [/Expo|CFNetwork|okhttp/i, "Mobile App"],
+];
+
+const OS_MATCHERS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/iPhone/, "iPhone"],
+  [/iPad/, "iPad"],
+  [/Android/, "Android"],
+  [/Macintosh|Mac OS X/, "macOS"],
+  [/Windows/, "Windows"],
+  [/Linux/, "Linux"],
+];
 
 interface OidcTransaction {
   state: string;
@@ -55,13 +81,6 @@ export interface AuthRoutesOptions {
 
 export function deriveTxSigningKey(clientSecret: string): Buffer {
   return Buffer.from(crypto.hkdfSync("sha256", clientSecret, "", TX_HKDF_INFO, 32));
-}
-
-function timingSafeEqualString(a: string, b: string): boolean {
-  const bufA = Buffer.from(a);
-  const bufB = Buffer.from(b);
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
 }
 
 function signTransaction(tx: OidcTransaction, key: Buffer): string {
@@ -104,37 +123,58 @@ function verifyTransaction(
 
 function createRateLimiter(config: AuthRateLimitConfig, now: () => number) {
   const buckets = new Map<string, { count: number; resetAt: number }>();
+  let lastSweepAt = 0;
 
-  return function allow(key: string): boolean {
+  return function allow(key: string): { allowed: boolean; retryAfterSec?: number } {
     const nowMs = now();
-    // Periodically evict expired entries to keep memory bounded.
-    if (buckets.size > 1000) {
+    if (buckets.size > 1_000 && nowMs - lastSweepAt >= config.windowMs) {
+      lastSweepAt = nowMs;
       for (const [k, entry] of buckets) {
         if (entry.resetAt <= nowMs) buckets.delete(k);
       }
     }
     const existing = buckets.get(key);
     if (!existing || existing.resetAt <= nowMs) {
+      if (!existing && buckets.size >= MAX_RATE_LIMIT_BUCKETS) {
+        const oldest = buckets.keys().next().value;
+        if (oldest !== undefined) buckets.delete(oldest);
+      }
       buckets.set(key, { count: 1, resetAt: nowMs + config.windowMs });
-      return true;
+      return { allowed: true };
     }
-    if (existing.count >= config.max) return false;
+    if (existing.count >= config.max) {
+      return {
+        allowed: false,
+        retryAfterSec: Math.max(1, Math.ceil((existing.resetAt - nowMs) / 1000)),
+      };
+    }
     existing.count += 1;
-    return true;
+    return { allowed: true };
   };
 }
 
 function clientKey(c: Context, bucket: string): string {
   const cfIp = c.req.header("cf-connecting-ip")?.trim();
   const forwarded = c.req.header("x-forwarded-for")?.split(",")[0]?.trim();
-  const ip = cfIp || forwarded || "local";
+  const peerIp = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)
+    ?.incoming?.socket?.remoteAddress;
+  const ip = (cfIp || forwarded || peerIp || "local").slice(0, 64);
   return `${bucket}:${ip}`;
 }
 
-function sanitizeReturnTo(raw: string | undefined): string {
+export function sanitizeReturnTo(raw: string | undefined): string {
   if (!raw || raw.length > 512) return "/";
-  if (!raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\")) return "/";
-  return raw;
+  // Reject ASCII control characters (including tabs/CR/LF) and backslashes that browsers strip/rewrite.
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: intentionally rejecting control characters in redirect paths
+  if (/[\x00-\x1f\x7f\\]/.test(raw)) return "/";
+  if (!raw.startsWith("/") || raw.startsWith("//")) return "/";
+  try {
+    const parsed = new URL(raw, "https://hub.invalid");
+    if (parsed.origin !== "https://hub.invalid") return "/";
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return "/";
+  }
 }
 
 function validateMobileRedirectUri(
@@ -155,30 +195,8 @@ function validateMobileRedirectUri(
 
 export function describeDevice(userAgent: string | null): string {
   if (!userAgent) return "Unknown device";
-  const browser = /Edg\//.test(userAgent)
-    ? "Edge"
-    : /Firefox\//.test(userAgent)
-      ? "Firefox"
-      : /Chrome\/|CriOS\//.test(userAgent)
-        ? "Chrome"
-        : /Safari\//.test(userAgent)
-          ? "Safari"
-          : /Expo|CFNetwork|okhttp/i.test(userAgent)
-            ? "Mobile App"
-            : "Browser";
-  const os = /iPhone/.test(userAgent)
-    ? "iPhone"
-    : /iPad/.test(userAgent)
-      ? "iPad"
-      : /Android/.test(userAgent)
-        ? "Android"
-        : /Macintosh|Mac OS X/.test(userAgent)
-          ? "macOS"
-          : /Windows/.test(userAgent)
-            ? "Windows"
-            : /Linux/.test(userAgent)
-              ? "Linux"
-              : null;
+  const browser = BROWSER_MATCHERS.find(([re]) => re.test(userAgent))?.[1] ?? "Browser";
+  const os = OS_MATCHERS.find(([re]) => re.test(userAgent))?.[1];
   return os ? `${browser} on ${os}` : browser;
 }
 
@@ -198,6 +216,10 @@ function formatCookie(
   return parts.join("; ");
 }
 
+function clearSessionCookie(c: Context, secure: boolean): void {
+  c.header("Set-Cookie", formatCookie(SESSION_COOKIE_NAME, "", { maxAge: 0, path: "/", secure }));
+}
+
 function isSecureOrigin(oidc?: OidcConfig): boolean {
   return Boolean(oidc?.publicUrl.startsWith("https://"));
 }
@@ -207,9 +229,10 @@ function callbackUrl(oidc: OidcConfig): string {
 }
 
 function redirectWithError(c: Context, code: string, mobileRedirectUri?: string) {
-  if (!mobileRedirectUri) return c.redirect(`/?authError=${encodeURIComponent(code)}`, 302);
+  const safeCode = ALLOWED_AUTH_ERRORS.has(code) ? code : "auth_failed";
+  if (!mobileRedirectUri) return c.redirect(`/?authError=${encodeURIComponent(safeCode)}`, 302);
   const target = new URL(mobileRedirectUri);
-  target.searchParams.set("authError", code);
+  target.searchParams.set("authError", safeCode);
   return c.redirect(target.toString(), 302);
 }
 
@@ -229,6 +252,21 @@ export function createAuthRoutes({
   const secure = isSecureOrigin(oidc);
   const allowRequest = createRateLimiter(rateLimit, now);
 
+  const checkRateLimit = (c: Context, bucket: string) => {
+    const decision = allowRequest(clientKey(c, bucket));
+    if (!decision.allowed) {
+      if (decision.retryAfterSec) c.header("Retry-After", String(decision.retryAfterSec));
+      return c.json({ error: "too many requests" }, 429);
+    }
+    return null;
+  };
+
+  app.use("*", async (c, next) => {
+    await next();
+    c.header("Cache-Control", "no-store");
+    c.header("Vary", "Cookie, Authorization");
+  });
+
   app.get("/me", async (c) => {
     const auth = await authenticate(c.req.raw.headers);
     const body: AuthMeResponse = auth.ok
@@ -246,9 +284,9 @@ export function createAuthRoutes({
     if (!oidc || !client || !authStore || !txKey) {
       return c.json({ error: "OIDC authentication is not configured" }, 404);
     }
-    if (!allowRequest(clientKey(c, "login"))) {
-      return c.json({ error: "too many requests" }, 429);
-    }
+    const limited = checkRateLimit(c, "login");
+    if (limited) return limited;
+
     const rawRedirectUri = c.req.query("redirectUri");
     const redirectUri = validateMobileRedirectUri(rawRedirectUri, oidc.mobileRedirectSchemes);
     if (rawRedirectUri && !redirectUri) {
@@ -268,12 +306,14 @@ export function createAuthRoutes({
       exp: now() + TX_TTL_SECONDS * 1000,
     };
 
-    const authUrl = await client.buildAuthorizationUrl({
-      redirectUri: callbackUrl(oidc),
-      state,
-      nonce,
-      codeChallenge,
-    });
+    const authUrl = await upstream(() =>
+      client.buildAuthorizationUrl({
+        redirectUri: callbackUrl(oidc),
+        state,
+        nonce,
+        codeChallenge,
+      }),
+    );
 
     c.header(
       "Set-Cookie",
@@ -290,6 +330,9 @@ export function createAuthRoutes({
     if (!oidc || !client || !authStore || !txKey) {
       return c.json({ error: "OIDC authentication is not configured" }, 404);
     }
+    const limited = checkRateLimit(c, "callback");
+    if (limited) return limited;
+
     const clearTx = formatCookie(TX_COOKIE_NAME, "", {
       maxAge: 0,
       path: "/api/auth",
@@ -323,11 +366,11 @@ export function createAuthRoutes({
       });
 
       const user = await authStore.upsertUserFromOidc(identity);
-      onUserSignedIn?.(identity.groups);
       if (user.disabledAt) {
         log.warn(`rejected sign-in for disabled user ${user.id}`);
         return fail("account_disabled");
       }
+      onUserSignedIn?.(identity.groups);
 
       const deviceName = describeDevice(c.req.header("user-agent") ?? null);
 
@@ -370,9 +413,9 @@ export function createAuthRoutes({
     if (!oidc || !authStore) {
       return c.json({ error: "OIDC authentication is not configured" }, 404);
     }
-    if (!allowRequest(clientKey(c, "exchange"))) {
-      return c.json({ error: "too many requests" }, 429);
-    }
+    const limited = checkRateLimit(c, "exchange");
+    if (limited) return limited;
+
     const body = await readBody(c, exchangeSchema);
     const consumed = await authStore.consumeHandoffCode(body.code);
     if (!consumed) {
@@ -407,20 +450,11 @@ export function createAuthRoutes({
       const cookieToken = cookies.get(SESSION_COOKIE_NAME);
       if (cookieToken) await authStore.revokeSessionByToken(cookieToken);
 
-      const authHeader = c.req.header("authorization") ?? "";
-      if (authHeader.startsWith("Bearer ")) {
-        await authStore.revokeSessionByToken(authHeader.slice(7));
-      }
+      const bearerToken = parseBearerToken(c.req.header("authorization"));
+      if (bearerToken) await authStore.revokeSessionByToken(bearerToken);
     }
 
-    c.header(
-      "Set-Cookie",
-      formatCookie(SESSION_COOKIE_NAME, "", {
-        maxAge: 0,
-        path: "/",
-        secure,
-      }),
-    );
+    clearSessionCookie(c, secure);
     return c.json({ ok: true });
   });
 
@@ -442,16 +476,7 @@ export function createAuthRoutes({
     const id = c.req.param("id");
     const revoked = await authStore.revokeSessionById(id, auth.user.id);
     if (!revoked) return c.json({ error: "not found" }, 404);
-    if (id === auth.sessionId) {
-      c.header(
-        "Set-Cookie",
-        formatCookie(SESSION_COOKIE_NAME, "", {
-          maxAge: 0,
-          path: "/",
-          secure,
-        }),
-      );
-    }
+    if (id === auth.sessionId) clearSessionCookie(c, secure);
     return c.json({ ok: true });
   });
 

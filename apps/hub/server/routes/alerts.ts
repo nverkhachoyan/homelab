@@ -13,10 +13,12 @@ import {
 import type { PluginHost } from "../plugin-host.js";
 import type { PluginSettingsManager } from "../plugin-settings.js";
 import type { HubAlert, PhoneAlert } from "../types.js";
-import { type AppEnv, getPrincipal, requireUser } from "./context.js";
+import { type AppEnv, getPrincipal, getRequiredUser, requireUser } from "./context.js";
 import { visibleAlerts } from "./status.js";
 
 const dismissSchema = z.object({ id: z.string().min(1) });
+const DISMISS_USER_ERROR = "dismissing alerts needs a signed-in user";
+const SETTINGS_USER_ERROR = "alert settings need a signed-in user";
 
 /** Every alert the plugins can send to phones, with the plugin that a user has to have access to. */
 export function listPhoneAlerts(host: PluginHost): Array<PhoneAlert & { plugin: string }> {
@@ -57,35 +59,28 @@ export function createAlertsRoutes({
     ...(perms.isAdmin(principal) ? PROBLEM_ALERTS : []),
   ];
 
-  app.post(
-    "/alerts/dismiss",
-    requireUser("dismissing alerts needs a signed-in user"),
-    async (c) => {
-      const user = c.get("user");
-      if (!user) return c.json({ error: "dismissing alerts needs a signed-in user" }, 400);
-      const { id } = await readBody(c, dismissSchema);
-      // One that is already resolved needs no dismissing.
-      if (
-        visibleAlerts(host, perms, getPrincipal(c), systemAlerts, pluginSettings).some(
-          (alert) => alertId(alert) === id,
-        )
-      ) {
-        dismissals.dismiss(user.id, id);
-        events?.emit("invalidate", { topic: "status" });
-      }
-      return c.json({ ok: true });
-    },
-  );
+  app.post("/alerts/dismiss", requireUser(DISMISS_USER_ERROR), async (c) => {
+    const user = getRequiredUser(c, DISMISS_USER_ERROR);
+    const { id } = await readBody(c, dismissSchema);
+    // One that is already resolved needs no dismissing.
+    if (
+      visibleAlerts(host, perms, getPrincipal(c), systemAlerts, pluginSettings).some(
+        (alert) => alertId(alert) === id,
+      )
+    ) {
+      dismissals.dismiss(user.id, id);
+      events?.emit("invalidate", { topic: "status" });
+    }
+    return c.json({ ok: true });
+  });
 
-  app.get("/alert-settings", requireUser("alert settings need a signed-in user"), (c) => {
-    const user = c.get("user");
-    if (!user) return c.json({ error: "alert settings need a signed-in user" }, 400);
+  app.get("/alert-settings", requireUser(SETTINGS_USER_ERROR), (c) => {
+    const user = getRequiredUser(c, SETTINGS_USER_ERROR);
     return c.json(phoneAlerts.getSettings(user.id, offeredAlerts(getPrincipal(c))));
   });
 
-  app.patch("/alert-settings", requireUser("alert settings need a signed-in user"), async (c) => {
-    const user = c.get("user");
-    if (!user) return c.json({ error: "alert settings need a signed-in user" }, 400);
+  app.patch("/alert-settings", requireUser(SETTINGS_USER_ERROR), async (c) => {
+    const user = getRequiredUser(c, SETTINGS_USER_ERROR);
     const choices = await readBody(c, alertChoicesSchema);
     const offered = offeredAlerts(getPrincipal(c));
     const known = new Set(offered.map(({ id }) => id));

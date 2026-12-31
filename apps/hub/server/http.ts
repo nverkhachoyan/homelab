@@ -16,6 +16,13 @@ export async function readBody<Schema extends z.ZodType>(
   return result.data;
 }
 
+export function optionalQuery<Schema extends z.ZodType>(schema: Schema) {
+  return z.preprocess(
+    (value) => (value === undefined || value === "" ? undefined : value),
+    schema.optional(),
+  );
+}
+
 export function readQuery<Schema extends z.ZodType>(c: Context, schema: Schema): z.output<Schema> {
   const result = schema.safeParse(c.req.query());
   if (!result.success) throw new HTTPException(400, { message: z.prettifyError(result.error) });

@@ -4,6 +4,7 @@ import { z } from "zod";
 
 export const AUTH_SCOPES = ["notify", "mcp", "read", "control", "admin"] as const;
 export type AuthScope = (typeof AUTH_SCOPES)[number];
+export const DEFAULT_SESSION_TTL_DAYS = 60;
 
 const tokenEntrySchema = z.strictObject({
   token: z.string().min(1),
@@ -50,7 +51,7 @@ const oidcSchema = z.strictObject({
   clientSecret: z.string().min(1),
   publicUrl: z.url(),
   adminGroup: z.string().min(1).default("admin"),
-  sessionTtlDays: z.number().int().min(1).max(365).default(60),
+  sessionTtlDays: z.number().int().min(1).max(365).default(DEFAULT_SESSION_TTL_DAYS),
   mobileRedirectSchemes: z.array(z.string().regex(/^[a-z][a-z0-9+.-]*$/i)).default(["hub"]),
   apiUrl: z.url().optional(),
   apiKey: z.string().min(1).optional(),
@@ -92,6 +93,7 @@ const configSchema = z
 
 export type HubConfig = z.output<typeof configSchema>;
 export type OidcConfig = z.output<typeof oidcSchema>;
+export type PushConfig = z.output<typeof pushSchema>;
 export type RetentionConfig = z.output<typeof retentionSchema>;
 
 export interface LoadedConfig {
