@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { DrizzleQueryError } from "drizzle-orm";
+import { sanitizeReturnTo } from "./auth-routes.js";
+import { errorMessage } from "./errors.js";
+import { isUuid } from "./id.js";
+import { createLogger } from "./logger.js";
+import { WriteQueue } from "./write-queue.js";
+
+test("errorMessage unwraps DrizzleQueryError without leaking SQL or parameters", () => {
+  const secretErr = new DrizzleQueryError(
+    'insert into "kv_store" ("key", "value") values ($1, $2)',
+    ["alexa-auth", { cookie: "top-secret-session-cookie" }],
+    Object.assign(new Error("duplicate key value violates unique constraint"), { code: "23505" }),
+  );
+  const message = errorMessage(secretErr);
+  assert.equal(message, "duplicate key value violates unique constraint");
+  assert.doesNotMatch(message, /top-secret-session-cookie/);
+  assert.doesNotMatch(message, /insert into/);
+
+  const codeOnlyErr = new DrizzleQueryError(
+    "select 1",
+    ["secret-param"],
+    Object.assign(new Error(""), { code: "ECONNRESET" }),
+  );
+  assert.equal(errorMessage(codeOnlyErr), "ECONNRESET");
+
+  const causeLessErr = new DrizzleQueryError("select 1", ["secret-param"]);
+  assert.equal(errorMessage(causeLessErr), "database query failed");
+});
+
+test("WriteQueue serializes writes, isolates errors, and supports bounded flush", async (t) => {
+  const warnings: string[] = [];
+  t.mock.method(console, "warn", (line: string) => warnings.push(String(line)));
+
+  const queue = new WriteQueue(createLogger("test-queue"));
+  const order: string[] = [];
+
+  queue.enqueue("first write", async () => {
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    order.push("first");
+  });
+  queue.enqueue("failing write", async () => {
+    order.push("fail");
+    throw new Error("boom");
+  });
+  queue.enqueue("third write", async () => {
+    order.push("third");
+  });
+
+  await queue.flush();
+  assert.deepEqual(order, ["first", "fail", "third"]);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /failed failing write: boom/);
+
+  // Bounded flush returns promptly even if a write is stalled.
+  let release!: () => void;
+  queue.enqueue(
+    "stalled write",
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+  );
+  const started = Date.now();
+  await queue.flush(20);
+  assert.ok(Date.now() - started < 500);
+  release();
+  await queue.flush();
+});
+
+test("isUuid validates canonical UUID strings", () => {
+  assert.equal(isUuid("550e8400-e29b-41d4-a716-446655440000"), true);
+  assert.equal(isUuid("550E8400-E29B-41D4-A716-446655440000"), true);
+  assert.equal(isUuid("not-a-uuid"), false);
+  assert.equal(isUuid(""), false);
+  assert.equal(isUuid("550e8400-e29b-41d4-a716-44665544000"), false);
+});
+
+test("sanitizeReturnTo blocks open redirects via protocol-relative, backslash, and control chars", () => {
+  assert.equal(sanitizeReturnTo("/#devices"), "/#devices");
+  assert.equal(sanitizeReturnTo("/admin?tab=users"), "/admin?tab=users");
+  assert.equal(sanitizeReturnTo(undefined), "/");
+  assert.equal(sanitizeReturnTo("https://evil.com"), "/");
+  assert.equal(sanitizeReturnTo("//evil.com"), "/");
+  assert.equal(sanitizeReturnTo("/\\evil.com"), "/");
+  assert.equal(sanitizeReturnTo("/\t/evil.com"), "/");
+  assert.equal(sanitizeReturnTo("/\n/evil.com"), "/");
+  assert.equal(sanitizeReturnTo("/\r/evil.com"), "/");
+});

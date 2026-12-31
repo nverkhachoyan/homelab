@@ -378,3 +378,32 @@ test("a failing mobile push leaves ntfy alone, and works without ntfy", async (t
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(warn.mock.callCount(), 2);
 });
+
+test("retries transient Expo 5xx and 429 send failures without retrying 400 errors", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  let transientAttempts = 0;
+  const { sink } = setup(
+    [recipient("a")],
+    () => {
+      transientAttempts += 1;
+      if (transientAttempts === 1) return new Response("busy", { status: 429 });
+      if (transientAttempts === 2) return new Response("err", { status: 503 });
+      return { data: [{ status: "ok", id: "recovered" }] };
+    },
+    { maxSendRetries: 2 },
+  );
+  await sink.send(REQUEST, () => true);
+  assert.equal(transientAttempts, 3);
+
+  let badReqAttempts = 0;
+  const badReq = setup(
+    [recipient("a")],
+    () => {
+      badReqAttempts += 1;
+      return Response.json({ errors: [{ code: "PUSH_TOO_MANY_EXPERIENCE_IDS" }] }, { status: 400 });
+    },
+    { maxSendRetries: 2 },
+  );
+  await badReq.sink.send(REQUEST, () => true);
+  assert.equal(badReqAttempts, 1);
+});

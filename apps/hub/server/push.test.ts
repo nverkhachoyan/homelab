@@ -190,3 +190,35 @@ test("AlertWatcher keeps quiet alerts in the history without telling anyone", as
     "resolved: Offline",
   ]);
 });
+
+test("AlertWatcher keeps persisted active alerts during startup settle window until seen or settled", async () => {
+  const store = createMemoryStore<string[]>();
+  const alert: HubAlert = { plugin: "matter", message: "Blinds offline." };
+  const pushed: PushMessage[] = [];
+  const sink = { send: async (msg: PushMessage) => void pushed.push(msg) };
+
+  const first = new AlertWatcher(() => [alert], sink, "Hub", { store });
+  await first.check();
+  assert.equal(pushed.length, 1);
+
+  // After restart, slow plugin reports no alerts yet for 5 minutes; persisted alert stays active.
+  let now = 0;
+  let current: HubAlert[] = [];
+  const restarted = new AlertWatcher(() => current, sink, "Hub", {
+    store,
+    now: () => now,
+    settleMs: 15 * 60_000,
+  });
+  await restarted.check();
+  now = 5 * 60_000;
+  current = [alert];
+  await restarted.check();
+  assert.equal(pushed.length, 1);
+
+  // Now that it was observed since startup, clearing it resolves it immediately.
+  current = [];
+  await restarted.check();
+  current = [alert];
+  await restarted.check();
+  assert.equal(pushed.length, 2);
+});

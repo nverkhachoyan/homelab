@@ -245,3 +245,62 @@ test("delivers urgent notifications via push even when no speaker is configured 
   assert.match(brokenSpeaker.getLog()[0].reason ?? "", /speaker failed.*alexa down/);
   assert.equal(pushed.length, 2);
 });
+
+test("skipSpeaker skips voice for non-urgent messages while still delivering urgent pushes", async () => {
+  const pushed: PushMessage[] = [];
+  const notifier = new Notifier({
+    push: { send: async (msg) => void pushed.push(msg) },
+  });
+  const { speaker, calls } = fakeSpeaker();
+  notifier.speaker = speaker;
+
+  assert.deepEqual(
+    await notifier.send({
+      mode: "announce",
+      message: "oil low",
+      source: "vangogh-diffuser",
+      skipSpeaker: true,
+    }),
+    { status: "skipped" },
+  );
+  assert.equal(calls.length, 0);
+  assert.equal(pushed.length, 0);
+  assert.equal(notifier.getLog()[0].status, "skipped");
+
+  assert.deepEqual(
+    await notifier.send({
+      mode: "announce",
+      message: "power outage",
+      urgent: true,
+      source: "nut-ups",
+      skipSpeaker: true,
+    }),
+    { status: "sent" },
+  );
+  assert.equal(calls.length, 0);
+  assert.equal(pushed.length, 1);
+  assert.equal(notifier.getLog()[0].device, "push");
+});
+
+test("urgent push delivers even when the speaker hangs past its timeout", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const pushed: PushMessage[] = [];
+  const notifier = new Notifier({
+    push: { send: async (msg) => void pushed.push(msg) },
+    speakerTimeoutMs: 25,
+  });
+  notifier.speaker = {
+    defaultDevice: "kitchen",
+    speak: () => new Promise<void>(() => {}),
+  };
+
+  const res = await notifier.send({
+    mode: "announce",
+    message: "doorbell",
+    urgent: true,
+    source: "frigate",
+  });
+  assert.deepEqual(res, { status: "sent" });
+  assert.equal(pushed.length, 1);
+  assert.match(notifier.getLog()[0].reason ?? "", /timed out/);
+});

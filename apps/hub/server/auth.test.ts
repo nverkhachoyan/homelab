@@ -335,3 +335,50 @@ test("authenticates database cookie and bearer sessions and validates CSRF origi
     false,
   );
 });
+
+test("never falls through to Cloudflare Access or dev bypass on invalid Bearer or disabled session cookie", async (t) => {
+  mockCerts(t);
+  const { db } = await openTestDb(t);
+  setEnv(t, { DEV_BYPASS_AUTH: "true", NODE_ENV: "development" });
+  const store = new PostgresAuthStore(db);
+  const member = await store.upsertUserFromOidc({
+    sub: "sub-disabled",
+    email: "member@example.com",
+    name: "Member",
+    role: "member",
+  });
+  const cookieSession = await store.createSession({
+    userId: member.id,
+    kind: "cookie",
+    ttlMs: 3_600_000,
+  });
+  const cfAssertion = await signToken({ claims: { email: "admin@example.com" } });
+  const authenticate = createAuthenticator({ apiToken, cloudflareAccess }, store);
+
+  // Case-insensitive Bearer scheme matches valid API token.
+  assert.equal((await authenticate(new Headers({ authorization: `bearer ${apiToken}` }))).ok, true);
+
+  // Invalid Bearer token must NOT fall through to valid cookie, CF Access, or DEV_BYPASS_AUTH.
+  assert.deepEqual(
+    await authenticate(
+      new Headers({
+        authorization: "Bearer wrong-token",
+        cookie: `${SESSION_COOKIE_NAME}=${cookieSession.token}`,
+        "cf-access-jwt-assertion": cfAssertion,
+      }),
+    ),
+    { ok: false },
+  );
+
+  // Disabled user's session cookie must NOT fall through to Cloudflare Access (ADMIN_SCOPES).
+  await store.setUserDisabled(member.id, true);
+  assert.deepEqual(
+    await authenticate(
+      new Headers({
+        cookie: `${SESSION_COOKIE_NAME}=${cookieSession.token}`,
+        "cf-access-jwt-assertion": cfAssertion,
+      }),
+    ),
+    { ok: false },
+  );
+});
