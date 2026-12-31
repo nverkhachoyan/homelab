@@ -1470,3 +1470,65 @@ database:
   controller.abort();
   await reader.cancel();
 });
+
+test("refreshes hub_session Set-Cookie header when a web cookie session slides", async (t) => {
+  const { db } = await openTestDb(t);
+  let nowMs = Date.parse("2026-12-01T00:00:00Z");
+  const authStore = new PostgresAuthStore(db, () => nowMs);
+  const user = await authStore.upsertUserFromOidc({ sub: "web-u", name: "Web", role: "admin" });
+  const dayMs = 24 * 60 * 60_000;
+  const session = await authStore.createSession({
+    userId: user.id,
+    kind: "cookie",
+    ttlMs: 10 * dayMs,
+  });
+
+  const { hub: config } = parseConfig(`
+oidc:
+  issuer: https://auth.example.com
+  clientId: hub
+  clientSecret: sec
+  publicUrl: https://hub.example.com
+  sessionTtlDays: 10
+database:
+  url: postgres://unused
+`);
+  const host = new PluginHost({
+    events: new EventBus(),
+    mqtt: null,
+    store: () => createMemoryStore(),
+    notify: async () => ({ status: "sent" }),
+  });
+  const app = createApp({
+    config,
+    host,
+    notifier: new Notifier(),
+    authStore,
+    isMqttConnected: () => null,
+    webDir: "/nonexistent",
+  });
+
+  const cookieHeader = { cookie: `hub_session=${session.token}` };
+  // Before 1h slide touch interval: no Set-Cookie refresh header.
+  const firstStatus = await app.request("/api/status", { headers: cookieHeader });
+  assert.equal(firstStatus.status, 200);
+  assert.equal(firstStatus.headers.get("set-cookie"), null);
+
+  // Advance 2 hours: session slides and emits refreshed Set-Cookie on /api/status.
+  nowMs += 2 * 60 * 60_000;
+  const slidStatus = await app.request("/api/status", { headers: cookieHeader });
+  assert.equal(slidStatus.status, 200);
+  assert.match(
+    slidStatus.headers.get("set-cookie") ?? "",
+    new RegExp(`hub_session=${session.token};.*Max-Age=864000;.*HttpOnly; SameSite=Lax; Secure`),
+  );
+
+  // Advance another 2 hours: /api/auth/me also emits refreshed Set-Cookie.
+  nowMs += 2 * 60 * 60_000;
+  const slidMe = await app.request("/api/auth/me", { headers: cookieHeader });
+  assert.equal(slidMe.status, 200);
+  assert.match(
+    slidMe.headers.get("set-cookie") ?? "",
+    new RegExp(`hub_session=${session.token};.*Max-Age=864000;.*HttpOnly; SameSite=Lax; Secure`),
+  );
+});

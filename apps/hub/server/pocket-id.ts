@@ -31,6 +31,7 @@ const groupNameRef = z.object({ name: z.string().trim().min(1) });
 
 const userItemSchema = z.object({
   id: z.string().min(1),
+  disabled: z.boolean().optional(),
   userGroups: z.array(groupNameRef).optional(),
   groups: z.array(groupNameRef).optional(),
 });
@@ -45,9 +46,17 @@ export interface PocketIdGroup {
   friendlyName: string;
 }
 
+export interface PocketIdUserMembership {
+  groups: string[];
+  role: UserRole;
+  disabled?: boolean;
+}
+
 export interface PocketIdSyncResult {
   groups: PocketIdGroup[];
-  userMemberships: Map<string, { groups: string[]; role: UserRole }>;
+  userMemberships: Map<string, PocketIdUserMembership>;
+  /** True when all pages of users were fetched without hitting MAX_PAGES truncation. */
+  complete: boolean;
 }
 
 class NotFoundError extends Error {}
@@ -58,8 +67,9 @@ async function fetchPaginated<T>(
   apiKey: string,
   schema: z.ZodType<{ data: T[]; pagination?: { totalPages: number } }>,
   fetchImpl: typeof fetch,
-): Promise<T[]> {
+): Promise<{ items: T[]; truncated: boolean }> {
   const items: T[] = [];
+  let truncated = false;
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     const url = new URL(path, `${baseUrl.replace(/\/+$/, "")}/`);
     url.searchParams.set("pagination[page]", String(page));
@@ -78,8 +88,11 @@ async function fetchPaginated<T>(
     items.push(...parsed.data);
     const totalPages = parsed.pagination?.totalPages ?? 1;
     if (page >= totalPages || parsed.data.length === 0) break;
+    if (page === MAX_PAGES && page < totalPages) {
+      truncated = true;
+    }
   }
-  return items;
+  return { items, truncated };
 }
 
 async function fetchFirstAvailable<T>(
@@ -88,7 +101,7 @@ async function fetchFirstAvailable<T>(
   apiKey: string,
   schema: z.ZodType<{ data: T[]; pagination?: { totalPages: number } }>,
   fetchImpl: typeof fetch,
-): Promise<T[]> {
+): Promise<{ items: T[]; truncated: boolean }> {
   let lastError: unknown;
   for (const path of paths) {
     try {
@@ -112,26 +125,30 @@ export async function syncPocketId(
     throw new Error("Pocket ID API key is not configured");
   }
   const baseUrl = oidc.apiUrl ?? oidc.issuer;
-  const [rawGroups, rawUsers] = await Promise.all([
+  const [rawGroupsResult, rawUsersResult] = await Promise.all([
     fetchFirstAvailable(baseUrl, GROUP_PATHS, oidc.apiKey, groupsResponseSchema, fetchImpl),
     fetchFirstAvailable(baseUrl, USER_PATHS, oidc.apiKey, usersResponseSchema, fetchImpl),
   ]);
 
   const groups: PocketIdGroup[] = [];
   const seen = new Set<string>();
-  for (const group of rawGroups) {
+  for (const group of rawGroupsResult.items) {
     if (group.name === oidc.adminGroup || seen.has(group.name)) continue;
     seen.add(group.name);
     groups.push({ name: group.name, friendlyName: group.friendlyName || group.name });
   }
 
-  const userMemberships = new Map<string, { groups: string[]; role: UserRole }>();
-  for (const user of rawUsers) {
+  const userMemberships = new Map<string, PocketIdUserMembership>();
+  for (const user of rawUsersResult.items) {
     const rawRefs = user.userGroups ?? user.groups ?? [];
     const names = [...new Set(rawRefs.map(({ name }) => name))];
     const role: UserRole = names.includes(oidc.adminGroup) ? "admin" : "member";
-    userMemberships.set(user.id, { groups: names, role });
+    userMemberships.set(user.id, {
+      groups: names,
+      role,
+      ...(user.disabled ? { disabled: true } : {}),
+    });
   }
 
-  return { groups, userMemberships };
+  return { groups, userMemberships, complete: !rawUsersResult.truncated };
 }

@@ -52,6 +52,7 @@ const oidcSchema = z.strictObject({
   publicUrl: z.url(),
   adminGroup: z.string().min(1).default("admin"),
   sessionTtlDays: z.number().int().min(1).max(365).default(DEFAULT_SESSION_TTL_DAYS),
+  maxSessionTtlDays: z.number().int().min(1).max(730).optional(),
   mobileRedirectSchemes: z.array(z.string().regex(/^[a-z][a-z0-9+.-]*$/i)).default(["hub"]),
   apiUrl: z.url().optional(),
   apiKey: z.string().min(1).optional(),

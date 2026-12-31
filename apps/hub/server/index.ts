@@ -153,8 +153,13 @@ async function main() {
           const run = (async () => {
             const result = await syncPocketId(oidcWithApiKey);
             permissions.syncOidcGroups(result.groups);
+            if (!result.complete) {
+              pocketIdLog.warn("Pocket ID user list was truncated; skipping missing-user disable");
+            }
             if (authStore) {
-              const updated = await authStore.syncUserGroupsByOidcSub(result.userMemberships);
+              const updated = await authStore.syncUserGroupsByOidcSub(result.userMemberships, {
+                disableMissing: result.complete,
+              });
               if (updated > 0) events.emit("invalidate", { topic: "status" });
             }
           })();

@@ -82,14 +82,21 @@ export function createAdminRoutes({
     return c.json({ role, roles: permissions.getRoles() });
   });
 
-  app.delete("/roles/:id", (c) => {
+  app.delete("/roles/:id", async (c) => {
     const roleId = c.req.param("id");
     if (roleId === DEFAULT_ROLE_ID) {
       return c.json({ error: "the default role cannot be deleted" }, 400);
     }
-    if (!permissions.deleteRole(roleId)) {
+    if (!permissions.hasRole(roleId)) {
       return c.json({ error: "role not found" }, 404);
     }
+    if (authStore) {
+      const users = await authStore.listUsers();
+      if (users.some((user) => !user.disabledAt && user.groups.includes(roleId))) {
+        return c.json({ error: "role is still assigned to active users" }, 409);
+      }
+    }
+    permissions.deleteRole(roleId);
     return c.json({ ok: true, roles: permissions.getRoles() });
   });
 

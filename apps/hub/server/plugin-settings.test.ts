@@ -163,4 +163,14 @@ plugins:
   assert.equal(syncCalls, 1);
   const synced = (await syncRes.json()) as AdminOverviewResponse;
   assert.ok(synced.roles.some((r) => r.id === "kids" && r.name === "Kids"));
+
+  // Deleting a role still assigned to an active user is refused with 409; unused role deletes cleanly.
+  assert.equal(
+    (await app.request("/api/admin/roles/guests", { method: "DELETE", headers })).status,
+    409,
+  );
+  assert.equal(
+    (await app.request("/api/admin/roles/kids", { method: "DELETE", headers })).status,
+    200,
+  );
 });

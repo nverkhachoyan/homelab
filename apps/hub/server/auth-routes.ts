@@ -5,6 +5,8 @@ import { z } from "zod";
 import {
   type AuthResult,
   checkCookieCsrf,
+  formatSessionCookie,
+  isSecureOrigin,
   parseBearerToken,
   parseCookieHeader,
   SESSION_COOKIE_NAME,
@@ -220,11 +222,7 @@ function formatCookie(
 }
 
 function clearSessionCookie(c: Context, secure: boolean): void {
-  c.header("Set-Cookie", formatCookie(SESSION_COOKIE_NAME, "", { maxAge: 0, path: "/", secure }));
-}
-
-function isSecureOrigin(oidc?: OidcConfig): boolean {
-  return Boolean(oidc?.publicUrl.startsWith("https://"));
+  c.header("Set-Cookie", formatSessionCookie("", 0, secure));
 }
 
 function callbackUrl(oidc: OidcConfig): string {
@@ -272,6 +270,13 @@ export function createAuthRoutes({
 
   app.get("/me", async (c) => {
     const auth = await authenticate(c.req.raw.headers);
+    if (auth.ok && auth.refreshedCookie) {
+      c.header(
+        "Set-Cookie",
+        formatSessionCookie(auth.refreshedCookie.token, auth.refreshedCookie.maxAgeSeconds, secure),
+        { append: true },
+      );
+    }
     const body: AuthMeResponse = auth.ok
       ? {
           authenticated: true,

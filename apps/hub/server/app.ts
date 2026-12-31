@@ -9,7 +9,13 @@ import { z } from "zod";
 import type { ActivityLog } from "./activity.js";
 import { createAdminRoutes } from "./admin-routes.js";
 import { AlertDismissals } from "./alert-dismissals.js";
-import { checkCookieCsrf, createAuthenticator, hasScope } from "./auth.js";
+import {
+  checkCookieCsrf,
+  createAuthenticator,
+  formatSessionCookie,
+  hasScope,
+  isSecureOrigin,
+} from "./auth.js";
 import { type AuthRateLimitConfig, createAuthRoutes } from "./auth-routes.js";
 import type { AuthScope, HubConfig } from "./config.js";
 import type { AuthStore } from "./db/auth-store.js";
@@ -332,6 +338,17 @@ export function createApp({
     c.set("scopes", auth.scopes ?? []);
     c.set("authMethod", auth.method);
     c.set("sessionId", auth.sessionId);
+    if (auth.refreshedCookie) {
+      c.header(
+        "Set-Cookie",
+        formatSessionCookie(
+          auth.refreshedCookie.token,
+          auth.refreshedCookie.maxAgeSeconds,
+          isSecureOrigin(config.oidc),
+        ),
+        { append: true },
+      );
+    }
     return next();
   };
 

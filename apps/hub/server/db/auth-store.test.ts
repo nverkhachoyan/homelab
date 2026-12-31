@@ -285,3 +285,84 @@ test("withStartupLock acquires advisory lock, disables statement_timeout, and re
     "RESET statement_timeout",
   ]);
 });
+
+test("validateSession enforces absolute TTL cap and reports refreshedTtlMs on slide", async (t) => {
+  const { db } = await openTestDb(t);
+  let nowMs = Date.parse("2026-01-01T00:00:00Z");
+  const store = new PostgresAuthStore(db, () => nowMs);
+  const user = await store.upsertUserFromOidc({ sub: "u-ttl", name: "Cap", role: "member" });
+  const dayMs = 24 * 60 * 60_000;
+  const slidingTtlMs = 10 * dayMs;
+  const maxAbsoluteTtlMs = 15 * dayMs;
+
+  const session = await store.createSession({
+    userId: user.id,
+    kind: "cookie",
+    ttlMs: slidingTtlMs,
+  });
+
+  // Slide at day 8: capped at day 15 (7 days remaining), not day 18.
+  nowMs += 8 * dayMs;
+  const slid = await store.validateSession(session.token, {
+    kind: "cookie",
+    slidingTtlMs,
+    maxAbsoluteTtlMs,
+  });
+  assert.ok(slid);
+  assert.equal(slid.expiresAt.getTime(), Date.parse("2026-01-01T00:00:00Z") + maxAbsoluteTtlMs);
+  assert.equal(slid.refreshedTtlMs, 7 * dayMs);
+
+  // At day 15 (absolute cap reached), session is rejected even if previously slid.
+  nowMs = Date.parse("2026-01-01T00:00:00Z") + maxAbsoluteTtlMs;
+  assert.equal(
+    await store.validateSession(session.token, {
+      kind: "cookie",
+      slidingTtlMs,
+      maxAbsoluteTtlMs,
+    }),
+    null,
+  );
+});
+
+test("syncUserGroupsByOidcSub disables Pocket ID disabled and deleted users when complete", async (t) => {
+  const { db } = await openTestDb(t);
+  const store = new PostgresAuthStore(db);
+  const kept = await store.upsertUserFromOidc({ sub: "sub-kept", name: "Kept", role: "member" });
+  const disabledInIdp = await store.upsertUserFromOidc({
+    sub: "sub-dis",
+    name: "Disabled",
+    role: "admin",
+  });
+  const deletedInIdp = await store.upsertUserFromOidc({
+    sub: "sub-del",
+    name: "Deleted",
+    role: "admin",
+  });
+
+  const keptSess = await store.createSession({ userId: kept.id, kind: "bearer", ttlMs: 60_000 });
+  const disSess = await store.createSession({
+    userId: disabledInIdp.id,
+    kind: "bearer",
+    ttlMs: 60_000,
+  });
+  const delSess = await store.createSession({
+    userId: deletedInIdp.id,
+    kind: "bearer",
+    ttlMs: 60_000,
+  });
+
+  // Incomplete sync disables explicitly disabled users, but keeps missing users.
+  const partialMemberships = new Map([
+    ["sub-kept", { groups: ["family"], role: "member" as const }],
+    ["sub-dis", { groups: ["admin"], role: "admin" as const, disabled: true }],
+  ]);
+  await store.syncUserGroupsByOidcSub(partialMemberships, { disableMissing: false });
+  assert.ok(await store.validateSession(keptSess.token, { kind: "bearer" }));
+  assert.equal(await store.validateSession(disSess.token, { kind: "bearer" }), null);
+  assert.ok(await store.validateSession(delSess.token, { kind: "bearer" }));
+
+  // Complete sync disables users absent from Pocket ID and revokes their sessions.
+  await store.syncUserGroupsByOidcSub(partialMemberships, { disableMissing: true });
+  assert.ok(await store.validateSession(keptSess.token, { kind: "bearer" }));
+  assert.equal(await store.validateSession(delSess.token, { kind: "bearer" }), null);
+});
