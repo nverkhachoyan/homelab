@@ -1,0 +1,11 @@
+# 0 is off and 1 is on. A Unix time turns it on until 60 seconds after that
+# moment, which is how to try the rules out.
+proxmox_firewall_enable: 0
+# Machines that may use SSH and the web UI on every node.
+proxmox_firewall_admins: {}
+proxmox_firewall_lan: 192.168.1.0/24
+# k3s-server-01. homelab-hub runs there and reads the nodes' status.
+proxmox_firewall_hub: 192.168.1.21
+# True on nodes that run Tailscale.
+proxmox_firewall_tailscale: false
+proxmox_firewall_kernel_log_port: 6666

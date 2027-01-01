@@ -1,0 +1,23 @@
+# /etc/pve is Proxmox's cluster filesystem and doesn't support changing
+# permissions, which the template module may try. Write and rename instead, as
+# Proxmox does.
+- name: Read the current file
+  ansible.builtin.command: cat {{ proxmox_firewall_path }}
+  register: proxmox_firewall_current
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Show what would be written
+  ansible.builtin.debug:
+    msg: "{{ proxmox_firewall_content.splitlines() }}"
+  when:
+    - ansible_check_mode
+    - proxmox_firewall_current.stdout | trim != proxmox_firewall_content | trim
+
+- name: Write the file
+  ansible.builtin.shell:
+    cmd: cat > {{ proxmox_firewall_path }}.new && mv {{ proxmox_firewall_path }}.new {{ proxmox_firewall_path }}
+    stdin: "{{ proxmox_firewall_content }}"
+    stdin_add_newline: false
+  when: proxmox_firewall_current.stdout | trim != proxmox_firewall_content | trim
