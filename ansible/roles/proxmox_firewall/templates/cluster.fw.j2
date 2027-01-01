@@ -1,0 +1,29 @@
+# Managed by Ansible (ansible, role proxmox_firewall).
+[OPTIONS]
+
+enable: {{ proxmox_firewall_enable }}
+policy_in: DROP
+policy_out: ACCEPT
+
+[ALIASES]
+
+local_network {{ hostvars[groups['proxmox_nodes'][0]].ansible_host }} # narrows the built-in rules, which otherwise admit the whole LAN
+
+[IPSET management] # may use SSH, the web UI, consoles and migration
+
+{% for host in groups['proxmox_nodes'] %}
+{{ hostvars[host].ansible_host }} # {{ host }}
+{% endfor %}
+{% for name, address in proxmox_firewall_admins.items() %}
+{{ address }} # {{ name }}
+{% endfor %}
+
+[IPSET nodes]
+
+{% for host in groups['proxmox_nodes'] %}
+{{ hostvars[host].ansible_host }} # {{ host }}
+{% endfor %}
+
+[RULES]
+
+IN Ping(ACCEPT) -source {{ proxmox_firewall_lan }} -log nolog

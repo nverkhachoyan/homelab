@@ -6,6 +6,7 @@ all:
         zeus:
           ansible_host: 192.168.1.11
           lan_mac: "ac:e2:d3:0d:f7:35"
+          proxmox_firewall_tailscale: true
         apollo:
           ansible_host: 192.168.1.15
           lan_mac: "ac:e2:d3:0d:c4:f9"
@@ -23,6 +24,12 @@ all:
         # The router. Update the MAC address when replacing it.
         gateway_ip: 192.168.1.1
         gateway_mac: "8c:30:66:d4:26:73"
+        proxmox_firewall_enable: 1
+        # May log in to the nodes once the firewall is on. Needs fixed IPs in UniFi.
+        proxmox_firewall_admins:
+          workstation: 192.168.1.151
+          workstation-wifi: 192.168.1.180
+          laptop: 192.168.1.157
     # Nodes whose iGPU is split into GVT-g virtual GPUs for VMs.
     gvt_hosts:
       hosts:

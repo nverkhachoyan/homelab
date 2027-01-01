@@ -172,6 +172,47 @@ Before changing sshd, the role checks that `/etc/pve/priv/authorized_keys`
 exists and is non-empty so a misconfigured node isn't locked out. Check the
 active settings on a node with `sshd -T | grep -E '^(permitrootlogin|passwordauthentication|kbdinteractiveauthentication)'`.
 
+### `proxmox_firewall`
+
+Run by `firewall.yml`, not `site.yml`. Uses Proxmox's own firewall to limit who
+can reach the nodes. It doesn't filter traffic to the VMs.
+
+| Port | Node | Allowed from |
+|---|---|---|
+| 22, 8006, 3128, 5900-5999, 60000-60050 | all | The nodes and `proxmox_firewall_admins` |
+| 5404-5405/udp (corosync) | all | The other nodes (Proxmox adds these) |
+| Ping | all | The LAN |
+| 3493 (UPS) | zeus | The nodes and `k3s-server-01` |
+| 8006 | zeus | Also `k3s-server-01`, for the hub |
+| 8007 (backups) | athena | The nodes, the admins and `k3s-server-01` |
+| 6666/udp (kernel log) | athena | The nodes |
+| Everything on `tailscale0`, 41641/udp | zeus | Anyone the tailnet policy allows |
+
+Everything else is dropped, including DNS (53) and rpcbind (111). The admin
+machines in `inventory.yml` need fixed IPs in UniFi. If they change, log in to
+zeus over Tailscale and go to the other nodes from there.
+
+Before writing anything, the role compiles the rules in memory with Proxmox's
+code and stops on any line it can't read, since Proxmox would skip that line.
+
+The firewall is off by default (`proxmox_firewall_enable: 0`). To try it for
+about three minutes, give it a time two minutes ahead. Proxmox treats a time
+more than a minute old as off, so it ends by itself even if the nodes can't
+reach each other:
+
+```sh
+uvx --from ansible-core ansible-playbook firewall.yml -e proxmox_firewall_enable=$(($(date +%s) + 120))
+```
+
+To keep it on, set `proxmox_firewall_enable: 1` under `proxmox_nodes` in
+`inventory.yml` and run the playbook. Without that, the next run turns it off.
+
+To turn it off on a node you can still reach: `systemctl stop pve-firewall`.
+
+`frigate` and `akademos` have `firewall=1` on their network cards. That does
+nothing until a `/etc/pve/firewall/<vmid>.fw` file with `enable: 1` exists.
+Don't add one without rules: it blocks all new connections to the VM.
+
 ### `gvt_host` (hosts in `gvt_hosts`: zeus)
 
 Enables Intel GVT-g so the iGPU is split into mediated virtual GPUs (mdev) for

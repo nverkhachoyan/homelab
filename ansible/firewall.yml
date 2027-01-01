@@ -1,0 +1,8 @@
+# Filters traffic to the Proxmox nodes themselves, not to the VMs. Kept out of
+# site.yml because a mistake here can cut off access to every node; see the
+# README before turning it on.
+- name: Configure the Proxmox firewall
+  hosts: proxmox_nodes
+  gather_facts: false
+  roles:
+    - proxmox_firewall

@@ -1,0 +1,25 @@
+# Managed by Ansible (ansible, role proxmox_firewall).
+[OPTIONS]
+
+enable: 1
+log_level_in: info
+nf_conntrack_allow_invalid: 1
+
+[RULES]
+
+{% if proxmox_firewall_tailscale %}
+IN ACCEPT -i tailscale0 -log nolog
+IN ACCEPT -p udp -dport 41641 -log nolog # Tailscale direct connections
+{% endif %}
+{% if inventory_hostname in groups['nut_server'] %}
+IN ACCEPT -source +dc/nodes -p tcp -dport 3493 -log nolog # UPS
+IN ACCEPT -source {{ proxmox_firewall_hub }} -p tcp -dport 3493 -log nolog # UPS status for the hub
+IN ACCEPT -source {{ proxmox_firewall_hub }} -p tcp -dport 8006 -log nolog # node status for the hub
+{% endif %}
+{% if inventory_hostname in groups['backup_server'] %}
+IN ACCEPT -source +dc/management -p tcp -dport 8007 -log nolog # backup server
+IN ACCEPT -source {{ proxmox_firewall_hub }} -p tcp -dport 8007 -log nolog # backup status for the hub
+{% endif %}
+{% if inventory_hostname in groups['kernel_log_server'] %}
+IN ACCEPT -source +dc/nodes -p udp -dport {{ proxmox_firewall_kernel_log_port }} -log nolog # kernel log
+{% endif %}

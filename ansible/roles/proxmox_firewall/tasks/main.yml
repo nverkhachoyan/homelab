@@ -1,0 +1,30 @@
+- name: Check that the admin machines are listed
+  ansible.builtin.assert:
+    that: proxmox_firewall_admins | length > 0
+    fail_msg: "proxmox_firewall_admins is empty, so nobody could log in to the nodes"
+    quiet: true
+
+- name: Check the rules with Proxmox's own compiler
+  ansible.builtin.shell:
+    cmd: perl <(printf '%s' "$CHECK") <(printf '%s' "$CLUSTER") <(printf '%s' "$HOST")
+    executable: /bin/bash
+  environment:
+    CHECK: "{{ lookup('ansible.builtin.file', 'check.pl') }}"
+    CLUSTER: "{{ lookup('ansible.builtin.template', 'cluster.fw.j2') }}"
+    HOST: "{{ lookup('ansible.builtin.template', 'host.fw.j2') }}"
+  changed_when: false
+  check_mode: false
+
+# The node rules go first, so they are in place before the firewall turns on.
+- name: Install this node's rules
+  ansible.builtin.include_tasks: write.yml
+  vars:
+    proxmox_firewall_path: /etc/pve/nodes/{{ inventory_hostname }}/host.fw
+    proxmox_firewall_content: "{{ lookup('ansible.builtin.template', 'host.fw.j2') }}"
+
+- name: Install the cluster's rules
+  ansible.builtin.include_tasks: write.yml
+  vars:
+    proxmox_firewall_path: /etc/pve/firewall/cluster.fw
+    proxmox_firewall_content: "{{ lookup('ansible.builtin.template', 'cluster.fw.j2') }}"
+  run_once: true
