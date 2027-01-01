@@ -3,8 +3,8 @@
 Single-node k3s media & automation cluster on Proxmox.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/topology-dark.svg">
-  <img alt="Homelab topology: internet traffic reaches a single-node k3s cluster through a Cloudflare Tunnel and the router. The router connects the main network, with five Proxmox nodes and smart home devices, and an isolated IoT network." src="docs/topology-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/topology/topology-dark.svg">
+  <img alt="Homelab topology: internet traffic reaches a single-node k3s cluster through a Cloudflare Tunnel and the router. The router connects the main network, with five Proxmox nodes and smart home devices, and an isolated IoT network." src="docs/topology/topology-light.svg">
 </picture>
 
 ## Layout
@@ -14,7 +14,7 @@ Single-node k3s media & automation cluster on Proxmox.
 - `kubernetes/` — k3s platform (`metallb`, `traefik`, `cloudflared`, `intel-gpu-plugin`), workloads (`media`, `automation`), and deploy scripts
 - `proxmox/` — OpenTofu VM definitions and PCI hardware mappings
 - `docs/architecture.md` — Compact overview of the stack, storage, networking, and endpoints
-- `docs/topology.py` — Draws the diagram above; edit its labels and run `python3 docs/topology.py`
+- `docs/topology/` — Source for the diagram above; edit `topology.d2` and run `docs/topology/render.sh` (needs [D2](https://d2lang.com))
 
 ## Quickstart
 

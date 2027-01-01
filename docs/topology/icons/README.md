@@ -1,0 +1,1 @@
+Logos are from [Dashboard Icons](https://github.com/homarr-labs/dashboard-icons) (Apache-2.0) and belong to their owners. `radarr-light.svg` is recolored for the dark theme, and `decypharr.svg` was drawn for this diagram.

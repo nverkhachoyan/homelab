@@ -1,0 +1,60 @@
+# Homelab topology, shown in the README. Edit this file, then run ./render.sh.
+# dark.d2 and light.d2 set the colors and icons that differ between themes.
+# This repo is public: leave out IP addresses, domains and Wi-Fi names.
+
+direction: down
+classes: {
+  app: { shape: image; width: 68; height: 68; style: { font-size: 18; font-color: ${text} } }
+  group: { style: { border-radius: 14; font-size: 24; bold: true; fill: ${panel}; stroke: ${line}; font-color: ${text} } }
+  wire: { style: { stroke-width: 3; font-size: 18; stroke: ${blue}; font-color: ${sub} } }
+}
+style.fill: ${bg}
+
+net: Internet { shape: cloud; width: 170; height: 110; style: { font-size: 22; fill: ${panel}; stroke: ${blue}; font-color: ${text} } }
+cf: Cloudflare { class: app; icon: icons/cloudflare.svg; width: 84; height: 84 }
+router: Dream Router 7 { class: app; icon: icons/unifi.svg; width: 84; height: 84 }
+
+pve: Proxmox cluster {
+  class: group
+  layout: grid { columns: 5; gap: 46 }
+  zeus: "zeus\nk3s, UPS" { class: app; icon: ${proxmox} }
+  poseidon: "poseidon\nFrigate" { class: app; icon: ${frigate} }
+  athena: "athena\nBackups" { class: app; icon: icons/proxmox-backup-server.svg }
+  hera: "hera\nakademos" { class: app; icon: icons/linux.svg }
+  apollo: "apollo\nSpare" { class: app; icon: ${proxmox} }
+}
+k3s: k3s cluster {
+  class: group
+  layout: grid { columns: 7; gap: 46 }
+  traefik: Traefik { class: app; icon: icons/traefik.svg }
+  lb: MetalLB { class: app; icon: icons/metallb.svg }
+  cfd: cloudflared { class: app; icon: icons/cloudflared.svg }
+  pid: Pocket ID { class: app; icon: ${pocketid} }
+  hub: Homelab Hub { class: app; icon: ../../apps/hub/client/public/icon-192.png }
+  mqtt: Mosquitto { class: app; icon: icons/mosquitto.svg }
+  pg: PostgreSQL { class: app; icon: icons/postgresql.svg }
+  jf: Jellyfin { class: app; icon: icons/jellyfin.svg }
+  js: Jellyseerr { class: app; icon: icons/jellyseerr.svg }
+  ra: Radarr { class: app; icon: ${radarr} }
+  so: Sonarr { class: app; icon: icons/sonarr.svg }
+  pr: Prowlarr { class: app; icon: icons/prowlarr.svg }
+  de: Decypharr { class: app; icon: icons/decypharr.svg }
+}
+home: Smart home {
+  class: group
+  layout: grid { columns: 3; gap: 46 }
+  pi: "matter-pi\nMatter server" { class: app; icon: icons/raspberry-pi.svg }
+  hal: "hal9000\nBluetooth" { class: app; icon: icons/fedora.svg }
+  dev: "Devices\nLights, blinds" { class: app; icon: ${matter} }
+}
+iot: Isolated IoT (VLAN) {
+  class: group; style: { stroke: ${orange}; stroke-dash: 5; stroke-width: 2 }
+  dev: "Internet only" { shape: cloud; width: 170; height: 100; style: { font-size: 18; fill: ${bg}; stroke: ${orange}; font-color: ${text} } }
+}
+
+net -> cf { class: wire }
+cf <-> router: Tunnel, opened from inside { class: wire; style: { stroke-dash: 5; animated: true } }
+router -> pve: Main network { class: wire }
+router -> home: Main network { class: wire }
+router -> iot: IoT network { class: wire; style: { stroke: ${orange}; stroke-dash: 5 } }
+pve -> k3s: Runs on zeus { class: wire; style.stroke: ${green} }
