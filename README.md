@@ -27,3 +27,7 @@ kubernetes/scripts/deploy.sh
 ```
 
 See [docs/architecture.md](docs/architecture.md) for stack details, [proxmox/README.md](proxmox/README.md) for OpenTofu, [ansible/README.md](ansible/README.md) for Ansible, and [kubernetes/workloads/decypharr/README.md](kubernetes/workloads/decypharr/README.md) for Real-Debrid setup.
+
+## License
+
+[MIT](LICENSE). Third-party logos in `docs/topology/icons/` and bundled agent skills in `.agents/skills/` keep their own licenses.
