@@ -1,4 +1,4 @@
-# Homelab Cluster
+# Homelab
 
 Single-node k3s media & automation cluster on Proxmox.
 
