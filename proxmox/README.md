@@ -161,8 +161,8 @@ node storage definitions, and the cluster firewall.
 2. Import low-risk cluster configuration.
    - Storage can be modeled with `proxmox_storage_directory` and
      `proxmox_storage_lvmthin`, then imported by storage ID.
-   - The disabled cluster firewall options and `vxlan` security group can be
-     modeled and imported, but should stay a separate plan.
+   - The disabled cluster firewall options can be modeled and imported, but
+     should stay a separate plan.
 
 3. Leave installer media and guest state explicit.
    - Windows and Netgate installer ISOs are not good first-class download
