@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, type TestContext, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { ActivityLog } from "./activity.js";
-import { createApp } from "./app.js";
+import { collectInlineScriptHashes, createApp } from "./app.js";
 import { parseConfig } from "./config.js";
 import { type AuthStore, PostgresAuthStore } from "./db/auth-store.js";
 import { openTestDb } from "./db/test-db.js";
@@ -724,8 +726,13 @@ oidc:
   // Web login -> callback -> cookie session.
   const loginRes = await app.request("/api/auth/login?returnTo=/%23devices");
   assert.equal(loginRes.status, 302);
-  const txCookie = (loginRes.headers.get("set-cookie") ?? "").split(";")[0];
-  assert.ok(txCookie.startsWith("hub_oidc_tx="));
+  const rawTxCookie = loginRes.headers.get("set-cookie") ?? "";
+  assert.match(
+    rawTxCookie,
+    /^__Host-hub_oidc_tx=[^;]+; Path=\/; .*HttpOnly; SameSite=Lax; Secure$/,
+  );
+  assert.doesNotMatch(rawTxCookie, /Domain=/i);
+  const txCookie = rawTxCookie.split(";")[0];
   assert.ok(lastAuthParams);
 
   const cbRes = await app.request(
@@ -740,8 +747,19 @@ oidc:
   assert.equal(cbRes.status, 302);
   assert.equal(cbRes.headers.get("location"), "/#devices");
   const setCookies = cbRes.headers.getSetCookie();
-  const sessionCookie = setCookies.find((item) => item.startsWith("hub_session="))?.split(";")[0];
-  assert.ok(sessionCookie);
+  assert.ok(
+    setCookies.some((item) =>
+      /^__Host-hub_oidc_tx=; Path=\/; Max-Age=0; HttpOnly; SameSite=Lax; Secure$/.test(item),
+    ),
+  );
+  const rawSessionCookie = setCookies.find((item) => item.startsWith("__Host-hub_session="));
+  assert.ok(rawSessionCookie);
+  assert.match(
+    rawSessionCookie,
+    /^__Host-hub_session=[^;]+; Path=\/; Max-Age=\d+; HttpOnly; SameSite=Lax; Secure$/,
+  );
+  assert.doesNotMatch(rawSessionCookie, /Domain=/i);
+  const sessionCookie = rawSessionCookie.split(";")[0];
 
   // Authenticated GET + mutation with matching Origin succeed for member role.
   const statusRes = await app.request("/api/status", { headers: { cookie: sessionCookie } });
@@ -973,7 +991,15 @@ oidc:
   const health = await app.request("/healthz");
   assert.equal(health.status, 200);
   assert.equal(health.headers.get("x-content-type-options"), "nosniff");
-  assert.equal(health.headers.get("x-frame-options"), "SAMEORIGIN");
+  assert.equal(health.headers.get("x-frame-options"), "DENY");
+  const csp = health.headers.get("content-security-policy") ?? "";
+  assert.match(csp, /default-src 'self'/);
+  assert.match(csp, /frame-ancestors 'none'/);
+  assert.match(csp, /object-src 'none'/);
+  assert.match(csp, /worker-src 'self' blob:/);
+  assert.match(csp, /media-src 'self' blob:/);
+  assert.match(csp, /script-src 'self'(?:;|$)/);
+  assert.doesNotMatch(csp, /script-src[^;]*'unsafe-inline'/);
 
   // Query validation rejects malformed limit / category.
   const headers = { authorization: "Bearer secret" };
@@ -1816,7 +1842,7 @@ database:
     webDir: "/nonexistent",
   });
 
-  const cookieHeader = { cookie: `hub_session=${session.token}` };
+  const cookieHeader = { cookie: `__Host-hub_session=${session.token}` };
   // Before 1h slide touch interval: no Set-Cookie refresh header.
   const firstStatus = await app.request("/api/status", { headers: cookieHeader });
   assert.equal(firstStatus.status, 200);
@@ -1828,7 +1854,9 @@ database:
   assert.equal(slidStatus.status, 200);
   assert.match(
     slidStatus.headers.get("set-cookie") ?? "",
-    new RegExp(`hub_session=${session.token};.*Max-Age=864000;.*HttpOnly; SameSite=Lax; Secure`),
+    new RegExp(
+      `__Host-hub_session=${session.token}; Path=/; Max-Age=864000; HttpOnly; SameSite=Lax; Secure`,
+    ),
   );
 
   // Advance another 2 hours: /api/auth/me also emits refreshed Set-Cookie.
@@ -1837,7 +1865,9 @@ database:
   assert.equal(slidMe.status, 200);
   assert.match(
     slidMe.headers.get("set-cookie") ?? "",
-    new RegExp(`hub_session=${session.token};.*Max-Age=864000;.*HttpOnly; SameSite=Lax; Secure`),
+    new RegExp(
+      `__Host-hub_session=${session.token}; Path=/; Max-Age=864000; HttpOnly; SameSite=Lax; Secure`,
+    ),
   );
 
   // Advance another 2 hours: GET /api/auth/sessions also emits refreshed Set-Cookie.
@@ -1846,7 +1876,9 @@ database:
   assert.equal(slidSessions.status, 200);
   assert.match(
     slidSessions.headers.get("set-cookie") ?? "",
-    new RegExp(`hub_session=${session.token};.*Max-Age=864000;.*HttpOnly; SameSite=Lax; Secure`),
+    new RegExp(
+      `__Host-hub_session=${session.token}; Path=/; Max-Age=864000; HttpOnly; SameSite=Lax; Secure`,
+    ),
   );
 
   // Deleting another session after sliding refreshes the current cookie; deleting current clears it.
@@ -1863,7 +1895,9 @@ database:
   assert.equal(delOther.status, 200);
   assert.match(
     delOther.headers.get("set-cookie") ?? "",
-    new RegExp(`hub_session=${session.token};.*Max-Age=864000;.*HttpOnly; SameSite=Lax; Secure`),
+    new RegExp(
+      `__Host-hub_session=${session.token}; Path=/; Max-Age=864000; HttpOnly; SameSite=Lax; Secure`,
+    ),
   );
 
   nowMs += 2 * 60 * 60_000;
@@ -1872,7 +1906,242 @@ database:
     headers: { ...cookieHeader, origin: "https://hub.example.com" },
   });
   assert.equal(delSelf.status, 200);
-  assert.match(delSelf.headers.get("set-cookie") ?? "", /^hub_session=;.*Max-Age=0;/);
+  assert.match(
+    delSelf.headers.get("set-cookie") ?? "",
+    /^__Host-hub_session=; Path=\/; Max-Age=0; HttpOnly; SameSite=Lax; Secure$/,
+  );
+});
+
+test("CSP includes exact SHA-256 hash of inline index.html script without unsafe-inline", async () => {
+  const publicDir = fileURLToPath(new URL("../../client/public", import.meta.url));
+  const indexHtml = fs.readFileSync(path.join(publicDir, "index.html"), "utf8");
+  const expectedHashes = collectInlineScriptHashes(indexHtml);
+  assert.equal(expectedHashes.length, 1);
+
+  const { request } = await setup({ webDir: publicDir });
+  const res = await request("/");
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("x-frame-options"), "DENY");
+  const csp = res.headers.get("content-security-policy") ?? "";
+  assert.ok(csp.includes(`script-src 'self' ${expectedHashes[0]}`), csp);
+  assert.doesNotMatch(csp, /script-src[^;]*'unsafe-inline'/);
+});
+
+test("uses non-prefixed cookies without Secure on HTTP OIDC origins", async (t) => {
+  const { db } = await openTestDb(t);
+  const authStore = new PostgresAuthStore(db);
+  let state = "";
+  const oidcClient: OidcClient = {
+    async buildAuthorizationUrl(params) {
+      state = params.state;
+      return `http://auth.local/authorize?state=${state}`;
+    },
+    async exchangeCode() {
+      return { sub: "http-user", name: "Local Dev", role: "member", groups: [] };
+    },
+  };
+  const { app } = await setup({
+    authStore,
+    oidcClient,
+    authYaml: `
+database:
+  url: postgres://hub:pw@postgres:5432/hub
+oidc:
+  issuer: http://auth.local
+  clientId: hub-client
+  clientSecret: hub-secret
+  publicUrl: http://localhost:8080
+`,
+  });
+
+  const loginRes = await app.request("/api/auth/login");
+  assert.equal(loginRes.status, 302);
+  const rawTxCookie = loginRes.headers.get("set-cookie") ?? "";
+  assert.match(rawTxCookie, /^hub_oidc_tx=[^;]+; Path=\/; .*HttpOnly; SameSite=Lax$/);
+  assert.doesNotMatch(rawTxCookie, /; Secure\b/);
+
+  const cbRes = await app.request(`/api/auth/callback?code=ok&state=${state}`, {
+    headers: { cookie: rawTxCookie.split(";")[0] },
+  });
+  assert.equal(cbRes.status, 302);
+  const rawSession = cbRes.headers.getSetCookie().find((item) => item.startsWith("hub_session="));
+  assert.ok(rawSession);
+  assert.doesNotMatch(rawSession, /; Secure\b/);
+
+  const statusRes = await app.request("/api/status", {
+    headers: { cookie: rawSession.split(";")[0] },
+  });
+  assert.equal(statusRes.status, 200);
+});
+
+test("binds mobile OIDC handoff codes with PKCE S256 while preserving legacy exchange", async (t) => {
+  const { db } = await openTestDb(t);
+  const authStore = new PostgresAuthStore(db);
+  let state = "";
+  const oidcClient: OidcClient = {
+    async buildAuthorizationUrl(params) {
+      state = params.state;
+      return `https://auth.example.com/authorize?state=${state}`;
+    },
+    async exchangeCode() {
+      return { sub: "pkce-user", name: "Mobile User", role: "member", groups: [] };
+    },
+  };
+  const { app } = await setup({
+    authStore,
+    oidcClient,
+    authYaml: `
+database:
+  url: postgres://hub:pw@postgres:5432/hub
+oidc:
+  issuer: https://auth.example.com
+  clientId: hub-client
+  clientSecret: hub-secret
+  publicUrl: https://hub.example.com
+`,
+  });
+
+  // Invalid or web-only codeChallenge is rejected at /login with 400.
+  assert.equal(
+    (await app.request("/api/auth/login?redirectUri=hub%3A%2F%2Fauth%2Fcallback&codeChallenge=bad"))
+      .status,
+    400,
+  );
+  const validChallenge = crypto.createHash("sha256").update("a".repeat(43)).digest("base64url");
+  assert.equal((await app.request(`/api/auth/login?codeChallenge=${validChallenge}`)).status, 400);
+
+  const startMobileLogin = async (codeChallenge?: string) => {
+    const query = new URLSearchParams({ redirectUri: "hub://auth/callback" });
+    if (codeChallenge) query.set("codeChallenge", codeChallenge);
+    const loginRes = await app.request(`/api/auth/login?${query}`);
+    assert.equal(loginRes.status, 302);
+    const txCookie = (loginRes.headers.get("set-cookie") ?? "").split(";")[0];
+    const cbRes = await app.request(`/api/auth/callback?code=ok&state=${state}`, {
+      headers: { cookie: txCookie },
+    });
+    assert.equal(cbRes.status, 302);
+    const handoffUrl = new URL(cbRes.headers.get("location") ?? "");
+    const code = handoffUrl.searchParams.get("code");
+    assert.ok(code);
+    return code;
+  };
+
+  // PKCE-bound handoff succeeds with matching verifier.
+  const verifier = crypto.randomBytes(32).toString("base64url");
+  const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
+  const codeOk = await startMobileLogin(challenge);
+  const okRes = await app.request("/api/auth/exchange", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code: codeOk, codeVerifier: verifier, deviceName: "New iPhone" }),
+  });
+  assert.equal(okRes.status, 200);
+  const exchanged = (await okRes.json()) as { token: string };
+  assert.ok(exchanged.token);
+
+  // PKCE-bound handoff rejects missing verifier with 401.
+  const codeMissing = await startMobileLogin(challenge);
+  const missingRes = await app.request("/api/auth/exchange", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code: codeMissing }),
+  });
+  assert.equal(missingRes.status, 401);
+
+  // PKCE-bound handoff rejects mismatched verifier with 401.
+  const codeWrong = await startMobileLogin(challenge);
+  const wrongRes = await app.request("/api/auth/exchange", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      code: codeWrong,
+      codeVerifier: crypto.randomBytes(32).toString("base64url"),
+    }),
+  });
+  assert.equal(wrongRes.status, 401);
+
+  // Legacy mobile handoff (no codeChallenge) still succeeds when no codeVerifier is sent.
+  const legacyCode = await startMobileLogin();
+  const legacyRes = await app.request("/api/auth/exchange", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code: legacyCode }),
+  });
+  assert.equal(legacyRes.status, 200);
+});
+
+test("enforces CSRF protection on unsafe methods when DEV_BYPASS_AUTH is enabled", async (t) => {
+  const { NODE_ENV, DEV_BYPASS_AUTH } = process.env;
+  t.after(() => {
+    for (const [name, value] of Object.entries({ NODE_ENV, DEV_BYPASS_AUTH })) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  process.env.NODE_ENV = "development";
+  process.env.DEV_BYPASS_AUTH = "true";
+
+  let toggled = 0;
+  const { app } = await setup({
+    plugins: {
+      lamp: {
+        routes(r) {
+          r.post("/toggle", (c) => {
+            toggled += 1;
+            return c.json({ toggled });
+          });
+        },
+      },
+    },
+  });
+
+  // Safe GET is allowed.
+  assert.equal((await app.request("/api/status")).status, 200);
+
+  // Cross-site Origin and missing Origin/Sec-Fetch-Site are blocked on unsafe methods.
+  assert.equal(
+    (
+      await app.request("http://127.0.0.1:8080/api/plugins/lamp/toggle", {
+        method: "POST",
+        headers: { origin: "https://evil.example.com" },
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (await app.request("http://127.0.0.1:8080/api/plugins/lamp/toggle", { method: "POST" })).status,
+    403,
+  );
+  assert.equal(
+    (
+      await app.request("http://127.0.0.1:8080/api/auth/logout", {
+        method: "POST",
+        headers: { origin: "https://evil.example.com" },
+      })
+    ).status,
+    403,
+  );
+
+  // Same-origin Origin or Sec-Fetch-Site: same-origin succeeds.
+  assert.equal(
+    (
+      await app.request("http://127.0.0.1:8080/api/plugins/lamp/toggle", {
+        method: "POST",
+        headers: { origin: "http://127.0.0.1:8080" },
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await app.request("http://127.0.0.1:8080/api/plugins/lamp/toggle", {
+        method: "POST",
+        headers: { "sec-fetch-site": "same-origin" },
+      })
+    ).status,
+    200,
+  );
+  assert.equal(toggled, 2);
 });
 
 test("enforces per-tool MCP permissions, filters get_recent_activity for non-admin tokens, and audits control calls", async () => {

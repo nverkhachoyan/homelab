@@ -3,7 +3,7 @@ import https from "node:https";
 import { text } from "node:stream/consumers";
 import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { errorMessage } from "../../server/sdk.js";
+import { errorMessage, getDeviceHttpsAgent } from "../../server/sdk.js";
 
 const TIMEOUT_MS = 15_000;
 
@@ -12,6 +12,7 @@ export interface FrigateClientOptions {
   username?: string;
   password?: string;
   certificateName?: string;
+  ca?: string | Buffer | Array<string | Buffer>;
   timeoutMs?: number;
 }
 
@@ -144,6 +145,7 @@ export class FrigateClient {
         clearTimeout(timer);
         resolve(response);
       };
+      const agent = this.options.ca ? undefined : getDeviceHttpsAgent();
       const request =
         url.protocol === "https:"
           ? https.request(
@@ -151,6 +153,11 @@ export class FrigateClient {
               {
                 ...options,
                 servername: this.options.certificateName,
+                ...(this.options.ca
+                  ? { ca: this.options.ca, agent: false }
+                  : agent
+                    ? { agent }
+                    : {}),
                 allowPartialTrustChain: true,
               },
               onResponse,

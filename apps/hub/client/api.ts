@@ -38,9 +38,13 @@ export interface ExchangeResponse {
 
 export const authApi = {
   getMe: () => request<AuthMeResponse>("GET", "/api/auth/me"),
-  exchange: (code: string, deviceName?: string) =>
+  exchange: (code: string, deviceName?: string, codeVerifier?: string) =>
     request<ExchangeResponse>("POST", "/api/auth/exchange", {
-      body: { code, deviceName: deviceName || undefined },
+      body: {
+        code,
+        deviceName: deviceName || undefined,
+        codeVerifier: codeVerifier || undefined,
+      },
       timeoutMs: EXCHANGE_TIMEOUT_MS,
     }),
   logout: () =>

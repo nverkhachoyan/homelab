@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -222,7 +223,7 @@ test("PostgresAuthStore handles OIDC upserts, token hashing, sliding sessions, r
   assert.equal(await store.revokeSessionById(session.sessionId, created.id), true);
   assert.equal(await store.validateSession(session.token, { kind: "cookie" }), null);
 
-  // Single-use mobile handoff code.
+  // Single-use mobile handoff code (legacy without PKCE).
   const code = await store.createHandoffCode({
     userId: created.id,
     deviceName: "Expo iOS",
@@ -232,6 +233,41 @@ test("PostgresAuthStore handles OIDC upserts, token hashing, sliding sessions, r
   assert.equal(firstConsume?.user.id, created.id);
   assert.equal(firstConsume?.deviceName, "Expo iOS");
   assert.equal(await store.consumeHandoffCode(code), null);
+
+  // Legacy handoff code rejects an unexpected codeVerifier (prevents downgrade).
+  const legacyCode = await store.createHandoffCode({ userId: created.id, ttlMs: 60_000 });
+  const unexpectedVerifier = crypto.randomBytes(32).toString("base64url");
+  assert.equal(await store.consumeHandoffCode(legacyCode, unexpectedVerifier), null);
+
+  // PKCE-bound handoff code requires a matching S256 codeVerifier.
+  const verifier = crypto.randomBytes(32).toString("base64url");
+  const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
+  const pkceCodeOk = await store.createHandoffCode({
+    userId: created.id,
+    deviceName: "PKCE iPhone",
+    codeChallenge: challenge,
+    ttlMs: 60_000,
+  });
+  const pkceConsume = await store.consumeHandoffCode(pkceCodeOk, verifier);
+  assert.equal(pkceConsume?.user.id, created.id);
+  assert.equal(pkceConsume?.deviceName, "PKCE iPhone");
+
+  const pkceCodeMissing = await store.createHandoffCode({
+    userId: created.id,
+    codeChallenge: challenge,
+    ttlMs: 60_000,
+  });
+  assert.equal(await store.consumeHandoffCode(pkceCodeMissing), null);
+
+  const pkceCodeWrong = await store.createHandoffCode({
+    userId: created.id,
+    codeChallenge: challenge,
+    ttlMs: 60_000,
+  });
+  assert.equal(
+    await store.consumeHandoffCode(pkceCodeWrong, crypto.randomBytes(32).toString("base64url")),
+    null,
+  );
 
   // Disabled users have sessions revoked and cannot validate sessions or handoff codes.
   const s2 = await store.createSession({ userId: created.id, kind: "bearer", ttlMs });

@@ -1,5 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import https from "node:https";
+import tls from "node:tls";
 import { errorMessage } from "./errors.js";
 import { createLogger } from "./logger.js";
 
@@ -65,9 +67,60 @@ export function checkPemCertificates(
   return evaluateCertificates(parsePemCertificates(pem), options);
 }
 
-/** Reads `NODE_EXTRA_CA_CERTS` once at startup and returns expiration alerts on demand. */
+/** Resolves the pinned device certificate bundle path from `HUB_DEVICE_CERTS_FILE` or legacy `NODE_EXTRA_CA_CERTS`. */
+export function resolveDeviceCertsFile(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const file = (env.HUB_DEVICE_CERTS_FILE ?? env.NODE_EXTRA_CA_CERTS)?.trim();
+  return file || undefined;
+}
+
+let cachedDeviceCerts: { file: string; ca: string[]; agent: https.Agent } | undefined;
+
+export function clearDeviceCaCache(): void {
+  cachedDeviceCerts?.agent.destroy();
+  cachedDeviceCerts = undefined;
+}
+
+function loadCachedDeviceCerts(
+  certFile: string | undefined = resolveDeviceCertsFile(),
+): { ca: string[]; agent: https.Agent } | undefined {
+  const file = certFile?.trim();
+  if (!file) return undefined;
+  if (cachedDeviceCerts?.file === file) return cachedDeviceCerts;
+
+  try {
+    const pem = fs.readFileSync(file, "utf8");
+    const blocks = pem.match(PEM_BLOCK) ?? [];
+    if (blocks.length === 0) {
+      throw new Error("no PEM certificates found");
+    }
+    const ca = [...tls.rootCertificates, ...blocks];
+    const agent = new https.Agent({ ca, allowPartialTrustChain: true });
+    cachedDeviceCerts?.agent.destroy();
+    cachedDeviceCerts = { file, ca, agent };
+    return cachedDeviceCerts;
+  } catch (err) {
+    log.warn(`could not read pinned TLS certificates (${file}): ${errorMessage(err)}`);
+    return undefined;
+  }
+}
+
+/** Loads pinned device CA certificates alongside default WebPKI roots for scoped LAN HTTPS clients. */
+export function loadDeviceCaBundle(
+  certFile: string | undefined = resolveDeviceCertsFile(),
+): string[] | undefined {
+  return loadCachedDeviceCerts(certFile)?.ca;
+}
+
+/** Returns a scoped HTTPS agent trusting pinned LAN device certificates without altering Node's global trust store. */
+export function getDeviceHttpsAgent(
+  certFile: string | undefined = resolveDeviceCertsFile(),
+): https.Agent | undefined {
+  return loadCachedDeviceCerts(certFile)?.agent;
+}
+
+/** Reads `HUB_DEVICE_CERTS_FILE` (or fallback `NODE_EXTRA_CA_CERTS`) once at startup and returns expiration alerts on demand. */
 export function createCertMonitor(
-  certFile: string | undefined = process.env.NODE_EXTRA_CA_CERTS,
+  certFile: string | undefined = resolveDeviceCertsFile(),
   options: { warnDays?: number; now?: () => number } = {},
 ): () => string[] {
   const file = certFile?.trim();

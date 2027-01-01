@@ -14,9 +14,28 @@ import type { AuthUser, UserRole } from "./types.js";
 const log = createLogger("auth");
 
 export const SESSION_COOKIE_NAME = "hub_session";
+export const HOST_SESSION_COOKIE_NAME = "__Host-hub_session";
+export const OIDC_TX_COOKIE_NAME = "hub_oidc_tx";
+export const HOST_OIDC_TX_COOKIE_NAME = "__Host-hub_oidc_tx";
 const ADMIN_SCOPES: readonly AuthScope[] = ["admin"];
 const MEMBER_SCOPES: readonly AuthScope[] = ["read", "control", "notify"];
 const BEARER_HEADER_RE = /^bearer\s+(.+)$/i;
+
+export function sessionCookieName(secure: boolean): string {
+  return secure ? HOST_SESSION_COOKIE_NAME : SESSION_COOKIE_NAME;
+}
+
+export function oidcTxCookieName(secure: boolean): string {
+  return secure ? HOST_OIDC_TX_COOKIE_NAME : OIDC_TX_COOKIE_NAME;
+}
+
+export function isDevBypassEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.NODE_ENV !== "production" && env.DEV_BYPASS_AUTH === "true";
+}
+
+export function serverBindHostname(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return isDevBypassEnabled(env) ? "127.0.0.1" : undefined;
+}
 
 export type AuthMethod = "token" | "cookie" | "bearer-session" | "cloudflare" | "dev";
 
@@ -47,7 +66,7 @@ export function maxSessionTtlMs(
 
 export function formatSessionCookie(value: string, maxAgeSeconds: number, secure: boolean): string {
   const parts = [
-    `${SESSION_COOKIE_NAME}=${value}`,
+    `${sessionCookieName(secure)}=${value}`,
     "Path=/",
     `Max-Age=${maxAgeSeconds}`,
     "HttpOnly",
@@ -164,6 +183,7 @@ export function createAuthenticator(
   const jwks = cloudflareAccess && createRemoteJWKSet(new URL(`${issuer}/cdn-cgi/access/certs`));
   const slidingTtlMs = sessionTtlMs(oidc);
   const maxAbsoluteTtlMs = maxSessionTtlMs(oidc);
+  const cookieName = sessionCookieName(isSecureOrigin(oidc));
 
   return async function authenticate(headers: Headers): Promise<AuthResult> {
     const authHeader = headers.get("authorization");
@@ -196,7 +216,7 @@ export function createAuthenticator(
 
     if (authStore) {
       const cookies = parseCookieHeader(headers.get("cookie"));
-      const cookieToken = cookies.get(SESSION_COOKIE_NAME);
+      const cookieToken = cookies.get(cookieName);
       if (cookieToken) {
         const session = await authStore.validateSession(cookieToken, {
           kind: "cookie",
@@ -237,7 +257,7 @@ export function createAuthenticator(
       }
     }
 
-    if (process.env.NODE_ENV !== "production" && process.env.DEV_BYPASS_AUTH === "true") {
+    if (isDevBypassEnabled()) {
       return {
         ok: true,
         email: "dev@localhost",

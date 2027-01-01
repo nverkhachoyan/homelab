@@ -1,9 +1,20 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
+import https from "node:https";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { test } from "node:test";
-import { checkPemCertificates, createCertMonitor, parsePemCertificates } from "./certs.js";
+import { type TestContext, test } from "node:test";
+import {
+  checkPemCertificates,
+  clearDeviceCaCache,
+  createCertMonitor,
+  parsePemCertificates,
+  resolveDeviceCertsFile,
+} from "./certs.js";
+import { getLocalJson } from "./local-https.js";
 
 // Self-signed ECDSA P-256 cert for CN=router.lan, valid until 2027-01-10T22:47:22Z.
 const ROUTER_CERT = `-----BEGIN CERTIFICATE-----
@@ -91,4 +102,150 @@ test("returns no alerts when NODE_EXTRA_CA_CERTS is unset and alerts when unread
   const emptyAlerts = createCertMonitor(emptyFile)();
   assert.equal(emptyAlerts.length, 1);
   assert.match(emptyAlerts[0], /no PEM certificates found/);
+});
+
+function setCertEnv(
+  t: TestContext,
+  values: { HUB_DEVICE_CERTS_FILE?: string; NODE_EXTRA_CA_CERTS?: string },
+) {
+  for (const name of ["HUB_DEVICE_CERTS_FILE", "NODE_EXTRA_CA_CERTS"] as const) {
+    const previous = process.env[name];
+    const assign = (value: string | undefined) => {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    };
+    assign(values[name]);
+    t.after(() => {
+      assign(previous);
+      clearDeviceCaCache();
+    });
+  }
+  clearDeviceCaCache();
+}
+
+function generateSelfSignedCaCert(dir: string, commonName: string) {
+  const keyPath = path.join(dir, `${commonName}.key`);
+  const certPath = path.join(dir, `${commonName}.pem`);
+  execFileSync("openssl", [
+    "req",
+    "-x509",
+    "-newkey",
+    "ec",
+    "-pkeyopt",
+    "ec_paramgen_curve:P-256",
+    "-nodes",
+    "-keyout",
+    keyPath,
+    "-out",
+    certPath,
+    "-days",
+    "7",
+    "-subj",
+    `/CN=${commonName}`,
+    "-addext",
+    "basicConstraints=critical,CA:TRUE",
+    "-addext",
+    `subjectAltName=DNS:${commonName}`,
+  ]);
+  return {
+    key: fs.readFileSync(keyPath, "utf8"),
+    cert: fs.readFileSync(certPath, "utf8"),
+    certPath,
+  };
+}
+
+test("resolves HUB_DEVICE_CERTS_FILE first and falls back to NODE_EXTRA_CA_CERTS only when unset", () => {
+  assert.equal(
+    resolveDeviceCertsFile({
+      HUB_DEVICE_CERTS_FILE: "/etc/hub/device-certs.pem",
+      NODE_EXTRA_CA_CERTS: "/etc/hub/legacy.pem",
+    }),
+    "/etc/hub/device-certs.pem",
+  );
+  assert.equal(
+    resolveDeviceCertsFile({
+      HUB_DEVICE_CERTS_FILE: "",
+      NODE_EXTRA_CA_CERTS: "/etc/hub/legacy.pem",
+    }),
+    undefined,
+  );
+  assert.equal(
+    resolveDeviceCertsFile({ NODE_EXTRA_CA_CERTS: "/etc/hub/legacy.pem" }),
+    "/etc/hub/legacy.pem",
+  );
+  assert.equal(resolveDeviceCertsFile({}), undefined);
+});
+
+test("createCertMonitor uses HUB_DEVICE_CERTS_FILE before NODE_EXTRA_CA_CERTS", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-certs-env-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const routerFile = path.join(dir, "router.pem");
+  const backupFile = path.join(dir, "backup.pem");
+  fs.writeFileSync(routerFile, ROUTER_CERT);
+  fs.writeFileSync(backupFile, BACKUP_CERT);
+
+  setCertEnv(t, { HUB_DEVICE_CERTS_FILE: routerFile, NODE_EXTRA_CA_CERTS: backupFile });
+  const check = createCertMonitor(undefined, { now: () => Date.parse("2027-02-01T00:00:00Z") });
+  assert.deepEqual(check(), ["TLS certificate for router.lan expired on 2027-01-10."]);
+});
+
+test("scopes HUB_DEVICE_CERTS_FILE CA trust to local-https without trusting it globally", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-scoped-ca-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const device = generateSelfSignedCaCert(dir, "device.lan");
+  const untrusted = generateSelfSignedCaCert(dir, "other.lan");
+  setCertEnv(t, { HUB_DEVICE_CERTS_FILE: device.certPath });
+
+  const server = https.createServer({ key: device.key, cert: device.cert }, (_req, res) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ ok: true }));
+  });
+  await once(server.listen(0, "127.0.0.1"), "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const { port } = server.address() as AddressInfo;
+  const url = new URL(`https://127.0.0.1:${port}/status`);
+
+  // Scoped local-https trusts the CA:TRUE cert in HUB_DEVICE_CERTS_FILE.
+  assert.deepEqual(await getLocalJson<{ ok: boolean }>(url, { certificateName: "device.lan" }), {
+    ok: true,
+  });
+
+  // Wrong servername is still rejected.
+  await assert.rejects(getLocalJson(url, { certificateName: "wrong.lan" }));
+
+  // Global https.get and global fetch do NOT trust HUB_DEVICE_CERTS_FILE.
+  await assert.rejects(
+    new Promise((resolve, reject) => {
+      const req = https.get(url, { servername: "device.lan" }, (res) => {
+        res.resume();
+        resolve(res.statusCode);
+      });
+      req.on("error", reject);
+    }),
+  );
+  await assert.rejects(fetch(url));
+
+  // Unpinned device certs are still rejected by local-https.
+  const untrustedServer = https.createServer(
+    { key: untrusted.key, cert: untrusted.cert },
+    (_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
+    },
+  );
+  await once(untrustedServer.listen(0, "127.0.0.1"), "listening");
+  t.after(() => {
+    untrustedServer.closeAllConnections();
+    untrustedServer.close();
+  });
+  const { port: untrustedPort } = untrustedServer.address() as AddressInfo;
+  await assert.rejects(
+    getLocalJson(new URL(`https://127.0.0.1:${untrustedPort}/status`), {
+      certificateName: "other.lan",
+    }),
+  );
 });

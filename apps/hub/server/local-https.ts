@@ -1,4 +1,5 @@
 import https from "node:https";
+import { getDeviceHttpsAgent } from "./certs.js";
 
 const TIMEOUT_MS = 8_000;
 const DEFAULT_MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
@@ -13,18 +14,19 @@ export interface LocalHttpsOptions {
   certificateName: string;
   headers?: Record<string, string>;
   maxBytes?: number;
-  ca?: string | Buffer;
+  ca?: string | Buffer | Array<string | Buffer>;
 }
 
 export function getLocalJson<T>(url: URL, options: LocalHttpsOptions): Promise<T> {
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
+  const agent = options.ca ? undefined : getDeviceHttpsAgent();
   return new Promise((resolve, reject) => {
     const request = https.get(
       url,
       {
         headers: { Accept: "application/json", ...options.headers },
         servername: options.certificateName,
-        ...(options.ca ? { ca: options.ca } : {}),
+        ...(options.ca ? { ca: options.ca, agent: false } : agent ? { agent } : {}),
         allowPartialTrustChain: true,
         signal: AbortSignal.timeout(TIMEOUT_MS),
       },

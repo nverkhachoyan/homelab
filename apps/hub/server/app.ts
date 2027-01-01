@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
@@ -58,6 +59,18 @@ const DEFAULT_SLOW_REQUEST_MS = 1_000;
 const DEFAULT_READY_TIMEOUT_MS = 2_000;
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const PROBE_PATHS = new Set(["/healthz", "/readyz"]);
+const INLINE_SCRIPT_RE = /<script(?![^>]*\bsrc\s*=)[^>]*>([\s\S]*?)<\/script>/gi;
+
+export function collectInlineScriptHashes(html: string): string[] {
+  const hashes: string[] = [];
+  for (const match of html.matchAll(INLINE_SCRIPT_RE)) {
+    const body = match[1];
+    if (!body) continue;
+    const digest = crypto.createHash("sha256").update(body, "utf8").digest("base64");
+    hashes.push(`'sha256-${digest}'`);
+  }
+  return hashes;
+}
 
 const notifySchema = z.object({
   message: z.string().trim().min(1),
@@ -212,10 +225,13 @@ function mountPlugins(
   }
 }
 
-function mountWebAssets(app: Hono<AppEnv>, webDir: string, oidcEnabled: boolean): void {
-  const indexFile = path.join(webDir, "index.html");
-  if (!fs.existsSync(indexFile)) return;
-  const indexHtml = fs.readFileSync(indexFile, "utf8");
+function mountWebAssets(
+  app: Hono<AppEnv>,
+  webDir: string,
+  oidcEnabled: boolean,
+  indexHtml: string | undefined,
+): void {
+  if (indexHtml === undefined) return;
   if (!oidcEnabled) app.use("/*", requireScope("read"));
   app.get("/", (c) => c.html(indexHtml));
   app.use("/*", serveStatic({ root: path.relative(process.cwd(), webDir) || "." }));
@@ -273,6 +289,9 @@ export function createApp({
   const startedAtMs = Date.now();
   const { title, links } = config;
   const oidcEnabled = Boolean(config.oidc && authStore);
+  const indexFile = path.join(webDir, "index.html");
+  const indexHtml = fs.existsSync(indexFile) ? fs.readFileSync(indexFile, "utf8") : undefined;
+  const inlineScriptHashes = indexHtml ? collectInlineScriptHashes(indexHtml) : [];
   const pluginIds = host.plugins.map(({ id }) => id);
   const perms =
     permissions ??
@@ -306,7 +325,28 @@ export function createApp({
       });
     }
   });
-  app.use("*", secureHeaders());
+  app.use(
+    "*",
+    secureHeaders({
+      xFrameOptions: "DENY",
+      contentSecurityPolicy: {
+        defaultSrc: ["'self'"],
+        baseUri: ["'self'"],
+        objectSrc: ["'none'"],
+        frameAncestors: ["'none'"],
+        frameSrc: ["'none'"],
+        formAction: ["'self'"],
+        scriptSrc: ["'self'", ...inlineScriptHashes],
+        styleSrc: ["'self'", "'unsafe-inline'"],
+        imgSrc: ["'self'", "data:", "blob:"],
+        mediaSrc: ["'self'", "blob:"],
+        connectSrc: ["'self'"],
+        workerSrc: ["'self'", "blob:"],
+        fontSrc: ["'self'", "data:"],
+        manifestSrc: ["'self'"],
+      },
+    }),
+  );
   app.use(
     "*",
     bodyLimit({
@@ -357,7 +397,7 @@ export function createApp({
       auth.method === "cloudflare" &&
       Boolean(c.req.header("origin") || c.req.header("sec-fetch-site"));
     if (
-      (auth.method === "cookie" || isBrowserCloudflare) &&
+      (auth.method === "cookie" || auth.method === "dev" || isBrowserCloudflare) &&
       !SAFE_METHODS.has(c.req.method) &&
       !checkCookieCsrf(c.req.raw, config.oidc)
     ) {
@@ -528,6 +568,6 @@ export function createApp({
   mountPlugins(app, { host, perms, isPostTo });
   app.all("/api/*", (c) => c.json({ error: "not found" }, 404));
 
-  mountWebAssets(app, webDir, oidcEnabled);
+  mountWebAssets(app, webDir, oidcEnabled, indexHtml);
   return app;
 }

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import { test } from "node:test";
 import {
+  base64ToBase64Url,
+  bytesToBase64Url,
   describeAuthError,
   normalizeHubUrl,
   parseAuthCallback,
@@ -55,4 +58,17 @@ test("a saved token is only used for the hub that issued it", () => {
 test("unknown sign-in errors still name their code", () => {
   assert.match(describeAuthError("account_disabled"), /disabled/);
   assert.equal(describeAuthError("odd"), "Sign-in failed (odd).");
+});
+
+test("PKCE base64url helpers match Node crypto SHA-256 S256 encoding", () => {
+  const bytes = new Uint8Array(crypto.randomBytes(32));
+  const verifier = bytesToBase64Url(bytes);
+  assert.equal(verifier, Buffer.from(bytes).toString("base64url"));
+  assert.equal(verifier.length, 43);
+  assert.match(verifier, /^[A-Za-z0-9_-]{43}$/);
+
+  const sha256Base64 = crypto.createHash("sha256").update(verifier).digest("base64");
+  const challenge = base64ToBase64Url(sha256Base64);
+  assert.equal(challenge, crypto.createHash("sha256").update(verifier).digest("base64url"));
+  assert.match(challenge, /^[A-Za-z0-9_-]{43}$/);
 });

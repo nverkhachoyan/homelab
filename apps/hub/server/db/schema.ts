@@ -70,6 +70,7 @@ export const authHandoffCodes = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     deviceName: text("device_name"),
+    codeChallenge: text("code_challenge"),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },

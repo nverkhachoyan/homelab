@@ -1,0 +1,1 @@
+ALTER TABLE "auth_handoff_codes" ADD COLUMN "code_challenge" text;
