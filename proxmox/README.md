@@ -10,9 +10,9 @@ loads the ignored `proxmox/.env` file automatically when you enter this
 directory. You can also export the variables in your shell directly; use the
 variable names in `proxmox/.env.example`.
 
-State is stored in S3:
+State is stored in S3 (`backend.tf` holds the configured bucket name):
 
-- bucket: `proxmox-opentofu-770565632827-us-west-1-an`
+- bucket: `<opentofu-state-bucket>`
 - key: `homelab-cluster/proxmox/terraform.tfstate`
 - region: `us-west-1`
 
@@ -20,7 +20,6 @@ State is stored in S3:
 
 - `backend.tf`, `providers.tf`, `versions.tf`: OpenTofu backend and provider setup
 - `variables.tf`: shared inputs
-- `ssh-keys.tf`: cloud-init SSH key shaping
 - `vm-resource.tf`: direct Proxmox VM resources for imported VMs
 - `hardware-mappings.tf`: cluster PCI resource mappings (the zeus iGPU for
   GVT-g virtual GPUs, the poseidon iGPU passed through whole to Frigate)
@@ -60,7 +59,7 @@ its lock file. A scoped IAM policy can look like this:
     {
       "Effect": "Allow",
       "Action": "s3:ListBucket",
-      "Resource": "arn:aws:s3:::proxmox-opentofu-770565632827-us-west-1-an",
+      "Resource": "arn:aws:s3:::<opentofu-state-bucket>",
       "Condition": {
         "StringLike": {
           "s3:prefix": "homelab-cluster/proxmox/*"
@@ -74,7 +73,7 @@ its lock file. A scoped IAM policy can look like this:
         "s3:PutObject",
         "s3:DeleteObject"
       ],
-      "Resource": "arn:aws:s3:::proxmox-opentofu-770565632827-us-west-1-an/homelab-cluster/proxmox/terraform.tfstate*"
+      "Resource": "arn:aws:s3:::<opentofu-state-bucket>/homelab-cluster/proxmox/terraform.tfstate*"
     }
   ]
 }
@@ -176,33 +175,22 @@ tofu apply -parallelism=1
 
 Managed/imported:
 
-- running k3s VM
-- running appliance VMs imported for Proxmox inventory and drift control
+- running k3s VM (`inventory-k3s.tf`) and its `igpu` PCI mapping / GVT-g virtual GPU (Jellyfin Quick Sync)
+- appliance VMs (`inventory-appliances.tf`): the Frigate VM on poseidon and its `igpu-poseidon` PCI mapping
 - general-purpose server VMs (`inventory-general.tf`, e.g. `akademos`)
-- the Frigate VM on poseidon and its `igpu-poseidon` PCI mapping
-- the `igpu` PCI mapping and the k3s VM's GVT-g virtual GPU (Jellyfin Quick Sync)
 
 Not managed: throwaway or experimental VMs (such as desktop distro test VMs),
-node storage definitions, and the cluster firewall.
+node storage definitions, and the cluster firewall (managed by Ansible via
+`firewall.yml`; see [`../ansible/README.md`](../ansible/README.md)).
 
 ## Roadmap
 
 1. Manage cloud-init snippets without committing secrets.
    - Non-secret scripts can be uploaded with
      `proxmox_virtual_environment_file` and `content_type = "snippets"`.
-   - GitHub runner registration tokens must not be committed as static snippets
-     because they end up in OpenTofu state. Generate them at boot, fetch them
-     from a secret manager, or keep the token-bearing snippet manual.
+   - Any snippet requiring secrets should generate them at boot, fetch them from
+     a secret manager, or remain managed outside OpenTofu state.
 
-2. Import low-risk cluster configuration.
-   - Storage can be modeled with `proxmox_storage_directory` and
+2. Import low-risk cluster storage configuration.
+   - Node storage can be modeled with `proxmox_storage_directory` and
      `proxmox_storage_lvmthin`, then imported by storage ID.
-   - The disabled cluster firewall options can be modeled and imported, but
-     should stay a separate plan.
-
-3. Leave installer media and guest state explicit.
-   - Windows and Netgate installer ISOs are not good first-class download
-     targets here because of licensing/source stability.
-   - Windows TPM/CD-ROM modeling should remain separate from the no-drift VM
-     import because this provider version only supports one `cdrom` block and
-     did not import the existing TPM state cleanly.

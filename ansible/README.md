@@ -1,9 +1,9 @@
 # Host Configuration (Ansible)
 
-OpenTofu in `proxmox/` manages what the Proxmox API exposes: VMs and
-storage. This directory manages the operating systems and services underneath
-and alongside it: Proxmox nodes (files under `/etc`, kernel command line
-options, host services), guest VMs like Frigate, and the Raspberry Pi.
+OpenTofu in `proxmox/` manages what the Proxmox API exposes: VMs and PCI
+hardware mappings. This directory manages the operating systems and services
+underneath and alongside it: Proxmox nodes (files under `/etc`, kernel command
+line options, host services), guest VMs like Frigate, and the Raspberry Pi.
 
 Settings here survive reboots and package upgrades on their own. Re-run the
 playbook after reinstalling a node or adding a new one, or to check for drift.
@@ -115,7 +115,7 @@ It also turns on three optional extras, each controlled by a variable in
 The APT hook re-applies the sensors patch and font link after upgrades too.
 
 To upgrade, bump `proxmorph_version` in `roles/proxmorph/defaults/main.yml`
-and run `ansible-playbook site.yml --tags proxmorph`. Other subcommands
+and run `uvx --from ansible-core ansible-playbook site.yml --tags proxmorph`. Other subcommands
 (`status`, `default-theme <key>`, `auto-theme enable`, `uninstall`) are run on a
 node with `/opt/proxmorph/install.sh`.
 
@@ -195,17 +195,19 @@ zeus over Tailscale and go to the other nodes from there.
 Before writing anything, the role compiles the rules in memory with Proxmox's
 code and stops on any line it can't read, since Proxmox would skip that line.
 
-The firewall is off by default (`proxmox_firewall_enable: 0`). To try it for
-about three minutes, give it a time two minutes ahead. Proxmox treats a time
-more than a minute old as off, so it ends by itself even if the nodes can't
-reach each other:
+`inventory.yml` sets `proxmox_firewall_enable: 1` under `proxmox_nodes`, so
+running `firewall.yml` enables the firewall (the role default is `0` as a
+safety fallback if that inventory variable is omitted).
+
+On a cluster where the firewall is currently off, you can test rules for about
+three minutes by passing a timestamp two minutes ahead. Proxmox treats a time
+more than a minute old as off, so it reverts automatically even if the nodes
+can't reach each other. Do not run this while the firewall is already enabled,
+as it will turn the firewall off after about three minutes:
 
 ```sh
 uvx --from ansible-core ansible-playbook firewall.yml -e proxmox_firewall_enable=$(($(date +%s) + 120))
 ```
-
-To keep it on, set `proxmox_firewall_enable: 1` under `proxmox_nodes` in
-`inventory.yml` and run the playbook. Without that, the next run turns it off.
 
 To turn it off on a node you can still reach: `systemctl stop pve-firewall`.
 
@@ -240,7 +242,7 @@ shuts zeus down at low battery.
   points `upsmon` at zeus. An `upssched` timer shuts each client down
   `nut_onbatt_shutdown_seconds` (default 300) after the UPS switches to battery,
   and cancels if power comes back. The clients finish shutting down well before
-  zeus, which hosts the gateway, reaches low battery.
+  zeus reaches low battery.
 
 Check: `upsc -c cyberpower` on zeus lists the logged-in clients, and
 `upsc cyberpower@192.168.1.11` on any node shows the UPS status (`OL` on mains
@@ -249,7 +251,7 @@ power, `OB` on battery).
 The nodes don't power back on by themselves when mains power returns, because
 the UPS never cut their power. Use AMT to power them on.
 
-## Frigate VM
+### `frigate` (Frigate VM)
 
 `frigate.yml` configures the `frigate` guest VM (camera recorder) and is
 separate from `site.yml`, which only covers the nodes:
@@ -305,7 +307,7 @@ the files are in `/opt/frigate/config/model_cache/facedet`, or nobody is ever
 recognized. The taught faces are in `clips/faces` on the recordings disk.
 
 Phones reach Frigate away from home over Tailscale. The machine is shared with
-family members' own Tailscale accounts, so `tailscale-ports.nft.j2` allows only
+family members' own Tailscale accounts, so `tailscale-ports.nft` allows only
 ports 8971 and 8555 on that interface; SSH works from the LAN only. Signing in
 is manual after a rebuild: run
 `sudo tailscale up --accept-dns=false --hostname=frigate` on the VM, disable key
@@ -317,13 +319,6 @@ remember it, so replacing it means reconnecting every phone.
 Frigate's web UI writes to `/opt/frigate/config/config.yml`, so the role only
 creates that file when it's missing. Later edits to `config.yml.j2` don't reach
 an existing install.
-
-## Adding a Role
-
-Create `roles/<name>/` with `tasks/main.yml` (plus `defaults/`, `templates/`,
-`handlers/` as needed) and list it in `site.yml`. Keep secrets out of the repo;
-read them from environment variables loaded by direnv, as the other tooling
-here does.
 
 ### `ble_bridge`
 
@@ -483,3 +478,11 @@ restic forget --group-by host --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --
 Check the list, then run it again without `--dry-run`. With versioning on, S3
 keeps the deleted files as old versions. To free the space, the bucket needs a
 lifecycle rule that expires noncurrent versions after the 30-day lock.
+
+## Adding a Role
+
+Create `roles/<name>/` with `tasks/main.yml` (plus `defaults/`, `files/`,
+`templates/`, `handlers/` as needed) and list it in `site.yml` (or give
+standalone roles their own playbook instead of `site.yml`). Keep secrets out of
+the repo; read them from environment variables loaded by direnv, as the other
+tooling here does.

@@ -8,6 +8,7 @@ Five-node Proxmox cluster (`zeus` `.11`, `poseidon` `.12`, `athena` `.13`, `hera
 
 - **`zeus` (`192.168.1.11`)**: `k3s-server-01` (`192.168.1.21`, 4 vCPU, 16 GB RAM, Intel GVT-g vGPU `i915-GVTg_V5_4` for Quick Sync) and NUT UPS server.
 - **`poseidon` (`192.168.1.12`)**: `frigate` NVR VM (`192.168.1.22`, whole-iGPU passthrough for OpenVINO detection, doorbell webhook + face recognition, accessible at `frigate.nverk.me` via Cloudflare Tunnel + Access Service Token with direct TCP/UDP `8555` port forward + `stun:8555` for remote WebRTC/two-way talk, and over Tailscale).
+- **`athena` (`192.168.1.13`)**: Proxmox Backup Server (PBS), offsite restic backup runner, and centralized kernel log server.
 - **`hera` (`192.168.1.14`)**: `akademos` general VM (`192.168.1.23`).
 - **`apollo` (`192.168.1.15`)**: no VMs.
 
@@ -53,7 +54,7 @@ Before moving a device, check whether it starts connections to something at home
 - Roll out for the first time one namespace at a time, checking each: `data`, `auth`, `media`, `automation`, `cloudflared`, then `traefik`.
 
 ### Platform (`kubernetes/platform/`)
-- **Cloudflared**: Wildcard tunnel `*.nverk.me` → `traefik.traefik.svc.cluster.local:80`.
+- **Cloudflared**: Wildcard tunnel `*.nverk.me` → `traefik.traefik.svc.cluster.local:80`, except `frigate.nverk.me`, which goes straight to the Frigate VM (`192.168.1.22:8971`).
 - **Traefik**: Ingress controller (rendered with Helm via `kubernetes/scripts/render-traefik.sh` because Kustomize's Helm plugin fails with Helm v4).
 - **MetalLB**: L2 pool `192.168.1.40–192.168.1.49` for Traefik LAN access (`192.168.1.40`).
 - **Intel GPU Plugin**: Exposes `gpu.intel.com/i915` to Jellyfin for Quick Sync transcoding.
@@ -75,11 +76,11 @@ Real-Debrid-only streaming pipeline—no local torrenting or NFS:
 - **Mosquitto**: Authenticated MQTT broker (`mosquitto:1883` in-cluster, `NodePort 31883` at `192.168.1.21:31883` for Frigate and the bridges). `frigate`, `hub`, `gate_bridge` and `ble_bridge` each have their own login, and topic ACLs limit them to the topics they use. A hub plugin that needs a new topic has to get it in the ACL in `mosquitto/deployment.yaml`.
 - **`homelab-hub`** (`apps/hub`): Node 24 + TypeScript + Hono API (`ghcr.io/nverkhachoyan/homelab-hub`, auto-built via `.github/workflows/build-hub.yml` and pinned by digest in `kubernetes/workloads/automation/hub/deployment.yaml`):
   - A small core loads plugins from `apps/hub/plugins/`. `kubernetes/workloads/automation/hub/hub.yaml` lists the enabled plugins and their settings; secrets come from `automation-secrets`. See `apps/hub/README.md`.
-  - The dashboard is a universal Expo app (`apps/hub/client`, with each plugin's cards in `ui.tsx`). The image build exports it with `expo export --platform web` to `dist/web`, which Hono serves; the runtime image holds only the server's own dependencies. It replaced the former Vite dashboard.
+  - The dashboard is a universal Expo app (`apps/hub/client`, with each plugin's cards in `ui.tsx`). The image build exports it with `expo export --platform web` to `dist/web`, which Hono serves; the runtime image holds only the server's own dependencies.
   - iOS and Android builds of the same app come from EAS (`apps/hub/client/eas.json`: `development`, `preview`, `production`). For TestFlight, run `pnpm dlx eas-cli build --profile production --platform ios --auto-submit` in `apps/hub/client`.
-  - Devices register Expo push tokens at `/api/devices/push-token`, kept in Postgres (`device_push_tokens`, migration 3) and removed with their session or user. Through `exp.host`, new alerts go to admins, and doorbell and person events to users who may view `frigate`. The gate lock only writes to the activity list. Everyone turns off what they do not want in the app.
+  - Devices register Expo push tokens at `/api/devices/push-token`, kept in Postgres (`device_push_tokens`) and removed with their session or user. Through `exp.host`, new alerts go to admins, and doorbell and person events to users who may view `frigate`. The gate lock only writes to the activity list. Everyone turns off what they do not want in the app.
   - Passes WebRTC offers on to Frigate's go2rtc at `/api/plugins/frigate/cameras/<name>/webrtc` for users who may view `frigate`, and refuses offers that could send sound. Two-way talk goes through `…/<name>/talk`, for the same users. Both need the plugin's `url` setting.
-  - Serves `notify.nverk.me` (`/speak`, `/announce`, `/mcp`) and `hub.nverk.me` (dashboard, `/api/status`, `/api/plugins/<id>/…`).
+  - Both `hub.nverk.me` and `notify.nverk.me` route to `homelab-hub` (dashboard, `/api/status`, `/api/plugins/<id>/…`, `/speak`, `/announce`, `/mcp`).
   - Uses `alexa-remote2` with a persisted cookie (`alexa-auth` in Postgres `kv_store`) for Echo TTS/announcements.
   - Subscribes to `frigate/events` on Mosquitto to announce front doorbell rings on the Echo, and keeps the latest `frigate/+/+/snapshot` images in memory for the dashboard.
   - Controls the Honeywell thermostat over HomeKit and sends the attic diffuser a scent burst when heating or cooling starts. The cooldown starts only after the bridge confirms the burst.
@@ -126,7 +127,7 @@ Proxmox Backup Server runs on `athena` (`https://192.168.1.13:8007`) with a 110 
 | `tv.nverk.me`, `jellyfin.nverk.me` | Jellyfin | Shared externally; Quick Sync transcoding |
 | `requests.nverk.me`, `jellyseerr.nverk.me` | Jellyseerr | Media requests |
 | `radarr.nverk.me`, `sonarr.nverk.me`, `prowlarr.nverk.me` | `*arr` stack | Media management |
-| `notify.nverk.me`, `hub.nverk.me` | `homelab-hub` | Pocket ID OIDC passkey login + Postgres sliding sessions (`HttpOnly` cookie for web, `Bearer` session via `/api/auth/exchange` for the Expo mobile app), plus scoped Bearer token (`NOTIFY_API_TOKEN`: `notify`, `mcp`, `read`), except `/healthz` |
+| `notify.nverk.me`, `hub.nverk.me` | `homelab-hub` | Pocket ID OIDC passkey login + Postgres sliding sessions (`HttpOnly` cookie for web, `Bearer` session via `/api/auth/exchange` for the Expo mobile app), plus scoped Bearer token (`NOTIFY_API_TOKEN`: `notify`, `mcp`, `read`), except `/healthz`, `/readyz`, sign-in routes under `/api/auth/`, and the sign-in page |
 | `auth.nverk.me` | `pocket-id` | Passkey-only, invite-only OIDC identity provider backed by PostgreSQL |
 | `frigate.nverk.me` | Frigate VM (`192.168.1.22:8971`) | Cloudflare Tunnel + Access Service Token (`Service Auth`) for Fregata iOS app; TCP/UDP `8555` forwarded on Dream Router 7 for remote WebRTC + two-way doorbell talk |
 | `192.168.1.21:31883` (LAN) | Mosquitto | MQTT for Frigate and the Bluetooth bridges |
