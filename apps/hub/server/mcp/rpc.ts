@@ -75,7 +75,7 @@ function readHubVersion(): string {
       };
       if (pkg.version) return pkg.version;
     } catch {
-      // Try next relative location (dist/ vs src/).
+      // Try the next location: compiled code is one folder deeper (dist/server/mcp/) than source.
     }
   }
   return "0.0.0";

@@ -68,7 +68,9 @@ function normalizeIp(raw: string | undefined): string | undefined {
   return undefined;
 }
 
-function createTrustedProxyMatcher(cidrs: readonly string[]): ((ip: string) => boolean) | null {
+export function createTrustedProxyMatcher(
+  cidrs: readonly string[],
+): ((ip: string) => boolean) | null {
   if (!cidrs.length) return null;
   const blockList = new net.BlockList();
   for (const cidr of cidrs) {
@@ -111,7 +113,7 @@ function extractForwardedIp(
   return lastTrusted;
 }
 
-function resolveClientIp(
+export function resolveClientIp(
   c: Context,
   trustProxy: TrustProxyMode,
   isTrustedProxy: ((ip: string) => boolean) | null,
@@ -124,6 +126,8 @@ function resolveClientIp(
     return peerIp ?? "local";
   }
 
+  // When trustedProxyCidrs is configured on a real Node socket, only trust
+  // forwarding headers if the direct TCP peer is itself a trusted proxy.
   if (isTrustedProxy && incoming !== undefined && (!peerIp || !isTrustedProxy(peerIp))) {
     return peerIp ?? "local";
   }

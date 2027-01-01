@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildDefaultPermissions, PermissionManager } from "./permissions.js";
+import { PermissionManager } from "./permissions.js";
 
 const links = [
   { label: "Jellyfin", url: "https://tv.example.com" },
@@ -20,7 +20,7 @@ const plugins = [
 ];
 
 test("builds empty least-privilege defaults for the built-in Default role", () => {
-  const defaults = buildDefaultPermissions(plugins, links);
+  const defaults = new PermissionManager(plugins, links).getMemberPermissions();
   for (const id of plugins) {
     assert.equal(defaults.plugins[id], "none", id);
   }

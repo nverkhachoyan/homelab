@@ -13,7 +13,7 @@ import {
 import type { PluginHost } from "../plugin-host.js";
 import type { PluginSettingsManager } from "../plugin-settings.js";
 import type { HubAlert, PhoneAlert } from "../types.js";
-import { type AppEnv, getPrincipal, getRequiredUser, requireUser } from "./context.js";
+import { type AppEnv, getPrincipal, getRequiredUser } from "./context.js";
 import { visibleAlerts } from "./status.js";
 
 const dismissSchema = z.object({ id: z.string().min(1) });
@@ -59,7 +59,7 @@ export function createAlertsRoutes({
     ...(perms.isAdmin(principal) ? PROBLEM_ALERTS : []),
   ];
 
-  app.post("/alerts/dismiss", requireUser(DISMISS_USER_ERROR), async (c) => {
+  app.post("/alerts/dismiss", async (c) => {
     const user = getRequiredUser(c, DISMISS_USER_ERROR);
     const { id } = await readBody(c, dismissSchema);
     // One that is already resolved needs no dismissing.
@@ -74,12 +74,12 @@ export function createAlertsRoutes({
     return c.json({ ok: true });
   });
 
-  app.get("/alert-settings", requireUser(SETTINGS_USER_ERROR), (c) => {
+  app.get("/alert-settings", (c) => {
     const user = getRequiredUser(c, SETTINGS_USER_ERROR);
     return c.json(phoneAlerts.getSettings(user.id, offeredAlerts(getPrincipal(c))));
   });
 
-  app.patch("/alert-settings", requireUser(SETTINGS_USER_ERROR), async (c) => {
+  app.patch("/alert-settings", async (c) => {
     const user = getRequiredUser(c, SETTINGS_USER_ERROR);
     const choices = await readBody(c, alertChoicesSchema);
     const offered = offeredAlerts(getPrincipal(c));

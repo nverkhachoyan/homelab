@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
-import { collectHubAlerts, createApp } from "./app.js";
+import { createApp } from "./app.js";
 import { parseConfig } from "./config.js";
 import { PostgresAuthStore } from "./db/auth-store.js";
 import { openTestDb } from "./db/test-db.js";
@@ -10,6 +10,7 @@ import { Notifier } from "./notifier.js";
 import { PermissionManager } from "./permissions.js";
 import { PluginHost } from "./plugin-host.js";
 import { DEFAULT_PLUGIN_SETTINGS, PluginSettingsManager } from "./plugin-settings.js";
+import { collectHubAlerts } from "./routes/status.js";
 import { createMemoryStore } from "./store.js";
 import type { AdminOverviewResponse, HubStatus } from "./types.js";
 

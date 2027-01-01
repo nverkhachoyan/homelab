@@ -84,6 +84,7 @@ test("registration rejects malformed devices", async (t) => {
     assert.equal((await send("POST", bearer, body)).status, 400, JSON.stringify(body));
   }
   assert.equal((await send("DELETE", bearer, {})).status, 400);
+  assert.equal((await send("DELETE", bearer, { token: TOKEN }, "?token=")).status, 400);
   assert.deepEqual(await owners(), []);
 });
 

@@ -45,7 +45,6 @@ export interface ActivityListOptions {
  */
 const UNMUTABLE_ACTIVITY_SOURCES: ReadonlySet<string> = new Set(["gate-lock"]);
 
-/** Records an activity entry unless the source has activity muted. Gate-lock events are never muted. */
 export function recordActivityIfEnabled(
   activity: Pick<ActivityLog, "record">,
   pluginSettings: { get(pluginId: string): { muteActivity: boolean } },
@@ -109,7 +108,6 @@ export class ActivityLog {
     this.now = options.now ?? Date.now;
   }
 
-  /** Preloads the latest entries from Postgres into the in-memory cache. */
   async load(): Promise<void> {
     if (!this.db) return;
     const rows = await this.db

@@ -52,21 +52,8 @@ export async function migrateKvHubState(db: HubDb): Promise<KvStateMigrationSumm
     .from(kvStore)
     .where(inArray(kvStore.key, [...NORMALIZED_KV_KEYS]));
 
-  if (existing.length === 0) {
-    return {
-      skipped: true,
-      pluginSettings: 0,
-      roles: 0,
-      userOverrides: 0,
-      alertPreferences: 0,
-      alertDismissals: 0,
-      skippedOrphanUsers: 0,
-    };
-  }
-
-  const byKey = new Map(existing.map((row) => [row.key, row.value]));
   const summary: KvStateMigrationSummary = {
-    skipped: false,
+    skipped: existing.length === 0,
     pluginSettings: 0,
     roles: 0,
     userOverrides: 0,
@@ -74,6 +61,9 @@ export async function migrateKvHubState(db: HubDb): Promise<KvStateMigrationSumm
     alertDismissals: 0,
     skippedOrphanUsers: 0,
   };
+  if (summary.skipped) return summary;
+
+  const byKey = new Map(existing.map((row) => [row.key, row.value]));
 
   await db.transaction(async (tx) => {
     const validUserIds = new Set(

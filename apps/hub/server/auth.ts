@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import type { Context } from "hono";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import {
   type AuthScope,
@@ -64,9 +65,14 @@ export function maxSessionTtlMs(
   return Math.max(sliding, configured);
 }
 
-export function formatSessionCookie(value: string, maxAgeSeconds: number, secure: boolean): string {
+export function formatCookie(
+  name: string,
+  value: string,
+  maxAgeSeconds: number,
+  secure: boolean,
+): string {
   const parts = [
-    `${sessionCookieName(secure)}=${value}`,
+    `${name}=${value}`,
     "Path=/",
     `Max-Age=${maxAgeSeconds}`,
     "HttpOnly",
@@ -74,6 +80,17 @@ export function formatSessionCookie(value: string, maxAgeSeconds: number, secure
   ];
   if (secure) parts.push("Secure");
   return parts.join("; ");
+}
+
+export function formatSessionCookie(value: string, maxAgeSeconds: number, secure: boolean): string {
+  return formatCookie(sessionCookieName(secure), value, maxAgeSeconds, secure);
+}
+
+/** Sends the session cookie again after `authenticate` extended the session. */
+export function applyRefreshedCookie(c: Context, auth: AuthResult, secure: boolean): void {
+  if (!auth.ok || !auth.refreshedCookie) return;
+  const { token, maxAgeSeconds } = auth.refreshedCookie;
+  c.header("Set-Cookie", formatSessionCookie(token, maxAgeSeconds, secure), { append: true });
 }
 
 export function isSecureOrigin(oidc?: Pick<OidcConfig, "publicUrl">): boolean {

@@ -3,7 +3,7 @@ import { serve } from "@hono/node-server";
 import { sql } from "drizzle-orm";
 import { ActivityLog, notificationToActivity, recordActivityIfEnabled } from "./activity.js";
 import { AlertDismissals } from "./alert-dismissals.js";
-import { collectHubAlerts, createApp } from "./app.js";
+import { createApp } from "./app.js";
 import { serverBindHostname } from "./auth.js";
 import { createCertMonitor, resolveDeviceCertsFile } from "./certs.js";
 import { loadConfig } from "./config.js";
@@ -27,6 +27,7 @@ import { PluginHost } from "./plugin-host.js";
 import { PluginSettingsManager } from "./plugin-settings.js";
 import { syncPocketId } from "./pocket-id.js";
 import { AlertWatcher } from "./push.js";
+import { collectHubAlerts } from "./routes/status.js";
 import { createShutdownHandler } from "./shutdown.js";
 import type { Store } from "./store.js";
 
