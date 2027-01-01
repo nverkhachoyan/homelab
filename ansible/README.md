@@ -288,7 +288,7 @@ here does.
 
 Runs the attic diffuser's Bluetooth to MQTT bridge (`apps/hub/plugins/vangogh-diffuser/bridge`)
 as a systemd service. It has its own playbook, so `site.yml` doesn't start it.
-Needs `pnpm` locally and `MQTT_HUB_PASSWORD` from `ansible/.env`.
+Needs `pnpm` locally and `MQTT_BLE_BRIDGE_PASSWORD` from `ansible/.env`.
 
 Check that the node can hear the diffuser before moving the bridge there:
 
@@ -337,8 +337,8 @@ rm -r /tmp/matter-restore
 ### `gate_lock_bridge` (matter-pi)
 
 Run by `gate_lock.yml`. Runs the gate lock's Bluetooth bridge (`apps/hub/plugins/gate-lock/bridge`)
-on the Raspberry Pi. It needs `MQTT_HUB_PASSWORD`, `GATE_LOCK_SECRET`, `GATE_LOCK_KEY` and
-`GATE_RELAY_KEY` in `ansible/.env`, and reaches the lock through an ESP32 (`apps/hub/plugins/gate-lock/relay`).
+on the Raspberry Pi. It needs `MQTT_GATE_BRIDGE_PASSWORD`, `GATE_LOCK_SECRET`, `GATE_LOCK_KEY`
+and `GATE_RELAY_KEY` in `ansible/.env`, and reaches the lock through an ESP32 (`apps/hub/plugins/gate-lock/relay`).
 To see whether it does:
 
 ```sh

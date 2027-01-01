@@ -13,7 +13,7 @@ export const config = {
   diffuserMac: required("DIFFUSER_MAC").toUpperCase(),
   bridgeHost: os.hostname(),
   mqttUrl: required("MQTT_URL"),
-  mqttUsername: env.MQTT_USERNAME ?? "hub",
+  mqttUsername: env.MQTT_USERNAME ?? "ble_bridge",
   mqttPassword: env.MQTT_PASSWORD ?? "",
   stateTopic: env.DIFFUSER_STATE_TOPIC ?? "diffuser/vangogh/state",
   commandTopic: env.DIFFUSER_CMD_TOPIC ?? "diffuser/vangogh/cmd",

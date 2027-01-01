@@ -12,9 +12,10 @@ import type {
 import { createMemoryStore, HttpError } from "../../server/sdk.js";
 import type { CommandHistory } from "./gate-lock.js";
 import plugin, { settingsSchema } from "./server.js";
-import type { SignedCommand } from "./signing.js";
+import { type SignedCommand, signResult, signState } from "./signing.js";
 import type { CommandResult, LockState, LockStatus } from "./types.js";
 
+const SECRET = "s".repeat(32);
 const ADMIN = { id: "1", name: "Ada", role: "admin" };
 const MEMBER = { id: "2", name: "Max", role: "member" };
 
@@ -36,12 +37,15 @@ async function setup({
   const sent: SignedCommand[] = [];
   const pushed: MobilePushRequest[] = [];
   const activity: ActivityInput[] = [];
-  const receive = (topic: string, payload: string) =>
-    handlers.get(topic)?.({ topic, payload: Buffer.from(payload), retained: false });
+  const warnings: string[] = [];
+  const receive = (topic: string, payload: string, retained = false) =>
+    handlers.get(topic)?.({ topic, payload: Buffer.from(payload), retained });
+  const reply = (result: CommandResult) =>
+    receive("gate-lock/result", JSON.stringify({ ...result, sig: signResult(SECRET, result) }));
 
   const parts = await plugin.setup({
-    settings: settingsSchema.parse({ secret: "s".repeat(32) }),
-    log: { info() {}, warn() {}, error() {} },
+    settings: settingsSchema.parse({ secret: SECRET }),
+    log: { info() {}, warn: (message: string) => void warnings.push(message), error() {} },
     events: { emit() {} },
     store: () => store,
     recordActivity: (entry: ActivityInput) => void activity.push(entry),
@@ -53,9 +57,7 @@ async function setup({
         const command = payload as SignedCommand;
         sent.push(command);
         if (!answer) return;
-        queueMicrotask(() =>
-          receive("gate-lock/result", JSON.stringify({ id: command.id, ...answer })),
-        );
+        queueMicrotask(() => reply({ id: command.id, ...answer }));
       },
     },
   } as unknown as PluginContext<z.output<typeof settingsSchema>>);
@@ -75,18 +77,21 @@ async function setup({
 
   const post = (path: string) => app.request(path, { method: "POST" });
   const getStatus = async () => (await (await app.request("/status")).json()) as LockStatus;
-  const read = (state: Partial<LockState>) =>
+  const read = (changes: Partial<LockState>, retained = false) => {
+    const state = {
+      reachable: true,
+      locked: true,
+      batteryPercent: 90,
+      checkedAt: new Date().toISOString(),
+      ...changes,
+    };
     receive(
       "gate-lock/state",
-      JSON.stringify({
-        reachable: true,
-        locked: true,
-        batteryPercent: 90,
-        checkedAt: new Date().toISOString(),
-        ...state,
-      }),
+      JSON.stringify({ ...state, sig: signState(SECRET, state) }),
+      retained,
     );
-  return { app, parts, post, receive, read, getStatus, sent, pushed, activity };
+  };
+  return { parts, post, receive, reply, read, getStatus, sent, pushed, activity, warnings };
 }
 
 test("a member unlocks, and the history says who it was, but no phone does", async () => {
@@ -139,13 +144,12 @@ test("nothing is sent while the bridge is offline", async () => {
 });
 
 test("shows the last valid state and quietly notes a low battery", async () => {
-  const { app, receive, parts } = await setup();
+  const { read, receive, parts, getStatus } = await setup();
   const state = { reachable: true, locked: true, batteryPercent: 20, checkedAt: "2026-12-28" };
-  receive("gate-lock/state", JSON.stringify(state));
+  read(state);
   receive("gate-lock/state", "nonsense");
   receive("gate-lock/state", JSON.stringify({ ...state, locked: "yes" }));
-  const status = (await (await app.request("/status")).json()) as LockStatus;
-  assert.deepEqual(status, {
+  assert.deepEqual(await getStatus(), {
     ...state,
     name: "Gate",
     bridgeOnline: true,
@@ -209,18 +213,18 @@ test("remembers who unlocked it last", async () => {
 });
 
 test("everyone sees that a command is running", async () => {
-  const { post, receive, sent, getStatus } = await setup({ answer: null });
+  const { post, reply, sent, getStatus } = await setup({ answer: null });
   const unlocking = post("/unlock");
   while (sent.length === 0) await new Promise((resolve) => setImmediate(resolve));
   assert.equal((await getStatus()).running, "unlock");
-  receive("gate-lock/result", JSON.stringify({ id: sent[0].id, ok: true }));
+  reply({ id: sent[0].id, ok: true });
   await unlocking;
   assert.equal((await getStatus()).running, null);
 });
 
 test("a restart in the middle of an unlock does not make the hub forget it", async () => {
   const store = createMemoryStore<CommandHistory>();
-  const { post, sent, receive } = await setup({ user: MEMBER, answer: null, store });
+  const { post, sent, reply } = await setup({ user: MEMBER, answer: null, store });
   const unlocking = post("/unlock");
   while (sent.length === 0) await new Promise((resolve) => setImmediate(resolve));
 
@@ -235,7 +239,71 @@ test("a restart in the middle of an unlock does not make the hub forget it", asy
   restarted.read({ locked: true, checkedAt: new Date(Date.now() + 60_000).toISOString() });
   assert.equal((await restarted.getStatus()).locked, true);
 
-  receive("gate-lock/result", JSON.stringify({ id: sent[0].id, ok: true }));
+  reply({ id: sent[0].id, ok: true });
   await unlocking;
   assert.deepEqual((await setup({ store })).activity, []);
+});
+
+test("a state that the bridge did not sign is ignored", async () => {
+  const { read, receive, getStatus, warnings } = await setup();
+  read({ locked: false });
+  const forged = {
+    reachable: true,
+    locked: true,
+    batteryPercent: 90,
+    checkedAt: new Date(Date.now() + 1_000).toISOString(),
+  };
+  const sig = signState(SECRET, { ...forged, locked: false });
+  for (const message of [
+    forged,
+    { ...forged, sig },
+    { ...forged, sig: "" },
+    { ...forged, sig: null },
+    { ...forged, sig: signState("x".repeat(32), forged) },
+  ]) {
+    receive("gate-lock/state", JSON.stringify(message));
+  }
+  assert.equal((await getStatus()).locked, false);
+  assert.equal(warnings.length, 5);
+});
+
+test("a signed state kept by the broker is accepted however old it is", async () => {
+  const { read, getStatus } = await setup();
+  const checkedAt = new Date(Date.now() - 10 * 60_000).toISOString();
+  read({ checkedAt }, true);
+  const status = await getStatus();
+  assert.deepEqual([status.locked, status.checkedAt], [true, checkedAt]);
+});
+
+test("an earlier reading that is sent again does not hide a newer one", async () => {
+  const { read, getStatus } = await setup();
+  const at = (secondsAgo: number) => new Date(Date.now() - secondsAgo * 1_000).toISOString();
+  read({ locked: false, checkedAt: at(5) });
+  read({ locked: true, checkedAt: at(60) });
+  assert.equal((await getStatus()).locked, false);
+  // A restarted bridge has not read the lock yet, which does not make old readings new.
+  read({ reachable: null, locked: null, batteryPercent: null, checkedAt: null });
+  read({ locked: true, checkedAt: at(60) });
+  assert.equal((await getStatus()).locked, null);
+});
+
+test("readings count again after the bridge's clock was ahead", async () => {
+  const { read, getStatus } = await setup();
+  read({ locked: true, checkedAt: new Date(Date.now() + 3_600_000).toISOString() });
+  read({ locked: false, checkedAt: new Date(Date.now() + 1_000).toISOString() });
+  assert.equal((await getStatus()).locked, false);
+});
+
+test("only the bridge's own answer to a command counts", async () => {
+  const { post, receive, reply, sent, getStatus, warnings } = await setup({ answer: null });
+  const locking = post("/lock");
+  while (sent.length === 0) await new Promise((resolve) => setImmediate(resolve));
+  const { id } = sent[0];
+  receive("gate-lock/result", JSON.stringify({ id, ok: true }));
+  const sig = signResult(SECRET, { id: "another", ok: true });
+  receive("gate-lock/result", JSON.stringify({ id, ok: true, sig }));
+  assert.equal(warnings.length, 2);
+  assert.equal((await getStatus()).running, "lock");
+  reply({ id, ok: false, error: "no" });
+  assert.equal((await locking).status, 502);
 });
