@@ -4,7 +4,8 @@ import { sql } from "drizzle-orm";
 import { ActivityLog, notificationToActivity, recordActivityIfEnabled } from "./activity.js";
 import { AlertDismissals } from "./alert-dismissals.js";
 import { collectHubAlerts, createApp } from "./app.js";
-import { createCertMonitor } from "./certs.js";
+import { serverBindHostname } from "./auth.js";
+import { createCertMonitor, resolveDeviceCertsFile } from "./certs.js";
 import { loadConfig } from "./config.js";
 import { PostgresAuthStore } from "./db/auth-store.js";
 import { createDbClient, withStartupLock } from "./db/client.js";
@@ -87,7 +88,7 @@ async function main() {
   await activity.load();
   await notifier.load();
   activity.seedFromNotifications(notifier.getLog());
-  const checkCerts = createCertMonitor();
+  const checkCerts = createCertMonitor(resolveDeviceCertsFile());
   const systemAlerts = () => checkCerts().map((message) => ({ plugin: "system", message }));
 
   const host: PluginHost = new PluginHost({
@@ -221,9 +222,16 @@ async function main() {
   expoPushSink.start();
   alertWatcher.start();
 
-  const server = serve({ fetch: app.fetch, port: config.port }, ({ port }) => {
-    log.info(`listening on :${port}`, { port });
-  });
+  const hostname = serverBindHostname();
+  const server = serve(
+    { fetch: app.fetch, port: config.port, ...(hostname ? { hostname } : {}) },
+    ({ port }) => {
+      log.info(`listening on ${hostname ?? ""}:${port}`, {
+        port,
+        ...(hostname ? { hostname } : {}),
+      });
+    },
+  );
 
   const shutdown = createShutdownHandler({
     server,

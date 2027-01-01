@@ -70,6 +70,7 @@ export interface ValidatedSession {
 export interface CreateHandoffInput {
   userId: string;
   deviceName?: string;
+  codeChallenge?: string;
   ttlMs: number;
 }
 
@@ -97,7 +98,7 @@ export interface AuthStore {
     options?: { disableMissing?: boolean; missingCreatedBefore?: Date },
   ): Promise<number>;
   createHandoffCode(input: CreateHandoffInput): Promise<string>;
-  consumeHandoffCode(code: string): Promise<ConsumedHandoff | null>;
+  consumeHandoffCode(code: string, codeVerifier?: string): Promise<ConsumedHandoff | null>;
   pruneExpired(): Promise<void>;
 }
 
@@ -478,13 +479,14 @@ export class PostgresAuthStore implements AuthStore {
       codeHash: hashSecretToken(code),
       userId: input.userId,
       deviceName: input.deviceName ?? null,
+      codeChallenge: input.codeChallenge ?? null,
       expiresAt,
       createdAt: nowDate,
     });
     return code;
   }
 
-  async consumeHandoffCode(code: string): Promise<ConsumedHandoff | null> {
+  async consumeHandoffCode(code: string, codeVerifier?: string): Promise<ConsumedHandoff | null> {
     if (!code) return null;
     const [consumed] = await this.db
       .delete(authHandoffCodes)
@@ -497,8 +499,21 @@ export class PostgresAuthStore implements AuthStore {
       .returning({
         userId: authHandoffCodes.userId,
         deviceName: authHandoffCodes.deviceName,
+        codeChallenge: authHandoffCodes.codeChallenge,
       });
     if (!consumed) return null;
+
+    if (consumed.codeChallenge) {
+      if (typeof codeVerifier !== "string" || !/^[A-Za-z0-9._~-]{43,128}$/.test(codeVerifier)) {
+        return null;
+      }
+      const computed = crypto.createHash("sha256").update(codeVerifier).digest("base64url");
+      const digestA = crypto.createHash("sha256").update(computed).digest();
+      const digestB = crypto.createHash("sha256").update(consumed.codeChallenge).digest();
+      if (!crypto.timingSafeEqual(digestA, digestB)) return null;
+    } else if (codeVerifier !== undefined) {
+      return null;
+    }
 
     const [user] = await this.db.select().from(users).where(eq(users.id, consumed.userId));
     if (!user || user.disabledAt) return null;

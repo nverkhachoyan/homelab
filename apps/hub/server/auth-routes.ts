@@ -8,9 +8,10 @@ import {
   checkCookieCsrf,
   formatSessionCookie,
   isSecureOrigin,
+  oidcTxCookieName,
   parseBearerToken,
   parseCookieHeader,
-  SESSION_COOKIE_NAME,
+  sessionCookieName,
   sessionTtlMs,
   timingSafeEqualString,
 } from "./auth.js";
@@ -23,13 +24,13 @@ import { createOidcClient, createPkcePair, type OidcClient } from "./oidc.js";
 import type { AuthMeResponse } from "./types.js";
 
 const log = createLogger("auth");
-const TX_COOKIE_NAME = "hub_oidc_tx";
 const TX_HKDF_INFO = "homelab-hub:oidc-tx-cookie:v1";
 const TX_TTL_SECONDS = 600;
 const HANDOFF_TTL_MS = 60_000;
 const DEFAULT_RATE_LIMIT = { max: 30, windowMs: 60_000 };
 const MAX_RATE_LIMIT_BUCKETS = 5_000;
 const MAX_REDIRECT_URI_LENGTH = 512;
+const PKCE_CHALLENGE_RE = /^[A-Za-z0-9_-]{43}$/;
 const EXPO_GO_SCHEMES = new Set(["exp", "exps"]);
 const ALLOWED_AUTH_ERRORS = new Set([
   "access_denied",
@@ -61,11 +62,13 @@ interface OidcTransaction {
   codeVerifier: string;
   returnTo: string;
   redirectUri?: string;
+  clientCodeChallenge?: string;
   exp: number;
 }
 
 const exchangeSchema = z.object({
   code: z.string().min(1),
+  codeVerifier: z.string().max(128).optional(),
   deviceName: z.string().trim().min(1).max(120).optional(),
 });
 
@@ -117,6 +120,9 @@ function verifyTransaction(
       typeof parsed.nonce !== "string" ||
       typeof parsed.codeVerifier !== "string" ||
       typeof parsed.returnTo !== "string" ||
+      (parsed.clientCodeChallenge !== undefined &&
+        (typeof parsed.clientCodeChallenge !== "string" ||
+          !PKCE_CHALLENGE_RE.test(parsed.clientCodeChallenge))) ||
       typeof parsed.exp !== "number" ||
       parsed.exp <= nowMs
     ) {
@@ -383,6 +389,8 @@ export function createAuthRoutes({
   const client = oidc ? (oidcClient ?? createOidcClient(oidc)) : undefined;
   const txKey = oidc ? deriveTxSigningKey(oidc.clientSecret) : undefined;
   const secure = isSecureOrigin(oidc);
+  const txCookieName = oidcTxCookieName(secure);
+  const sessCookieName = sessionCookieName(secure);
   const allowRequest = createRateLimiter(rateLimit, now);
   const isTrustedProxy = createTrustedProxyMatcher(trustedProxyCidrs);
 
@@ -437,6 +445,14 @@ export function createAuthRoutes({
     if (rawRedirectUri && !redirectUri) {
       return c.json({ error: "unsupported mobile redirectUri" }, 400);
     }
+    const rawCodeChallenge = c.req.query("codeChallenge");
+    let clientCodeChallenge: string | undefined;
+    if (rawCodeChallenge !== undefined && rawCodeChallenge !== "") {
+      if (!redirectUri || !PKCE_CHALLENGE_RE.test(rawCodeChallenge)) {
+        return c.json({ error: "invalid codeChallenge" }, 400);
+      }
+      clientCodeChallenge = rawCodeChallenge;
+    }
     const returnTo = sanitizeReturnTo(c.req.query("returnTo"));
     const state = crypto.randomBytes(24).toString("base64url");
     const nonce = crypto.randomBytes(24).toString("base64url");
@@ -448,6 +464,7 @@ export function createAuthRoutes({
       codeVerifier,
       returnTo,
       ...(redirectUri ? { redirectUri } : {}),
+      ...(clientCodeChallenge ? { clientCodeChallenge } : {}),
       exp: now() + TX_TTL_SECONDS * 1000,
     };
 
@@ -462,9 +479,9 @@ export function createAuthRoutes({
 
     c.header(
       "Set-Cookie",
-      formatCookie(TX_COOKIE_NAME, signTransaction(tx, txKey), {
+      formatCookie(txCookieName, signTransaction(tx, txKey), {
         maxAge: TX_TTL_SECONDS,
-        path: "/api/auth",
+        path: "/",
         secure,
       }),
     );
@@ -478,15 +495,15 @@ export function createAuthRoutes({
     const limited = checkRateLimit(c, "callback");
     if (limited) return limited;
 
-    const clearTx = formatCookie(TX_COOKIE_NAME, "", {
+    const clearTx = formatCookie(txCookieName, "", {
       maxAge: 0,
-      path: "/api/auth",
+      path: "/",
       secure,
     });
     c.header("Set-Cookie", clearTx, { append: true });
 
     const cookies = parseCookieHeader(c.req.header("cookie"));
-    const tx = verifyTransaction(cookies.get(TX_COOKIE_NAME), txKey, now());
+    const tx = verifyTransaction(cookies.get(txCookieName), txKey, now());
     const fail = (code: string) => redirectWithError(c, code, tx?.redirectUri);
 
     const oidcError = c.req.query("error");
@@ -523,6 +540,7 @@ export function createAuthRoutes({
         const handoffCode = await authStore.createHandoffCode({
           userId: user.id,
           deviceName,
+          codeChallenge: tx.clientCodeChallenge,
           ttlMs: HANDOFF_TTL_MS,
         });
         const target = new URL(tx.redirectUri);
@@ -538,15 +556,9 @@ export function createAuthRoutes({
         ttlMs,
       });
 
-      c.header(
-        "Set-Cookie",
-        formatCookie(SESSION_COOKIE_NAME, session.token, {
-          maxAge: Math.floor(ttlMs / 1000),
-          path: "/",
-          secure,
-        }),
-        { append: true },
-      );
+      c.header("Set-Cookie", formatSessionCookie(session.token, Math.floor(ttlMs / 1000), secure), {
+        append: true,
+      });
       return c.redirect(tx.returnTo, 302);
     } catch (err) {
       log.warn(`OIDC callback failed: ${errorMessage(err)}`);
@@ -562,7 +574,7 @@ export function createAuthRoutes({
     if (limited) return limited;
 
     const body = await readBody(c, exchangeSchema);
-    const consumed = await authStore.consumeHandoffCode(body.code);
+    const consumed = await authStore.consumeHandoffCode(body.code, body.codeVerifier);
     if (!consumed) {
       return c.json({ error: "invalid or expired handoff code" }, 401);
     }
@@ -586,13 +598,17 @@ export function createAuthRoutes({
 
   app.post("/logout", async (c) => {
     const auth = await authenticate(c.req.raw.headers);
-    if (auth.ok && auth.method === "cookie" && !checkCookieCsrf(c.req.raw, oidc)) {
+    if (
+      auth.ok &&
+      (auth.method === "cookie" || auth.method === "dev") &&
+      !checkCookieCsrf(c.req.raw, oidc)
+    ) {
       return c.json({ error: "csrf check failed" }, 403);
     }
 
     if (authStore) {
       const cookies = parseCookieHeader(c.req.header("cookie"));
-      const cookieToken = cookies.get(SESSION_COOKIE_NAME);
+      const cookieToken = cookies.get(sessCookieName);
       if (cookieToken) await authStore.revokeSessionByToken(cookieToken);
 
       const bearerToken = parseBearerToken(c.req.header("authorization"));
@@ -615,7 +631,7 @@ export function createAuthRoutes({
   app.delete("/sessions/:id", async (c) => {
     const auth = await authenticate(c.req.raw.headers);
     if (!auth.ok) return c.json({ error: "unauthorized" }, 401);
-    if (auth.method === "cookie" && !checkCookieCsrf(c.req.raw, oidc)) {
+    if ((auth.method === "cookie" || auth.method === "dev") && !checkCookieCsrf(c.req.raw, oidc)) {
       return c.json({ error: "csrf check failed" }, 403);
     }
     if (!authStore || !auth.user) return c.json({ error: "not found" }, 404);

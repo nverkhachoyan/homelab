@@ -50,6 +50,29 @@ export interface SavedToken {
   token: string;
 }
 
+const BASE64URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/** Encodes raw bytes as unpadded base64url (RFC 4648 §5) for PKCE verifiers. */
+export function bytesToBase64Url(bytes: Uint8Array): string {
+  let output = "";
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i];
+    const b1 = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    const b2 = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    const triplet = (b0 << 16) | (b1 << 8) | b2;
+    output += BASE64URL_ALPHABET[(triplet >> 18) & 0x3f];
+    output += BASE64URL_ALPHABET[(triplet >> 12) & 0x3f];
+    if (i + 1 < bytes.length) output += BASE64URL_ALPHABET[(triplet >> 6) & 0x3f];
+    if (i + 2 < bytes.length) output += BASE64URL_ALPHABET[triplet & 0x3f];
+  }
+  return output;
+}
+
+/** Converts standard Base64 (e.g. from expo-crypto SHA-256) to unpadded base64url. */
+export function base64ToBase64Url(base64: string): string {
+  return base64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
 /** A token is only ever sent to the hub that issued it. */
 export function tokenForHub(saved: string | null, hubUrl: string): string | null {
   if (!saved) return null;

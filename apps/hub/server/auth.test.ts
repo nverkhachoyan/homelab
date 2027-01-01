@@ -1,7 +1,19 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
-import { checkCookieCsrf, createAuthenticator, hasScope, SESSION_COOKIE_NAME } from "./auth.js";
+import {
+  checkCookieCsrf,
+  createAuthenticator,
+  formatSessionCookie,
+  HOST_OIDC_TX_COOKIE_NAME,
+  HOST_SESSION_COOKIE_NAME,
+  hasScope,
+  OIDC_TX_COOKIE_NAME,
+  oidcTxCookieName,
+  SESSION_COOKIE_NAME,
+  serverBindHostname,
+  sessionCookieName,
+} from "./auth.js";
 import { validateMobileRedirectUri } from "./auth-routes.js";
 import { PostgresAuthStore } from "./db/auth-store.js";
 import { openTestDb } from "./db/test-db.js";
@@ -476,4 +488,74 @@ test("validateMobileRedirectUri strictly validates app custom and Expo Go redire
       `expected rejection for ${JSON.stringify(uri)}`,
     );
   }
+});
+
+test("uses __Host- cookie prefix on HTTPS origins and plain names on HTTP origins", async (t) => {
+  setEnv(t);
+  assert.equal(sessionCookieName(true), HOST_SESSION_COOKIE_NAME);
+  assert.equal(sessionCookieName(false), SESSION_COOKIE_NAME);
+  assert.equal(oidcTxCookieName(true), HOST_OIDC_TX_COOKIE_NAME);
+  assert.equal(oidcTxCookieName(false), OIDC_TX_COOKIE_NAME);
+
+  const secureHeader = formatSessionCookie("tok", 3600, true);
+  assert.equal(
+    secureHeader,
+    "__Host-hub_session=tok; Path=/; Max-Age=3600; HttpOnly; SameSite=Lax; Secure",
+  );
+  assert.doesNotMatch(secureHeader, /Domain=/i);
+
+  const insecureHeader = formatSessionCookie("tok", 3600, false);
+  assert.equal(insecureHeader, "hub_session=tok; Path=/; Max-Age=3600; HttpOnly; SameSite=Lax");
+
+  const { db } = await openTestDb(t);
+  const store = new PostgresAuthStore(db);
+  const member = await store.upsertUserFromOidc({
+    sub: "sub-host-cookie",
+    name: "Member",
+    role: "member",
+  });
+  const session = await store.createSession({
+    userId: member.id,
+    kind: "cookie",
+    ttlMs: 3_600_000,
+  });
+
+  const httpsAuth = createAuthenticator(
+    {
+      apiToken,
+      oidc: {
+        issuer: "https://auth.example.com",
+        clientId: "hub",
+        clientSecret: "secret",
+        publicUrl: "https://hub.example.com",
+        adminGroup: "admin",
+        sessionTtlDays: 60,
+        mobileRedirectSchemes: ["hub"],
+      },
+    },
+    store,
+  );
+  // Plain hub_session cookie (e.g. tossed from a sibling subdomain) is ignored on HTTPS origins.
+  assert.deepEqual(
+    await httpsAuth(new Headers({ cookie: `${SESSION_COOKIE_NAME}=${session.token}` })),
+    { ok: false },
+  );
+  assert.equal(
+    (await httpsAuth(new Headers({ cookie: `${HOST_SESSION_COOKIE_NAME}=${session.token}` }))).ok,
+    true,
+  );
+});
+
+test("serverBindHostname binds to 127.0.0.1 only when DEV_BYPASS_AUTH is enabled outside production", () => {
+  assert.equal(serverBindHostname({ DEV_BYPASS_AUTH: "true" }), "127.0.0.1");
+  assert.equal(
+    serverBindHostname({ DEV_BYPASS_AUTH: "true", NODE_ENV: "development" }),
+    "127.0.0.1",
+  );
+  assert.equal(serverBindHostname({ DEV_BYPASS_AUTH: "true", NODE_ENV: "production" }), undefined);
+  assert.equal(
+    serverBindHostname({ DEV_BYPASS_AUTH: "false", NODE_ENV: "development" }),
+    undefined,
+  );
+  assert.equal(serverBindHostname({ NODE_ENV: "development" }), undefined);
 });

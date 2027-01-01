@@ -101,5 +101,5 @@ plugins:
     # Leave these out if Frigate has no sign-in, as on its internal port 5000.
     # username: hub
     # password: ${FRIGATE_PASSWORD}
-    # The name on a certificate pinned in NODE_EXTRA_CA_CERTS, if it differs from the url's host.
+    # The name on a certificate pinned in HUB_DEVICE_CERTS_FILE, if it differs from the url's host.
     # certificateName: frigate.lan
