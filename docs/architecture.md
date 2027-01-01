@@ -73,7 +73,7 @@ Real-Debrid-only streaming pipeline—no local torrenting or NFS:
 
 ### Automation (`namespace: automation`)
 - **Mosquitto**: Authenticated MQTT broker (`mosquitto:1883` in-cluster, `NodePort 31883` at `192.168.1.21:31883` for Frigate and the bridges). `frigate`, `hub`, `gate_bridge` and `ble_bridge` each have their own login, and topic ACLs limit them to the topics they use. A hub plugin that needs a new topic has to get it in the ACL in `mosquitto/deployment.yaml`.
-- **`homelab-hub`** (`apps/hub`): Node 24 + TypeScript + Hono API (`ghcr.io/nverkhachoyan/homelab-hub`, auto-built via `.github/workflows/build-hub.yml`):
+- **`homelab-hub`** (`apps/hub`): Node 24 + TypeScript + Hono API (`ghcr.io/nverkhachoyan/homelab-hub`, auto-built via `.github/workflows/build-hub.yml` and pinned by digest in `kubernetes/workloads/automation/hub/deployment.yaml`):
   - A small core loads plugins from `apps/hub/plugins/`. `kubernetes/workloads/automation/hub/hub.yaml` lists the enabled plugins and their settings; secrets come from `automation-secrets`. See `apps/hub/README.md`.
   - The dashboard is a universal Expo app (`apps/hub/client`, with each plugin's cards in `ui.tsx`). The image build exports it with `expo export --platform web` to `dist/web`, which Hono serves; the runtime image holds only the server's own dependencies. It replaced the former Vite dashboard.
   - iOS and Android builds of the same app come from EAS (`apps/hub/client/eas.json`: `development`, `preview`, `production`). For TestFlight, run `pnpm dlx eas-cli build --profile production --platform ios --auto-submit` in `apps/hub/client`.
@@ -125,7 +125,7 @@ Proxmox Backup Server runs on `athena` (`https://192.168.1.13:8007`) with a 110 
 | `tv.nverk.me`, `jellyfin.nverk.me` | Jellyfin | Shared externally; Quick Sync transcoding |
 | `requests.nverk.me`, `jellyseerr.nverk.me` | Jellyseerr | Media requests |
 | `radarr.nverk.me`, `sonarr.nverk.me`, `prowlarr.nverk.me` | `*arr` stack | Media management |
-| `notify.nverk.me`, `hub.nverk.me` | `homelab-hub` | Pocket ID OIDC passkey login + Postgres sliding sessions (`HttpOnly` cookie for web, `Bearer` session via `/api/auth/exchange` for the Expo mobile app), plus scoped Bearer token (`NOTIFY_API_TOKEN`: `notify`, `mcp`), except `/healthz` |
+| `notify.nverk.me`, `hub.nverk.me` | `homelab-hub` | Pocket ID OIDC passkey login + Postgres sliding sessions (`HttpOnly` cookie for web, `Bearer` session via `/api/auth/exchange` for the Expo mobile app), plus scoped Bearer token (`NOTIFY_API_TOKEN`: `notify`, `mcp`, `read`), except `/healthz` |
 | `auth.nverk.me` | `pocket-id` | Passkey-only, invite-only OIDC identity provider backed by PostgreSQL |
 | `frigate.nverk.me` | Frigate VM (`192.168.1.22:8971`) | Cloudflare Tunnel + Access Service Token (`Service Auth`) for Fregata iOS app; TCP/UDP `8555` forwarded on Dream Router 7 for remote WebRTC + two-way doorbell talk |
 | `192.168.1.21:31883` (LAN) | Mosquitto | MQTT for Frigate and the Bluetooth bridges |
