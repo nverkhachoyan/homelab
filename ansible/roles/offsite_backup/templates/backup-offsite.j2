@@ -1,0 +1,89 @@
+#!/bin/bash
+# {{ ansible_managed }}
+# Uploads the backup server's datastore and the Postgres dumps, encrypted, to S3.
+# "backup-offsite --postgres-only" fetches the dumps without uploading anything.
+set -Eeuo pipefail
+umask 077
+
+datastore={{ offsite_backup_datastore }}
+postgres={{ offsite_backup_postgres }}
+
+# Root's mail goes to Proxmox's notification system.
+notify() {
+  printf 'To: root\nSubject: %s\n\n%s\n' "$1" "$2" | /usr/sbin/sendmail -t || true
+}
+
+fail() {
+  local status=$1 line=$2
+  trap - ERR
+  notify "Offsite backup failed on $(hostname)" \
+    "backup-offsite stopped at line $line with exit code $status. See: journalctl -u offsite-backup"
+  exit "$status"
+}
+trap 'fail $? $LINENO' ERR
+
+# Runs a command in the VM and prints its output.
+guest() {
+  ssh -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes \
+    -o HostKeyAlias={{ offsite_backup_postgres_node }} \
+    -o UserKnownHostsFile=/etc/pve/nodes/{{ offsite_backup_postgres_node }}/ssh_known_hosts \
+    root@{{ hostvars[offsite_backup_postgres_node].ansible_host }} \
+    "qm guest exec {{ offsite_backup_postgres_vm }} --timeout 300 -- /bin/sh -c $(printf %q "$1")" </dev/null |
+    python3 -c '
+import json, sys
+result = json.load(sys.stdin)
+sys.stdout.write(result.get("out-data", ""))
+sys.exit(result.get("exitcode", 1))'
+}
+
+# Errors are checked one by one: bash ignores "set -e" in a function whose
+# result is tested.
+fetch_dumps() {
+  local dumps sum name
+  dumps=$(guest 'cd {{ offsite_backup_postgres_source }} && sha256sum pg_dumpall-2*.sql.gz') || return 1
+  while read -r sum name; do
+    [[ $name =~ ^pg_dumpall-[0-9-]+\.sql\.gz$ ]] || return 1
+    if [ -f "$postgres/$name" ] && sha256sum --check --status <<<"$sum  $postgres/$name"; then
+      continue
+    fi
+    guest "cd {{ offsite_backup_postgres_source }} && base64 -w0 $name" | base64 -d > "$postgres/$name.tmp" || return 1
+    sha256sum --check --status <<<"$sum  $postgres/$name.tmp" || return 1
+    mv "$postgres/$name.tmp" "$postgres/$name" || return 1
+    echo "Fetched $name"
+  done <<<"$dumps"
+  find "$postgres" -name 'pg_dumpall-*.sql.gz' -mtime +{{ offsite_backup_postgres_keep_days }} -delete
+}
+
+exec 9>/run/backup-offsite.lock
+flock -n 9 || {
+  echo "Another run is in progress"
+  exit 0
+}
+
+# Without the volume, this would upload an almost empty snapshot.
+mountpoint -q {{ offsite_backup_volume }}
+install -d -m 0700 "$postgres"
+
+fetch_dumps || {
+  echo "Could not fetch the Postgres dumps" >&2
+  [ "${1:-}" != --postgres-only ] || exit 1
+  notify "Postgres dumps not refreshed on $(hostname)" \
+    "The offsite backup continues with the dumps it already has. See: journalctl -u offsite-backup"
+}
+[ "${1:-}" != --postgres-only ] || exit 0
+
+set -a
+# shellcheck source=/dev/null
+. {{ offsite_backup_config }}/offsite.env
+set +a
+
+# Only removes locks left by runs that were cut off, such as by a power cut.
+restic unlock
+restic backup --one-file-system --compression auto --exclude '*.tmp' "$datastore" "$postgres"
+
+# AWS charges for large downloads, so only Sunday's check reads stored data.
+check=()
+if [ "$(date +%u)" = 7 ]; then
+  check=(--read-data-subset={{ offsite_backup_check_subset }})
+fi
+restic check "${check[@]}"

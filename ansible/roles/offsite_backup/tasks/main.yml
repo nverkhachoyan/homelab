@@ -1,0 +1,85 @@
+- name: Check that the secrets are set
+  ansible.builtin.assert:
+    that:
+      - offsite_backup_bucket | length > 0
+      - offsite_backup_region | length > 0
+      - offsite_backup_access_key_id | length > 0
+      - offsite_backup_secret_access_key | length > 0
+      - offsite_backup_password | length > 0
+    fail_msg: >-
+      Set RESTIC_S3_BUCKET, RESTIC_AWS_REGION, RESTIC_AWS_ACCESS_KEY_ID,
+      RESTIC_AWS_SECRET_ACCESS_KEY and RESTIC_PASSWORD (see .env.example).
+    quiet: true
+  no_log: true
+
+- name: Install restic
+  ansible.builtin.apt:
+    name: [restic, ca-certificates]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create the directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop:
+    - "{{ offsite_backup_config }}"
+    - "{{ offsite_backup_cache }}"
+    - "{{ offsite_backup_postgres }}"
+
+- name: Write the repository settings
+  ansible.builtin.template:
+    src: offsite.env.j2
+    dest: "{{ offsite_backup_config }}/offsite.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+# restic exits with 10 only when there is no repository yet. Any other error,
+# such as a wrong password, stops here instead of trying to create one.
+- name: Create the repository
+  ansible.builtin.shell: |
+    set -euo pipefail
+    set -a
+    . {{ offsite_backup_config }}/offsite.env
+    set +a
+    status=0
+    restic cat config --no-lock >/dev/null || status=$?
+    if [ "$status" -eq 10 ]; then
+      restic init >/dev/null
+      echo created
+    else
+      exit "$status"
+    fi
+  args:
+    executable: /bin/bash
+  register: offsite_backup_init
+  changed_when: "'created' in offsite_backup_init.stdout_lines"
+  no_log: true
+
+- name: Install the backup script
+  ansible.builtin.template:
+    src: backup-offsite.j2
+    dest: /usr/local/sbin/backup-offsite
+    mode: "0700"
+
+- name: Install the service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop:
+    - offsite-backup.service
+    - offsite-backup.timer
+
+- name: Schedule the daily upload
+  ansible.builtin.systemd_service:
+    name: offsite-backup.timer
+    enabled: true
+    state: started
+    daemon_reload: true
