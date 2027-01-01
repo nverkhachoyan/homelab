@@ -1,0 +1,6 @@
+# Kept out of backups.yml because it needs the RESTIC_* variables from .env.
+- name: Copy the backups offsite
+  hosts: backup_server
+  gather_facts: false
+  roles:
+    - offsite_backup

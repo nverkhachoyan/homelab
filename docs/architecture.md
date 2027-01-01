@@ -116,6 +116,7 @@ Proxmox Backup Server runs on `athena` (`https://192.168.1.13:8007`) with a 110 
 - `k3s-server-01`, `akademos` and `frigate` are backed up nightly at 02:30; Frigate's recordings disk is excluded.
 - The Matter server's pairing keys are copied from `matter-pi` nightly at 02:00 as `host/matter-pi`. Without them every Matter device has to be paired again.
 - Keeps 7 daily, 4 weekly and 3 monthly backups. Backups are verified every Sunday.
+- The datastore and the Postgres dumps are copied, encrypted, to S3 daily at 06:30 (`ansible/offsite_backup.yml`).
 - To restore, open `athena-backups` in the Proxmox UI, pick a backup and choose Restore (whole VM) or File Restore.
 
 ## Endpoints

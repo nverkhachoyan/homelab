@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Copy the backups offsite
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor={{ offsite_backup_volume }}
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/backup-offsite
+Nice=19
+IOSchedulingClass=idle

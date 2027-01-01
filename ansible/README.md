@@ -396,3 +396,90 @@ up another VM, add its ID to `backup_client_vms`.
 
 Access tokens are created once and stay in `athena:/root/backup-tokens/`. The
 `hub` token can only list backups; copy it to `BACKUP_TOKEN` in `kubernetes/.env`.
+
+### `offsite_backup` (athena)
+
+Run by `offsite_backup.yml`. Every day at 06:30, athena uploads the backup
+server's datastore and the nightly Postgres dumps to an S3 bucket with
+[restic](https://restic.net), so a copy survives if the house or all the nodes
+are lost. restic encrypts everything before it leaves athena and only uploads
+what changed.
+
+It needs the five `RESTIC_*` variables in `ansible/.env`. Keep a copy of them
+outside the house, above all `RESTIC_PASSWORD`: nobody can restore the backups
+without it.
+
+athena's AWS key can add files but only delete under `locks/`, so a compromised
+athena can't delete old backups. The bucket also needs versioning and Object
+Lock, which keep a file that gets overwritten.
+
+The Postgres dumps are first copied from `k3s-server-01` to
+`/mnt/backups/postgres` through zeus, which takes root SSH between the nodes. If
+that fails, the upload continues with the dumps already there. Either problem
+sends a mail to root.
+
+Each run checks that the repository is complete. On Sundays it also downloads 5%
+of the stored data to check it, about 10 GB a month. AWS charges for downloads
+beyond its monthly free amount, so lower `offsite_backup_check_subset` if the
+datastore grows a lot.
+
+#### Look at the backups
+
+On athena, load the settings in a root shell first. The commands below need them:
+
+```sh
+set -a; . /etc/restic/offsite.env; set +a
+restic snapshots                    # one line per backup, with its ID and date
+restic ls latest /mnt/backups/postgres
+journalctl -u offsite-backup -n 50  # what the last run did
+systemctl start --no-block offsite-backup   # run it now
+```
+
+#### Restore a database dump
+
+This downloads only the small dump files, not the whole datastore:
+
+```sh
+restic restore latest --target /root/restore --include /mnt/backups/postgres
+ls /root/restore/mnt/backups/postgres
+gzip -t /root/restore/mnt/backups/postgres/pg_dumpall-<date>.sql.gz   # no output means it's intact
+```
+
+Load a dump from a machine with `kubectl`. It replaces the current databases, so
+stop the apps that use them first:
+
+```sh
+gunzip -c pg_dumpall-<date>.sql.gz | kubectl -n data exec -i postgres-0 -- psql -U postgres
+```
+
+Delete `/root/restore` afterwards; the dumps aren't encrypted there.
+
+#### Restore the VMs
+
+If athena is gone, set up a new backup server with `backups.yml`, then install
+restic and export the values from your copy of `.env` (`RESTIC_REPOSITORY` is
+`s3:https://s3.<region>.amazonaws.com/<bucket>`). Restore the datastore to a disk
+with enough room and add it:
+
+```sh
+restic restore latest --target /mnt/restore --include /mnt/backups/datastore
+chown backup:backup /mnt/restore/mnt/backups/datastore
+proxmox-backup-manager datastore create restored /mnt/restore/mnt/backups/datastore --reuse-datastore true
+proxmox-backup-manager verify restored
+```
+
+Then restore the VMs from it in the Proxmox UI as usual.
+
+#### Delete old backups
+
+athena can't do this, so the bucket grows until someone does. Every few months,
+run it from another machine with restic and an AWS key that may delete files.
+Never put that key on athena:
+
+```sh
+restic forget --group-by host --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune --dry-run
+```
+
+Check the list, then run it again without `--dry-run`. With versioning on, S3
+keeps the deleted files as old versions. To free the space, the bucket needs a
+lifecycle rule that expires noncurrent versions after the 30-day lock.

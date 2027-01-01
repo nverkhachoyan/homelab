@@ -1,0 +1,24 @@
+offsite_backup_bucket: "{{ lookup('ansible.builtin.env', 'RESTIC_S3_BUCKET') }}"
+offsite_backup_region: "{{ lookup('ansible.builtin.env', 'RESTIC_AWS_REGION') }}"
+offsite_backup_access_key_id: "{{ lookup('ansible.builtin.env', 'RESTIC_AWS_ACCESS_KEY_ID') }}"
+offsite_backup_secret_access_key: "{{ lookup('ansible.builtin.env', 'RESTIC_AWS_SECRET_ACCESS_KEY') }}"
+offsite_backup_password: "{{ lookup('ansible.builtin.env', 'RESTIC_PASSWORD') }}"
+
+offsite_backup_config: /etc/restic
+offsite_backup_cache: /var/cache/restic
+offsite_backup_volume: /mnt/backups
+offsite_backup_datastore: "{{ offsite_backup_volume }}/datastore"
+
+# The nightly Postgres dumps are on k3s-server-01's disk and are read through
+# the guest agent on the node that runs it.
+offsite_backup_postgres: "{{ offsite_backup_volume }}/postgres"
+offsite_backup_postgres_node: zeus
+offsite_backup_postgres_vm: 100
+offsite_backup_postgres_source: /var/lib/rancher/k3s/storage/*_data_postgres-backups-pvc-lp
+offsite_backup_postgres_keep_days: 30
+
+# After the backup server's prune (04:30), garbage collection (05:00) and Sunday
+# verify (06:00), so the datastore doesn't change during the upload.
+offsite_backup_schedule: "06:30"
+# Share of the stored data that Sunday's run downloads and checks.
+offsite_backup_check_subset: 5%
