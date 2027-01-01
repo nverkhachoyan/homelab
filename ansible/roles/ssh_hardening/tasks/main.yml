@@ -1,0 +1,22 @@
+- name: Check that cluster SSH authorized_keys exists and is non-empty
+  ansible.builtin.stat:
+    path: /etc/pve/priv/authorized_keys
+  register: ssh_hardening_authorized_keys
+
+- name: Refuse to disable SSH passwords without authorized keys in place
+  ansible.builtin.assert:
+    that:
+      - ssh_hardening_authorized_keys.stat.exists
+      - ssh_hardening_authorized_keys.stat.size > 0
+    fail_msg: >-
+      /etc/pve/priv/authorized_keys is missing or empty; refusing to disable
+      SSH password authentication.
+
+- name: Enforce key-only SSH authentication
+  ansible.builtin.copy:
+    src: 00-key-only.conf
+    dest: /etc/ssh/sshd_config.d/00-key-only.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload ssh
