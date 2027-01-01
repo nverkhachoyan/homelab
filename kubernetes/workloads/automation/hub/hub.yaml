@@ -5,7 +5,7 @@ trustedProxyCidrs:
 tokens:
   notify:
     token: ${NOTIFY_API_TOKEN}
-    scopes: [notify, mcp]
+    scopes: [notify, mcp, read]
 
 links:
   - { label: Jellyfin, url: https://tv.nverk.me }

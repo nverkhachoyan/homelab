@@ -6,7 +6,8 @@ if ! command -v kubectl >/dev/null 2>&1; then
   exit 1
 fi
 
-env_file="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/.env"
+kubernetes_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+env_file="${kubernetes_dir}/.env"
 if [[ -z "${CLOUDFLARE_TUNNEL_TOKEN:-}" && -f "$env_file" ]]; then
   set -a
   # shellcheck source=/dev/null
@@ -58,11 +59,12 @@ require_env HUB_DB_PASSWORD
 require_env POCKET_ID_DB_PASSWORD
 require_env POCKET_ID_ENCRYPTION_KEY
 
-kubectl create namespace auth --dry-run=client -o yaml | kubectl apply -f -
-kubectl create namespace automation --dry-run=client -o yaml | kubectl apply -f -
-kubectl create namespace cloudflared --dry-run=client -o yaml | kubectl apply -f -
-kubectl create namespace data --dry-run=client -o yaml | kubectl apply -f -
-kubectl create namespace media --dry-run=client -o yaml | kubectl apply -f -
+kubectl apply \
+  -f "${kubernetes_dir}/platform/namespaces.yaml" \
+  -f "${kubernetes_dir}/workloads/namespace.yaml" \
+  -f "${kubernetes_dir}/workloads/auth/namespace.yaml" \
+  -f "${kubernetes_dir}/workloads/automation/namespace.yaml" \
+  -f "${kubernetes_dir}/workloads/data/namespace.yaml"
 
 HUB_DB_URL="postgres://hub:${HUB_DB_PASSWORD}@postgres.data.svc.cluster.local:5432/hub?sslmode=disable"
 POCKET_ID_DB_URL="postgres://pocket_id:${POCKET_ID_DB_PASSWORD}@postgres.data.svc.cluster.local:5432/pocket_id?sslmode=disable"
