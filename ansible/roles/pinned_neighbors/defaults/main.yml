@@ -1,2 +1,12 @@
 # Every other node in the cluster.
 pinned_neighbors_peers: "{{ groups['proxmox_nodes'] | reject('equalto', inventory_hostname) | list }}"
+# Every pin as `ip neigh` prints it. The router is pinned if gateway_mac is set.
+pinned_neighbors_entries: >-
+  {{
+    pinned_neighbors_peers
+    | map('extract', hostvars, 'ansible_host')
+    | zip(pinned_neighbors_peers | map('extract', hostvars, 'lan_mac'))
+    | map('join', ' lladdr ')
+    | list
+    + ([gateway_ip ~ ' lladdr ' ~ gateway_mac] if gateway_mac is defined else [])
+  }}

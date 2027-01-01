@@ -21,6 +21,25 @@
     enabled: true
     state: "{{ 'reloaded' if matter_server_firewall is changed else 'started' }}"
 
+- name: Pin the client's MAC address whenever the network comes up
+  ansible.builtin.template:
+    src: pin-client.j2
+    dest: /etc/NetworkManager/dispatcher.d/50-pin-matter-client
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Read the current pins
+  ansible.builtin.command: ip neigh show dev {{ matter_server_interface }} nud permanent
+  register: matter_server_pins
+  changed_when: false
+  check_mode: false
+
+- name: Pin the client's MAC address now
+  ansible.builtin.command: /etc/NetworkManager/dispatcher.d/50-pin-matter-client {{ matter_server_interface }} up
+  when: (matter_server_client ~ ' lladdr ' ~ matter_server_client_mac) not in matter_server_pins.stdout
+  changed_when: true
+
 # The container runs as user 1000.
 - name: Create the data directory
   ansible.builtin.file:

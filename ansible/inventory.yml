@@ -20,6 +20,9 @@ all:
           lan_mac: "ac:e2:d3:0e:31:62"
       vars:
         ansible_user: root
+        # The router. Update the MAC address when replacing it.
+        gateway_ip: 192.168.1.1
+        gateway_mac: "8c:30:66:d4:26:73"
     # Nodes whose iGPU is split into GVT-g virtual GPUs for VMs.
     gvt_hosts:
       hosts:
