@@ -48,7 +48,7 @@ Before moving a device, check whether it starts connections to something at home
 ### Network policies
 `data`, `auth`, `automation`, `media`, `cloudflared` and `traefik` deny all ingress and egress by default, then allow named flows in each namespace's `networkpolicy.yaml` (or Traefik's `values.yaml`). `metallb-system` has no policies.
 - Add a rule with every new connection. The hub's LAN targets are listed by IP, so keep them in step with `hub.yaml`.
-- `media` pods reach each other, DNS and the public internet, not the LAN or other namespaces; `decypharr` accepts port `8282` only from `radarr`, `sonarr` and `hub` and cannot initiate connections to other `media` pods. Settings kept in the apps' own databases must use service names.
+- `media` pods reach each other, DNS and the public internet, not the LAN or other namespaces; `decypharr` accepts port `8282` only from `radarr`, `sonarr` and `hub`, and can reach only `radarr` (`7878`) and `sonarr` (`8989`) internally for Arr index reconciliation and queue cleanup. Settings kept in the apps' own databases must use service names.
 - Mosquitto accepts the hub, the LAN and Tailscale.
 - Roll out for the first time one namespace at a time, checking each: `data`, `auth`, `media`, `automation`, `cloudflared`, then `traefik`.
 
