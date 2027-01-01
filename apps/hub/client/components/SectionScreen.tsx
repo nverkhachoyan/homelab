@@ -22,7 +22,7 @@ export function SectionScreen({ id, children }: { id: SectionId; children: React
   const scrollToTop = useCallback(() => scroller.current?.scrollTo({ y: 0, animated: true }), []);
   const section = SECTIONS.find((candidate) => candidate.id === id);
 
-  // Whether a page like Admin is allowed is only known once the hub has answered.
+  // Whether a page like Settings is allowed is only known once the hub has answered.
   if (!section || (status && !sections.includes(section))) return <Redirect href="/overview" />;
 
   const gutter = isWide ? 28 : 14;

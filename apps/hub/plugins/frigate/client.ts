@@ -12,7 +12,6 @@ export interface FrigateClientOptions {
   username?: string;
   password?: string;
   certificateName?: string;
-  ca?: string | Buffer | Array<string | Buffer>;
   timeoutMs?: number;
 }
 
@@ -145,7 +144,7 @@ export class FrigateClient {
         clearTimeout(timer);
         resolve(response);
       };
-      const agent = this.options.ca ? undefined : getDeviceHttpsAgent();
+      const agent = getDeviceHttpsAgent();
       const request =
         url.protocol === "https:"
           ? https.request(
@@ -153,11 +152,7 @@ export class FrigateClient {
               {
                 ...options,
                 servername: this.options.certificateName,
-                ...(this.options.ca
-                  ? { ca: this.options.ca, agent: false }
-                  : agent
-                    ? { agent }
-                    : {}),
+                agent,
                 allowPartialTrustChain: true,
               },
               onResponse,

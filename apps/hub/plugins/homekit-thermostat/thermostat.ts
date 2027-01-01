@@ -79,10 +79,6 @@ export class Thermostat {
       : [];
   }
 
-  getHistory(limit: number): ThermostatEvent[] {
-    return this.options.history.list(limit);
-  }
-
   getHistoryAsync(limit: number): Promise<ThermostatEvent[]> {
     return this.options.history.query(limit);
   }

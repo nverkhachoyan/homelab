@@ -19,7 +19,6 @@ import {
 import { type ReactNode, useState } from "react";
 import { Linking, Pressable, StyleSheet, View } from "react-native";
 import type {
-  AccessRole,
   AdminOverviewResponse,
   AdminPluginSummary,
   AdminUserSummary,
@@ -32,10 +31,10 @@ import { useHover } from "../hooks/useHover";
 import { useLayout } from "../hooks/useLayout";
 import { useSections } from "../hooks/useSections";
 import { useSessions } from "../hooks/useSessions";
-import { groupPlugins, summarizePluginRow, summarizeRole } from "../lib/admin";
+import { groupPlugins, membersOfRole, summarizePluginRow, summarizeRole } from "../lib/admin";
 import { errorMessage, formatTimeAgo } from "../lib/format";
 import { findPluginLabel, findPluginSection, findPluginUi } from "../plugin";
-import { SECTIONS } from "../sections";
+import { sectionLabel } from "../sections";
 import { metrics, type ThemePreference, useTheme } from "../theme";
 import { Badge } from "./Badge";
 import { Button } from "./Button";
@@ -45,6 +44,7 @@ import { ErrorNotice } from "./Notice";
 import { SegmentedControl } from "./SegmentedControl";
 import { SettingsPage } from "./SettingsLayout";
 import { CardSkeleton } from "./Skeleton";
+import { StatusDot } from "./StatusDot";
 import { Text } from "./Text";
 import { useToast } from "./Toast";
 
@@ -93,11 +93,6 @@ function NavRow({ title, detail, leading, trailing, onPress }: NavRowProps) {
       <Icon icon={ChevronRight} size={16} color={colors.muted} />
     </Pressable>
   );
-}
-
-function StatusDot({ tone }: { tone: Tone }) {
-  const { colors } = useTheme();
-  return <View aria-hidden style={[styles.dot, { backgroundColor: colors[tone] }]} />;
 }
 
 function SessionRow({
@@ -242,7 +237,7 @@ function PluginsCard({ overview }: { overview: AdminOverviewResponse }) {
       {groups.map(({ section, ids }) => (
         <View key={section} style={styles.group}>
           <Text color="muted" size={11.5} weight="500">
-            {SECTIONS.find(({ id }) => id === section)?.label ?? section}
+            {sectionLabel(section)}
           </Text>
           {ids.map((id) => {
             const ui = findPluginUi(id);
@@ -285,16 +280,6 @@ function RolesCard({
   onOpenIssuer(url: string): void;
 }) {
   const { colors } = useTheme();
-  const memberCount = (role: AccessRole) => {
-    if (role.id === "default") {
-      const known = new Set(overview.roles.filter((r) => r.source === "oidc").map((r) => r.id));
-      return overview.users.filter(
-        (u) => u.role !== "admin" && !u.groups.some((group) => known.has(group)),
-      ).length;
-    }
-    return overview.users.filter((u) => u.role !== "admin" && u.groups.includes(role.id)).length;
-  };
-
   return (
     <Card
       icon={Shield}
@@ -334,7 +319,7 @@ function RolesCard({
         <Badge tone="ok">Always full</Badge>
       </View>
       {overview.roles.map((role) => {
-        const count = memberCount(role);
+        const count = membersOfRole(role, overview).length;
         const detail = [
           summarizeRole(role),
           role.source === "builtin" ? "Fallback for ungrouped members" : "Pocket ID group",
@@ -515,7 +500,6 @@ const styles = StyleSheet.create({
     borderRadius: metrics.controlRadius,
   },
   navText: { flex: 1, minWidth: 0, gap: 2 },
-  dot: { width: 8, height: 8, borderRadius: 999 },
   headerActions: { flexDirection: "row", alignItems: "center", gap: 6 },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   session: {

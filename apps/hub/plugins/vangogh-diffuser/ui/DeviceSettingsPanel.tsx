@@ -6,15 +6,16 @@ import {
   SegmentedControl,
   type SegmentedOption,
   Select,
+  type SelectProps,
   Subsection,
   Switch,
   Text,
   TextField,
   useTheme,
 } from "../../../client/sdk";
-import type { DiffuserGrade, DiffuserSchedule, DiffuserStatus } from "../types.js";
+import type { DiffuserSchedule, DiffuserStatus } from "../types.js";
 import { formatGradeOption, parseClockInput } from "./describe";
-import type { DiffuserControl } from "./useDiffuser";
+import { AUTO_SETTINGS, type DiffuserControl } from "./useDiffuser";
 
 const MAX_SCHEDULES = 5;
 const GRADE_NUMBERS = Array.from({ length: 20 }, (_, i) => i + 1);
@@ -119,7 +120,7 @@ function DayPicker({ days, disabled, onToggle }: DayPickerProps) {
 
 interface ScheduleEditorProps {
   diffuser: DiffuserStatus;
-  grades: readonly DiffuserGrade[];
+  gradeOptions: SelectProps<number>["options"];
   activeMode: "24h" | "schedule";
   disabled: boolean;
   busy: boolean;
@@ -128,7 +129,7 @@ interface ScheduleEditorProps {
 
 function ScheduleEditor({
   diffuser,
-  grades,
+  gradeOptions,
   activeMode,
   disabled,
   busy,
@@ -139,11 +140,6 @@ function ScheduleEditor({
   const [nextId, setNextId] = useState(100);
   const rows = drafts ?? toDrafts(diffuser.schedules);
   const parsed = drafts ? parseDrafts(drafts) : null;
-
-  const gradeOptions = GRADE_NUMBERS.map((grade) => ({
-    value: grade,
-    label: formatGradeOption(grade, grades),
-  }));
 
   const updateRow = (id: number, patch: Partial<ScheduleDraft>) => {
     setDrafts(rows.map((row) => (row.id === id ? { ...row, ...patch } : row)));
@@ -307,14 +303,7 @@ export function DeviceSettingsPanel({ control, diffuser }: DeviceSettingsPanelPr
           variant="primary"
           loading={busy}
           disabled={disabled}
-          onPress={() =>
-            control.configure({
-              deviceMode: "24h",
-              grade: 20,
-              fan: true,
-              syncClock: true,
-            })
-          }
+          onPress={() => control.configure(AUTO_SETTINGS)}
         >
           Set for Hub Auto (24-hour, Grade 20, Fan on)
         </Button>
@@ -335,7 +324,7 @@ export function DeviceSettingsPanel({ control, diffuser }: DeviceSettingsPanelPr
       />
       <ScheduleEditor
         diffuser={diffuser}
-        grades={diffuser.grades}
+        gradeOptions={gradeOptions}
         activeMode={activeMode}
         disabled={disabled}
         busy={busy}

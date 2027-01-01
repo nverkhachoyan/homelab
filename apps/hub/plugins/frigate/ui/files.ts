@@ -16,8 +16,6 @@ export interface MediaFile {
 /** Why something could not be saved, in words for the person who tried. */
 export class FileProblem extends Error {}
 
-export const canSave = true;
-
 const UTI: Record<FileType, string> = {
   "video/mp4": "public.mpeg-4",
   "image/jpeg": "public.jpeg",

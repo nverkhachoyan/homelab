@@ -1,6 +1,8 @@
 import type {
   AccessRole,
+  AdminOverviewResponse,
   AdminPluginSummary,
+  AdminUserSummary,
   HubLink,
   MemberPermissions,
   PluginAccessLevel,
@@ -88,13 +90,65 @@ export function resolveInheritedPluginLevel(
   return best;
 }
 
+/** The members a role applies to. The built-in one is for those without a Pocket ID group. */
+export function membersOfRole(
+  role: AccessRole,
+  { roles, users }: Pick<AdminOverviewResponse, "roles" | "users">,
+): AdminUserSummary[] {
+  const members = users.filter((user) => user.role !== "admin");
+  if (role.source !== "builtin") return members.filter((user) => user.groups.includes(role.id));
+  const known = new Set(roles.filter(({ source }) => source === "oidc").map(({ id }) => id));
+  return members.filter((user) => !user.groups.some((group) => known.has(group)));
+}
+
+export type PluginOverrideChoice = "inherit" | PluginAccessLevel;
+export type BoolOverrideChoice = "inherit" | "on" | "off";
+
+export function toBoolChoice(value: boolean | undefined): BoolOverrideChoice {
+  if (value === undefined) return "inherit";
+  return value ? "on" : "off";
+}
+
+export function fromBoolChoice(choice: BoolOverrideChoice): boolean | undefined {
+  if (choice === "inherit") return undefined;
+  return choice === "on";
+}
+
+export function hasPluginOverride(
+  overrides: UserPermissionOverrides | undefined,
+  pluginId: string,
+): boolean {
+  return Boolean(overrides?.plugins && pluginId in overrides.plugins);
+}
+
+/** Hidden links do not count, because the person's settings page cannot change them. */
+export function hasAnyOverride(overrides: UserPermissionOverrides): boolean {
+  return (
+    Object.keys(overrides.plugins ?? {}).length > 0 ||
+    overrides.showSystemSection !== undefined ||
+    overrides.showActivity !== undefined ||
+    overrides.allowSpeech !== undefined
+  );
+}
+
+export function withPluginChoice(
+  overrides: UserPermissionOverrides,
+  pluginId: string,
+  choice: PluginOverrideChoice,
+): UserPermissionOverrides {
+  const plugins = { ...overrides.plugins };
+  if (choice === "inherit") delete plugins[pluginId];
+  else plugins[pluginId] = choice;
+  return { ...overrides, plugins };
+}
+
 export function countPluginOverrides(
   pluginId: string,
   userOverrides: Record<string, UserPermissionOverrides>,
 ): number {
   let count = 0;
   for (const override of Object.values(userOverrides)) {
-    if (override.plugins && pluginId in override.plugins) count += 1;
+    if (hasPluginOverride(override, pluginId)) count += 1;
   }
   return count;
 }

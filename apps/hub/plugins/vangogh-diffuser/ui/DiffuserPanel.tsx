@@ -16,8 +16,8 @@ import {
   useTheme,
 } from "../../../client/sdk";
 import type { DiffuserOverview } from "../types.js";
-import { formatClock } from "./describe";
-import type { DiffuserControl, ScentUiMode } from "./useDiffuser";
+import { describeMode, formatClock } from "./describe";
+import { AUTO_SETTINGS, type DiffuserControl, type ScentUiMode } from "./useDiffuser";
 
 const NEARLY_EMPTY_PERCENT = 5;
 
@@ -59,7 +59,7 @@ export function DiffuserPanel({ control, data }: DiffuserPanelProps) {
     );
   }
 
-  const value = isSpraying ? "Spraying" : mode === "on" ? "On" : mode === "auto" ? "Auto" : "Off";
+  const value = describeMode(mode, isSpraying);
 
   const idleDetail = () => {
     if (mode === "on") return "Running continuously";
@@ -117,14 +117,7 @@ export function DiffuserPanel({ control, data }: DiffuserPanelProps) {
               size="sm"
               loading={busy}
               disabled={disabled}
-              onPress={() =>
-                control.configure({
-                  deviceMode: "24h",
-                  grade: 20,
-                  fan: true,
-                  syncClock: true,
-                })
-              }
+              onPress={() => control.configure(AUTO_SETTINGS)}
             >
               Fix for Auto
             </Button>

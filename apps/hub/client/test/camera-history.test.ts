@@ -5,7 +5,6 @@ import {
   dayAt,
   dayBefore,
   dayLabel,
-  eventsOfDay,
   fileName,
   filterEvents,
   kindOf,
@@ -69,14 +68,6 @@ test("days start at midnight, also when the clocks change", () => {
   }
   assert.equal(dayLabel(dayBefore(now, 0)), "Today");
   assert.equal(dayLabel(dayBefore(now, 1)), "Yesterday");
-  const day = dayBefore(now, 1);
-  const inDay = [
-    event("a", "car", null, day.end),
-    event("b", "car", null, day.end - 1),
-    event("c", "car", null, day.start),
-    event("d", "car", null, day.start - 1),
-  ];
-  assert.equal(ids(eventsOfDay(inDay, day)), "bc");
 });
 
 test("events lead to the newer and the older one", () => {

@@ -132,7 +132,7 @@ export class ThermostatHistory {
     this.writes = new WriteQueue(log);
   }
 
-  /** Preloads the latest events from Postgres (chronological order in memory). */
+  /** Fills `events`, which is in chronological order. */
   async load(): Promise<void> {
     if (!this.db) return;
     const rows = await this.db

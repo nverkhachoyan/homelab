@@ -9,11 +9,12 @@ import {
   ACCESS_OPTIONS,
   type AccessPreset,
   groupPlugins,
+  membersOfRole,
   PRESETS,
   presetPermissions,
 } from "../lib/admin";
 import { findPluginLabel, findPluginSection } from "../plugin";
-import { SECTIONS } from "../sections";
+import { sectionLabel } from "../sections";
 import { metrics, useTheme } from "../theme";
 import { Badge } from "./Badge";
 import { Button } from "./Button";
@@ -84,13 +85,7 @@ export function RoleSettingsScreen() {
   const setPluginLevel = (pluginId: string, level: PluginAccessLevel) =>
     save({ ...permissions, plugins: { ...permissions.plugins, [pluginId]: level } });
 
-  const matchedUsers =
-    role.source === "builtin"
-      ? overview.users.filter((u) => {
-          const known = new Set(overview.roles.filter((r) => r.source === "oidc").map((r) => r.id));
-          return u.role !== "admin" && !u.groups.some((group) => known.has(group));
-        })
-      : overview.users.filter((u) => u.role !== "admin" && u.groups.includes(role.id));
+  const matchedUsers = membersOfRole(role, overview);
 
   const subtitle =
     role.source === "builtin"
@@ -122,7 +117,7 @@ export function RoleSettingsScreen() {
             {groupPlugins(plugins, findPluginSection).map(({ section, ids }) => (
               <View key={section} style={styles.group}>
                 <Text color="muted" size={11.5} weight="500">
-                  {SECTIONS.find(({ id }) => id === section)?.label ?? section}
+                  {sectionLabel(section)}
                 </Text>
                 {ids.map((pluginId) => {
                   const label = findPluginLabel(pluginId);

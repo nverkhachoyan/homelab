@@ -1,7 +1,5 @@
 import { FONT_FAMILY, metrics, useTheme } from "../../../client/sdk";
-import type { ClockTime, TimePickerProps } from "./TimePicker";
-
-export type { ClockTime };
+import type { TimePickerProps } from "./TimePicker";
 
 const pad = (value: number) => String(value).padStart(2, "0");
 

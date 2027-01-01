@@ -56,10 +56,6 @@ export const authApi = {
 
 export const adminApi = {
   getOverview: () => request<AdminOverviewResponse>("GET", "/api/admin/overview"),
-  updatePermissions: (permissions: MemberPermissions) =>
-    request<{ permissions: MemberPermissions }>("PUT", "/api/admin/permissions", {
-      body: permissions,
-    }),
   updateRole: (roleId: string, permissions: MemberPermissions) =>
     request<{ role: AccessRole; roles: AccessRole[] }>(
       "PUT",

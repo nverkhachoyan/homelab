@@ -1,11 +1,7 @@
 import { mediaSource } from "./api";
-import type { FileType, MediaFile } from "./files";
-
-export type { FileType, MediaFile };
+import type { MediaFile } from "./files";
 
 export class FileProblem extends Error {}
-
-export const canSave = true;
 
 async function fetchFile({ path, name, type }: MediaFile): Promise<globalThis.File> {
   const response = await fetch(mediaSource(path).uri, { credentials: "include" });

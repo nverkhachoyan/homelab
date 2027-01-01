@@ -12,31 +12,28 @@ import { disabled, foregroundStyle, tag } from "@expo/ui/swift-ui/modifiers";
 import { Redirect, useLocalSearchParams } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { Linking } from "react-native";
-import type { PluginAccessLevel, UserPermissionOverrides } from "../../server/types.js";
+import type { UserPermissionOverrides } from "../../server/types.js";
 import { useAdminOverview, useUserActions } from "../hooks/useAdmin";
 import { useHub } from "../hooks/useHub";
 import { useSections } from "../hooks/useSections";
-import { accessLevelLabel, groupPlugins, resolveInheritedPluginLevel } from "../lib/admin";
+import {
+  accessLevelLabel,
+  type BoolOverrideChoice,
+  fromBoolChoice,
+  groupPlugins,
+  hasAnyOverride,
+  type PluginOverrideChoice,
+  resolveInheritedPluginLevel,
+  toBoolChoice,
+  withPluginChoice,
+} from "../lib/admin";
 import { confirmDestructive } from "../lib/confirm.ios";
 import { formatTimeAgo } from "../lib/format";
 import { findPluginLabel, findPluginSection } from "../plugin";
-import { SECTIONS } from "../sections";
+import { sectionLabel } from "../sections";
 import { CloseButton } from "./CloseButton.ios";
 
-type PluginOverrideChoice = "inherit" | PluginAccessLevel;
-type BoolOverrideChoice = "inherit" | "on" | "off";
-
 const secondary = foregroundStyle({ type: "hierarchical", style: "secondary" });
-
-function toBoolChoice(value: boolean | undefined): BoolOverrideChoice {
-  if (value === undefined) return "inherit";
-  return value ? "on" : "off";
-}
-
-function fromBoolChoice(choice: BoolOverrideChoice): boolean | undefined {
-  if (choice === "inherit") return undefined;
-  return choice === "on";
-}
 
 export function UserSettingsScreen() {
   const { id: rawId } = useLocalSearchParams<{ id: string }>();
@@ -80,21 +77,11 @@ export function UserSettingsScreen() {
     const isDisabled = Boolean(user.disabledAt);
     const busy = busyId === user.id;
     const overrides: UserPermissionOverrides = overview.userOverrides[user.id] ?? {};
-    const hasAnyOverride =
-      Object.keys(overrides.plugins ?? {}).length > 0 ||
-      overrides.showSystemSection !== undefined ||
-      overrides.showActivity !== undefined ||
-      overrides.allowSpeech !== undefined;
-
     const updateOverrides = (next: UserPermissionOverrides, message?: string) =>
       void saveUserOverrides(user.id, next, message);
 
-    const setPluginChoice = (pluginId: string, choice: PluginOverrideChoice) => {
-      const plugins = { ...overrides.plugins };
-      if (choice === "inherit") delete plugins[pluginId];
-      else plugins[pluginId] = choice;
-      updateOverrides({ ...overrides, plugins });
-    };
+    const setPluginChoice = (pluginId: string, choice: PluginOverrideChoice) =>
+      updateOverrides(withPluginChoice(overrides, pluginId, choice));
 
     return (
       <>
@@ -194,7 +181,7 @@ export function UserSettingsScreen() {
             {groupPlugins(overview.plugins, findPluginSection).map(({ section, ids }) => (
               <Section
                 key={section}
-                title={`Plugin Overrides · ${SECTIONS.find(({ id }) => id === section)?.label ?? section}`}
+                title={`Plugin Overrides · ${sectionLabel(section)}`}
                 modifiers={[disabled(saving)]}
               >
                 {ids.map((pluginId) => {
@@ -223,7 +210,7 @@ export function UserSettingsScreen() {
               </Section>
             ))}
 
-            {hasAnyOverride && (
+            {hasAnyOverride(overrides) && (
               <Section>
                 <Button
                   role="destructive"

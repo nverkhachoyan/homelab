@@ -23,7 +23,7 @@ export interface RtcEngine {
 
 export class MicrophoneDenied extends Error {}
 
-export const ICE_SERVERS = [{ urls: "stun:stun.l.google.com:19302" }];
+const ICE_SERVERS = [{ urls: "stun:stun.l.google.com:19302" }];
 
 let engine: RtcEngine | null | undefined;
 

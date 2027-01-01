@@ -35,7 +35,7 @@ import { confirmDestructive } from "../lib/confirm.ios";
 import { errorMessage, formatTimeAgo } from "../lib/format";
 import { symbolFor } from "../lib/symbols.ios";
 import { findPluginLabel, findPluginSection, findPluginUi } from "../plugin";
-import { SECTIONS } from "../sections";
+import { sectionLabel } from "../sections";
 import { type ThemePreference, useTheme } from "../theme";
 import { CloseButton } from "./CloseButton.ios";
 
@@ -178,10 +178,7 @@ export function SettingsHomeScreen() {
           {isAdmin &&
             overview &&
             groupPlugins(overview.plugins, findPluginSection).map(({ section, ids }) => (
-              <Section
-                key={section}
-                title={`Plugins · ${SECTIONS.find(({ id }) => id === section)?.label ?? section}`}
-              >
+              <Section key={section} title={`Plugins · ${sectionLabel(section)}`}>
                 {ids.map((id) => {
                   const detail = pluginMap.get(id);
                   const ui = findPluginUi(id);

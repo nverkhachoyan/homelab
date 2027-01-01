@@ -1,17 +1,20 @@
 import { useEffect } from "react";
 import { useCanControl, useChange, useIsConnected, useNow, usePolling } from "../../../client/sdk";
-import type {
-  DiffuserAction,
-  DiffuserOverview,
-  DiffuserSettingsPatch,
-  ScentAutomationConfig,
-} from "../types.js";
+import type { DiffuserAction, DiffuserOverview, DiffuserSettingsPatch } from "../types.js";
 import { getOverview, PLUGIN_ID, sendCommand, updateAutomation } from "./api";
 
 const REFRESH_MS = 60_000;
 const END_GRACE_MS = 2_000;
 const CONFIRM_POLL_MS = 2_000;
 const CONFIRM_TIMEOUT_MS = 150_000;
+
+/** What the diffuser's own settings have to be for the hub's Auto mode. */
+export const AUTO_SETTINGS: DiffuserSettingsPatch = {
+  deviceMode: "24h",
+  grade: 20,
+  fan: true,
+  syncClock: true,
+};
 
 export type ScentUiMode = "off" | "auto" | "on";
 
@@ -74,13 +77,6 @@ export function useDiffuser() {
       onSaved?.();
     }, FAILURES.configure);
 
-  const saveAutomation = (patch: Partial<ScentAutomationConfig>) =>
-    run(async () => {
-      const saved = await updateAutomation(patch);
-      polled.setData((prev) => prev && { ...prev, automation: saved });
-      await refresh();
-    }, "That didn't save. Try again.");
-
   const setMode = (next: ScentUiMode) =>
     run(async () => {
       if (next === "on") {
@@ -125,7 +121,6 @@ export function useDiffuser() {
     failure,
     send,
     configure,
-    saveAutomation,
     setMode,
     /** Asks the diffuser itself where that is possible, and otherwise only the hub. */
     tryAgain: () => (diffuser?.bridgeOnline && canControl ? send("refresh") : void refresh()),
