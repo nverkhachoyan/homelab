@@ -148,7 +148,7 @@ no valid push key for that platform: check it with `eas credentials`.
 - Each plugin's settings are the `settings` schema at the top of its `server.ts`.
 - A plugin with wrong settings shows an error on the dashboard. The rest of the hub keeps working.
 - `database:` is required. A `dataDir:` from an older `hub.yaml` is ignored.
-- Pinned certificates in `NODE_EXTRA_CA_CERTS` are checked automatically and raise a hub alert
+- Pinned certificates in `HUB_DEVICE_CERTS_FILE` are checked automatically and raise a hub alert
   within 30 days of expiration.
 
 ## Included plugins
@@ -171,7 +171,7 @@ no valid push key for that platform: check it with `eas credentials`.
 | `vangogh-diffuser` | A Vangogh Bluetooth scent diffuser | Needs the program in `bridge/` near the diffuser |
 
 `sunpower`, `unifi`, `proxmox-backup`, `proxmox-ve`, and `frigate` with an `https` url use HTTPS with self-signed certificates.
-Save the certificates in one PEM file and set `NODE_EXTRA_CA_CERTS` to its path.
+Save the certificates in one PEM file and set `HUB_DEVICE_CERTS_FILE` to its path.
 
 ### Frigate video
 

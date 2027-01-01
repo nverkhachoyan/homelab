@@ -94,7 +94,7 @@ function loadCachedDeviceCerts(
       throw new Error("no PEM certificates found");
     }
     const ca = [...tls.rootCertificates, ...blocks];
-    const agent = new https.Agent({ ca, allowPartialTrustChain: true });
+    const agent = new https.Agent({ ca, allowPartialTrustChain: true, keepAlive: true });
     cachedDeviceCerts?.agent.destroy();
     cachedDeviceCerts = { file, ca, agent };
     return cachedDeviceCerts;
