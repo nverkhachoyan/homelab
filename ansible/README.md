@@ -28,11 +28,12 @@ Playbooks that need credentials read them from `ansible/.env` (see
 
 ### `pinned_neighbors`
 
-Pins every other node's MAC address on each node. Without it, any device on the
-LAN that announces a node's IP takes over that node's traffic for about 9
-seconds, long enough for the node to drop out of the cluster. An unidentified
-Tuya device (`d8:c8:0c:15:6b:71`) did this to zeus several times a day: whenever
-it joins the Wi-Fi it claims 192.168.1.80, zeus's IP until 2026-12-24.
+Pins the MAC addresses of the other nodes and the router on each node. Without
+it, any device on the LAN that announces a node's IP takes over that node's
+traffic for about 9 seconds, long enough for the node to drop out of the
+cluster. An unidentified Tuya device (`d8:c8:0c:15:6b:71`) did this to zeus
+several times a day: whenever it joins the Wi-Fi it claims 192.168.1.80, zeus's
+IP until 2026-12-24.
 
 - Persistent: `/etc/network/if-up.d/pinned-neighbors` runs whenever `vmbr0`
   comes up.
@@ -43,6 +44,10 @@ own MAC doesn't match. After replacing a node or its network card, update
 `lan_mac` and run `site.yml --tags pinned_neighbors` on all nodes. Until then
 the other nodes can't reach it. To unpin one by hand:
 `ip neigh del <ip> dev vmbr0`.
+
+The router is `gateway_ip` and `gateway_mac`. After replacing it, update
+`gateway_mac` and run the same command, or the nodes have no internet access.
+To stop pinning it, remove `gateway_mac`, run the command and unpin it by hand.
 
 Only the nodes are protected. Guests, phones and laptops still believe a false
 announcement.
@@ -303,6 +308,11 @@ uvx --from ansible-core ansible-playbook ble_bridge.yml
 Run by `matter.yml`. The first runs the Matter server in Podman on the Raspberry Pi
 and lets only `k3s-server-01` reach it. The second copies the pairing keys to the
 backup server every night.
+
+The firewall goes by IP address, so the first also pins `k3s-server-01`'s MAC address
+through a NetworkManager script. If that VM's MAC address changes in
+`../proxmox/inventory-k3s.tf`, update `matter_server_client_mac` and run `matter.yml`,
+or the hub can't reach the Matter server.
 
 The Pi runs Raspberry Pi OS Lite and needs SSH access and `sudo` for `nverk`. Give
 it a fixed IP in UniFi, and power it only with the original Raspberry Pi supply:

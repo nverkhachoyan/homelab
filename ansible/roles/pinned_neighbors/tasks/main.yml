@@ -11,7 +11,7 @@
     fail_msg: "lan_mac in inventory.yml is {{ lan_mac }}, but vmbr0 has {{ pinned_neighbors_mac.stdout }}"
     quiet: true
 
-- name: Pin the other nodes whenever the bridge comes up
+- name: Pin the other nodes and the router whenever the bridge comes up
   ansible.builtin.template:
     src: pinned-neighbors.j2
     dest: /etc/network/if-up.d/pinned-neighbors
@@ -25,16 +25,12 @@
   changed_when: false
   check_mode: false
 
-- name: Pin the other nodes now
+- name: Pin the other nodes and the router now
   ansible.builtin.command: /etc/network/if-up.d/pinned-neighbors
   environment:
     IFACE: vmbr0
   when: >-
-    pinned_neighbors_peers
-    | map('extract', hostvars)
-    | map(attribute='ansible_host')
-    | zip(pinned_neighbors_peers | map('extract', hostvars, 'lan_mac'))
-    | map('join', ' lladdr ')
+    pinned_neighbors_entries
     | reject('in', pinned_neighbors_current.stdout)
     | list | length > 0
   changed_when: true

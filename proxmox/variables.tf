@@ -7,9 +7,9 @@ variable "proxmox_endpoint" {
 }
 
 variable "proxmox_insecure" {
-  description = "Allow the self-signed Proxmox API certificate."
+  description = "Skip verification of the Proxmox API certificate. See README.md for trusting the cluster CA instead."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "proxmox_ssh_username" {

@@ -1,0 +1,7 @@
+#!/bin/sh
+# {{ ansible_managed }}
+# Pins the MAC address of the one machine allowed to use the Matter server, so
+# another device can't pose as it by claiming its IP.
+# NetworkManager runs this with the interface and the event.
+[ "$1" = {{ matter_server_interface }} ] && [ "$2" = up ] || exit 0
+ip neigh replace {{ matter_server_client }} lladdr {{ matter_server_client_mac }} dev {{ matter_server_interface }} nud permanent

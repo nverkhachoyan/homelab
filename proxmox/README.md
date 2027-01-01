@@ -45,6 +45,7 @@ State is stored in S3:
 Set these variables in `proxmox/.env` or your shell:
 
 - `PROXMOX_VE_API_TOKEN`
+- `SSL_CERT_DIR` (see [API Certificate](#api-certificate))
 - `AWS_ACCESS_KEY_ID`
 - `AWS_SECRET_ACCESS_KEY`
 - `AWS_EC2_METADATA_DISABLED=true`
@@ -88,19 +89,53 @@ PROXMOX_VE_API_TOKEN="user@realm!token_id=secret"
 If a 1Password item stores the Proxmox token ID and secret as separate fields,
 normalize them into the single `PROXMOX_VE_API_TOKEN` value in `proxmox/.env`.
 
-Privilege-separated Proxmox API tokens need an ACL of their own. The current
-token is granted `PVEAdmin` at `/`:
+Privilege-separated Proxmox API tokens need an ACL of their own. The token has a
+custom role at `/` with only what these files use:
 
 ```sh
-pveum acl modify / --roles PVEAdmin --tokens "root@pam!tofu" --propagate 1
+pveum role add OpenTofuAdmin --privs "Datastore.AllocateSpace Datastore.Audit \
+  SDN.Use VM.Allocate VM.Audit VM.Config.CDROM VM.Config.CPU VM.Config.Cloudinit \
+  VM.Config.Disk VM.Config.HWType VM.Config.Memory VM.Config.Network \
+  VM.Config.Options VM.GuestAgent.Audit VM.PowerMgmt"
+pveum acl modify / --roles OpenTofuAdmin --tokens "root@pam!tofu" --propagate 1
 ```
 
-PCI resource mappings (`hardware-mappings.tf`) need `Mapping.Modify`, which
-`PVEAdmin` doesn't include, so the token also has `PVEMappingAdmin` there:
+`VM.GuestAgent.Audit` lets the provider read each VM's IP addresses during a
+plan. Some changes need more privileges: `VM.Clone` to clone VMs, `VM.Migrate`
+and `Sys.Audit` to move a VM with `migrate = true`, and `Datastore.Allocate` to
+manage storage.
+
+PCI resource mappings (`hardware-mappings.tf`) need `Mapping.Modify`, so the
+token also has `PVEMappingAdmin` there. It replaces the role above on that path:
 
 ```sh
 pveum acl modify /mapping/pci --roles PVEMappingAdmin --tokens "root@pam!tofu" --propagate 1
 ```
+
+## API Certificate
+
+The provider checks the API certificate, which the cluster's own CA signs. Save
+that CA on the machine that runs OpenTofu, and set `SSL_CERT_DIR` to its folder:
+
+```sh
+mkdir -p ~/.config/pve-ca
+ssh root@192.168.1.11 cat /etc/pve/pve-root-ca.pem > ~/.config/pve-ca/pve-root-ca.pem
+```
+
+The system's CAs still work, so the S3 backend isn't affected.
+
+The certificate must list the IP in `proxmox_endpoint`. After changing a node's
+IP, issue a new one on that node:
+
+```sh
+pvecm updatecerts --force
+systemctl reload pveproxy
+```
+
+The new certificate takes its domain from the first `search` entry in the node's
+`/etc/resolv.conf`. It has to be `lan`, because the hub expects `zeus.lan`.
+If Tailscale put its own domain there, run `tailscale set --accept-dns=false`
+on the node first.
 
 The `proxmox_endpoint` and default SSH public key values in `variables.tf` are
 intentionally committed non-secret defaults.

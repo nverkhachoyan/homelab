@@ -1,8 +1,11 @@
 #!/bin/sh
 # Managed by Ansible (ansible, role pinned_neighbors).
-# Pins the other nodes' MAC addresses so a device that wrongly claims a node's
-# IP can't cut the node off from the cluster.
+# Pins the other nodes' and the router's MAC addresses so a device that wrongly
+# claims one of their IPs can't take over this node's traffic to them.
 [ "$IFACE" = vmbr0 ] || exit 0
 {% for host in pinned_neighbors_peers %}
 ip neigh replace {{ hostvars[host].ansible_host }} lladdr {{ hostvars[host].lan_mac }} dev vmbr0 nud permanent # {{ host }}
 {% endfor %}
+{% if gateway_mac is defined %}
+ip neigh replace {{ gateway_ip }} lladdr {{ gateway_mac }} dev vmbr0 nud permanent # router
+{% endif %}
