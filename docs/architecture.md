@@ -11,6 +11,38 @@ Five-node Proxmox cluster (`zeus` `.11`, `poseidon` `.12`, `athena` `.13`, `hera
 - **`hera` (`192.168.1.14`)**: `akademos` general VM (`192.168.1.23`).
 - **`apollo` (`192.168.1.15`)**: no VMs.
 
+## Home network (Dream Router 7)
+
+Set up by hand in the UniFi UI, not in OpenTofu. Download a router backup after changing it.
+
+| Network | VLAN | Range | Firewall zone | For |
+|---|---|---|---|---|
+| `Default` | none | `192.168.1.0/24` | Internal | Servers, computers, phones, and devices that talk to something at home |
+| `IoT` | 20 | `192.168.20.0/24` | IoT | Smart devices that only need the internet |
+
+Each network has its own Wi-Fi name, and the one a device joins decides its network. `IoT` has no IPv6.
+
+### Firewall between zones
+| From → to | Result | Why |
+|---|---|---|
+| Internal → IoT | Allowed, replies included | Phones can control devices directly |
+| IoT → Internal | Blocked, except those replies | A hacked device can't reach the servers or computers |
+| IoT → the router | Only DNS (53), DHCP (67) and mDNS (5353) | Devices need these, but not the admin page |
+| IoT → internet | Allowed | Vendor clouds and notifications |
+
+- The allow rule for the router's services must stay above the rule that blocks the rest: the first match wins.
+- The separate zone does the isolating. In the Internal zone, a VLAN's traffic to `Default` would be allowed.
+- Devices on the same network talk directly, so these rules don't apply between two IoT devices.
+- Public `*.nverk.me` addresses still work from `IoT`, because they go through Cloudflare. Their own logins protect them.
+
+### What stays on `Default`
+Before moving a device, check whether it starts connections to something at home or the hub reaches it by IP.
+- **Echo**: its Thread radio connects the Matter devices.
+- **Matter devices and `matter-pi`**: they need to share a network.
+- **Thermostat and solar monitors**: the hub reaches them by IP. Moving one means updating `hub.yaml` and the hub's network policy.
+- **Gate ESP32 (`192.168.1.17`)**: `matter-pi` reaches the gate lock through it.
+- **Doorbell camera**: calls a webhook on the Frigate VM, so it would need its own firewall exception.
+
 ## Kubernetes (`k3s-server-01`)
 
 ### Network policies
