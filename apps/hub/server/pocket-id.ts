@@ -49,8 +49,8 @@ export interface PocketIdGroup {
 }
 
 export interface PocketIdUserMembership {
-  groups: string[];
-  role: UserRole;
+  groups?: string[];
+  role?: UserRole;
   disabled?: boolean;
 }
 
@@ -150,7 +150,17 @@ export async function syncPocketId(
 
   const userMemberships = new Map<string, PocketIdUserMembership>();
   for (const user of rawUsersResult.items) {
-    const rawRefs = user.userGroups ?? user.groups ?? [];
+    const rawRefs = Array.isArray(user.userGroups)
+      ? user.userGroups
+      : Array.isArray(user.groups)
+        ? user.groups
+        : undefined;
+    if (rawRefs === undefined) {
+      userMemberships.set(user.id, {
+        ...(user.disabled ? { disabled: true } : {}),
+      });
+      continue;
+    }
     const names = [...new Set(rawRefs.map(({ name }) => name))];
     const role: UserRole = names.includes(oidc.adminGroup) ? "admin" : "member";
     userMemberships.set(user.id, {

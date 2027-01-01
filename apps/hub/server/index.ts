@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { sql } from "drizzle-orm";
-import { ActivityLog, notificationToActivity } from "./activity.js";
+import { ActivityLog, notificationToActivity, recordActivityIfEnabled } from "./activity.js";
 import { AlertDismissals } from "./alert-dismissals.js";
 import { collectHubAlerts, createApp } from "./app.js";
 import { createCertMonitor } from "./certs.js";
@@ -75,15 +75,14 @@ async function main() {
   );
   await pluginSettings.load();
 
-  const recordActivityIfEnabled = (source: string, entry: Parameters<ActivityLog["record"]>[1]) => {
-    if (pluginSettings.get(source).muteActivity) return;
-    activity.record(source, entry);
+  const recordActivity = (source: string, entry: Parameters<ActivityLog["record"]>[1]) => {
+    recordActivityIfEnabled(activity, pluginSettings, source, entry);
   };
 
   const notifier = new Notifier({
     db,
     onChange: () => events.emit("invalidate", { topic: "notifications" }),
-    onRecord: (entry) => recordActivityIfEnabled(entry.source, notificationToActivity(entry)),
+    onRecord: (entry) => recordActivity(entry.source, notificationToActivity(entry)),
   });
   await activity.load();
   await notifier.load();
@@ -99,7 +98,7 @@ async function main() {
     notify: async (request) =>
       notifier.send({ ...request, skipSpeaker: pluginSettings.get(request.source).muteVoice }),
     pushToEligible: async (pluginId, request) => mobilePush?.pushToEligible(pluginId, request),
-    recordActivity: recordActivityIfEnabled,
+    recordActivity,
   });
   await host.loadAll(plugins);
   notifier.speaker = host.plugins.find(({ parts }) => parts.speaker)?.parts.speaker;
@@ -178,7 +177,7 @@ async function main() {
       store: openStore<string[]>("active-alerts"),
       pushToMobile: async (alert) => mobilePush.pushAlertToAdmins(alert),
       onTransition: ({ kind, alert }) => {
-        recordActivityIfEnabled(alert.plugin, {
+        recordActivity(alert.plugin, {
           category: "system",
           title: kind === "raised" ? alert.message : `Resolved: ${alert.message}`,
           tone: kind === "raised" ? "warn" : "ok",

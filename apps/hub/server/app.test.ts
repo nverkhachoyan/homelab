@@ -18,6 +18,7 @@ import type { OidcClient } from "./oidc.js";
 import { PermissionManager } from "./permissions.js";
 import type { PluginParts } from "./plugin.js";
 import { PluginHost } from "./plugin-host.js";
+import type { RateLimitConfig } from "./rate-limit.js";
 import { createMemoryStore } from "./store.js";
 import type { HubStatus, NotificationLogEntry, NotifyRequest } from "./types.js";
 
@@ -44,6 +45,9 @@ interface SetupOptions {
   activity?: ActivityLog;
   authStore?: AuthStore;
   oidcClient?: OidcClient;
+  permissions?: PermissionManager;
+  mcpRateLimit?: RateLimitConfig;
+  notifyRateLimit?: RateLimitConfig;
 }
 
 async function setup({
@@ -58,6 +62,9 @@ async function setup({
   activity,
   authStore,
   oidcClient,
+  permissions,
+  mcpRateLimit,
+  notifyRateLimit,
 }: SetupOptions = {}) {
   const { hub: config } = parseConfig(`
 ${authYaml}
@@ -94,6 +101,9 @@ links:
     events,
     authStore,
     oidcClient,
+    permissions,
+    mcpRateLimit,
+    notifyRateLimit,
     isMqttConnected: () => mqttConnected,
     isShuttingDown,
     systemAlerts,
@@ -118,6 +128,7 @@ const lamp: PluginParts = {
     defineTool({
       name: "toggle_lamp",
       description: "Toggle the lamp.",
+      access: "control",
       inputSchema: z.object({ room: z.string() }),
       run: async ({ room }) => `Toggled ${room}.`,
     }),
@@ -677,11 +688,16 @@ test("supports Pocket ID OIDC web login, cookie sessions, CSRF protection, and m
     },
   };
 
+  const permissions = new PermissionManager(["matter"], []);
+  permissions.syncOidcGroups([{ name: "family", friendlyName: "Family" }]);
+  permissions.setPluginAccess("matter", { roles: { family: "control" } });
+
   const { app } = await setup({
     webDir,
     plugins: { matter: controllable },
     authStore,
     oidcClient,
+    permissions,
     authYaml: `
 tokens:
   notify:
@@ -1280,9 +1296,17 @@ test("pushes non-admin activity visibility into SQL so limit returns authorized 
   activity.record("system", { category: "system", title: "Restricted 3", tone: "warn" });
   await activity.flush();
 
+  const permissions = new PermissionManager(["matter", "proxmox-ve"], []);
+  permissions.updateMemberPermissions({
+    ...permissions.getMemberPermissions(),
+    plugins: { matter: "read", "proxmox-ve": "none" },
+    showActivity: true,
+  });
+
   const { app } = await setup({
     authStore,
     activity,
+    permissions,
     plugins: { matter: {}, "proxmox-ve": {} },
   });
 
@@ -1462,7 +1486,38 @@ test("enforces role-based plugin/system permissions and admin user management AP
       body: body === undefined ? undefined : JSON.stringify(body),
     });
 
-  // Family member defaults: sees matter (control) + frigate (read), NOT proxmox-ve or system alerts.
+  // Built-in Default role starts empty: ungrouped member sees no plugins, alerts, or activity until granted.
+  const initialStatus = (await (await asMember("GET", "/api/status")).json()) as HubStatus;
+  assert.deepEqual(initialStatus.plugins, []);
+  assert.deepEqual(initialStatus.alerts, []);
+  assert.equal((await asMember("GET", "/api/activity")).status, 403);
+  assert.equal((await asMember("POST", "/api/plugins/matter/action")).status, 403);
+  assert.equal((await asMember("GET", "/api/plugins/frigate/state")).status, 403);
+  assert.equal((await asMember("GET", "/api/admin/overview")).status, 403);
+
+  // Admin grants matter (control), frigate (read), activity, and speech via the admin API.
+  const overviewRes = await asAdmin("GET", "/api/admin/overview");
+  assert.equal(overviewRes.status, 200);
+  const overview = (await overviewRes.json()) as {
+    permissions: {
+      plugins: Record<string, string>;
+      showSystemSection: boolean;
+      showActivity: boolean;
+      allowSpeech: boolean;
+      hiddenLinks: string[];
+    };
+    users: Array<{ id: string; activeSessionCount: number }>;
+  };
+  assert.equal(overview.users.length, 2);
+
+  const grantRes = await asAdmin("PUT", "/api/admin/permissions", {
+    ...overview.permissions,
+    plugins: { ...overview.permissions.plugins, matter: "control", frigate: "read" },
+    showActivity: true,
+    allowSpeech: true,
+  });
+  assert.equal(grantRes.status, 200);
+
   const memberStatus = (await (await asMember("GET", "/api/status")).json()) as HubStatus;
   assert.deepEqual(
     memberStatus.plugins.map((p) => p.id),
@@ -1479,7 +1534,6 @@ test("enforces role-based plugin/system permissions and admin user management AP
   assert.equal((await asMember("GET", "/api/plugins/frigate/state")).status, 200);
   assert.equal((await asMember("POST", "/api/plugins/frigate/action")).status, 403);
   assert.equal((await asMember("GET", "/api/plugins/proxmox-ve/state")).status, 403);
-  assert.equal((await asMember("GET", "/api/admin/overview")).status, 403);
 
   // Activity feed hides system/proxmox events from family member.
   const memberActivity = (await (await asMember("GET", "/api/activity")).json()) as {
@@ -1490,24 +1544,15 @@ test("enforces role-based plugin/system permissions and admin user management AP
     ["Blinds opened"],
   );
 
-  // Admin can inspect overview & grant read access to proxmox-ve + disable speech.
-  const overviewRes = await asAdmin("GET", "/api/admin/overview");
-  assert.equal(overviewRes.status, 200);
-  const overview = (await overviewRes.json()) as {
-    permissions: {
-      plugins: Record<string, string>;
-      showSystemSection: boolean;
-      showActivity: boolean;
-      allowSpeech: boolean;
-      hiddenLinks: string[];
-    };
-    users: Array<{ id: string; activeSessionCount: number }>;
-  };
-  assert.equal(overview.users.length, 2);
-
   const updateRes = await asAdmin("PUT", "/api/admin/permissions", {
     ...overview.permissions,
-    plugins: { ...overview.permissions.plugins, "proxmox-ve": "read" },
+    plugins: {
+      ...overview.permissions.plugins,
+      matter: "control",
+      frigate: "read",
+      "proxmox-ve": "read",
+    },
+    showActivity: true,
     allowSpeech: false,
   });
   assert.equal(updateRes.status, 200);
@@ -1828,4 +1873,310 @@ database:
   });
   assert.equal(delSelf.status, 200);
   assert.match(delSelf.headers.get("set-cookie") ?? "", /^hub_session=;.*Max-Age=0;/);
+});
+
+test("enforces per-tool MCP permissions, filters get_recent_activity for non-admin tokens, and audits control calls", async () => {
+  const activity = new ActivityLog();
+  activity.record("matter", { category: "home", title: "Blinds opened", tone: "ok" });
+  activity.record("kubernetes", { category: "system", title: "Node ready", tone: "ok" });
+  activity.record("gate-lock", {
+    category: "security",
+    title: "Gate unlocked by Max",
+    tone: "warn",
+  });
+  activity.record("frigate", { category: "security", title: "Person on porch", tone: "warn" });
+  activity.record("frigate", { category: "notify", title: "Someone is at the door", tone: "ok" });
+
+  const matterPlugin: PluginParts = {
+    tools: [
+      defineTool({
+        name: "get_matter_status",
+        description: "Get matter status.",
+        access: "read",
+        inputSchema: z.object({}),
+        run: async () => JSON.stringify({ ok: true }),
+      }),
+      defineTool({
+        name: "control_blinds",
+        description: "Control blinds.",
+        access: "control",
+        inputSchema: z.object({ action: z.string(), fail: z.boolean().default(false) }),
+        run: async ({ action, fail }) => {
+          if (fail) throw new Error("bridge offline");
+          return `Blinds ${action}`;
+        },
+      }),
+    ],
+  };
+
+  const { app } = await setup({
+    activity,
+    plugins: { matter: matterPlugin, frigate: {}, "gate-lock": {} },
+    authYaml: `
+tokens:
+  notifyOnly:
+    token: tok-notify-mcp
+    scopes: [notify, mcp]
+  notifyReader:
+    token: tok-notify-mcp-read
+    scopes: [notify, mcp, read]
+  agent:
+    token: tok-agent
+    scopes: [mcp, read, control]
+  adminTok:
+    token: tok-admin
+    scopes: [admin]
+`,
+  });
+
+  const postMcp = async (token: string, body: unknown) => {
+    const res = await app.request("/mcp", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+    assert.equal(res.status, 200);
+    return res.json();
+  };
+
+  // [notify, mcp] can ONLY list & call speak/announce.
+  const listNotifyOnly = (await postMcp("tok-notify-mcp", rpc("tools/list"))) as {
+    result: { tools: Array<{ name: string }> };
+  };
+  assert.deepEqual(
+    listNotifyOnly.result.tools.map((t) => t.name),
+    ["speak", "announce"],
+  );
+  const deniedActivity = (await postMcp(
+    "tok-notify-mcp",
+    rpc("tools/call", { name: "get_recent_activity", arguments: {} }),
+  )) as { error: { code: number; message: string } };
+  assert.equal(deniedActivity.error.code, -32003);
+  assert.match(deniedActivity.error.message, /Forbidden/);
+
+  // [notify, mcp, read] (NOTIFY_API_TOKEN profile) lists speech + read tools, blocks control tools.
+  const listNotifyReader = (await postMcp("tok-notify-mcp-read", rpc("tools/list"))) as {
+    result: { tools: Array<{ name: string }> };
+  };
+  assert.deepEqual(
+    listNotifyReader.result.tools.map((t) => t.name),
+    ["speak", "announce", "get_recent_activity", "get_matter_status"],
+  );
+  const deniedControl = (await postMcp(
+    "tok-notify-mcp-read",
+    rpc("tools/call", { name: "control_blinds", arguments: { action: "open" } }),
+  )) as { error: { code: number; message: string } };
+  assert.equal(deniedControl.error.code, -32003);
+
+  // get_recent_activity for non-admin read token excludes gate-lock, frigate, and security events.
+  const readerActivityRes = (await postMcp(
+    "tok-notify-mcp-read",
+    rpc("tools/call", { name: "get_recent_activity", arguments: { limit: 25 } }),
+  )) as { result: { content: Array<{ text: string }> } };
+  const readerEvents = (
+    JSON.parse(readerActivityRes.result.content[0].text) as {
+      events: Array<{ source: string; title: string }>;
+    }
+  ).events;
+  assert.deepEqual(
+    readerEvents.map((e) => e.title),
+    ["Node ready", "Blinds opened"],
+  );
+
+  // Even querying category=security directly returns empty for non-admin read token.
+  const readerSecurityRes = (await postMcp(
+    "tok-notify-mcp-read",
+    rpc("tools/call", { name: "get_recent_activity", arguments: { category: "security" } }),
+  )) as { result: { content: Array<{ text: string }> } };
+  assert.deepEqual(
+    (JSON.parse(readerSecurityRes.result.content[0].text) as { events: unknown[] }).events,
+    [],
+  );
+
+  // Admin token sees all tools and all activity including gate-lock and frigate.
+  const adminActivityRes = (await postMcp(
+    "tok-admin",
+    rpc("tools/call", { name: "get_recent_activity", arguments: { limit: 25 } }),
+  )) as { result: { content: Array<{ text: string }> } };
+  const adminEvents = (
+    JSON.parse(adminActivityRes.result.content[0].text) as { events: Array<{ title: string }> }
+  ).events;
+  assert.equal(adminEvents.length, 5);
+
+  // Calling speak via MCP does not emit a duplicate "MCP: speak" audit entry; read tools emit none.
+  const beforeCount = activity.list().length;
+  await postMcp(
+    "tok-notify-mcp-read",
+    rpc("tools/call", { name: "speak", arguments: { message: "hello" } }),
+  );
+  await postMcp(
+    "tok-notify-mcp-read",
+    rpc("tools/call", { name: "get_matter_status", arguments: {} }),
+  );
+  assert.equal(activity.list().length, beforeCount);
+
+  // Control tools via named token record central MCP audit entries on both success and failure.
+  const controlOk = (await postMcp(
+    "tok-agent",
+    rpc("tools/call", { name: "control_blinds", arguments: { action: "open" } }),
+  )) as { result: { content: Array<{ text: string }> } };
+  assert.equal(controlOk.result.content[0].text, "Blinds open");
+
+  const controlFail = (await postMcp(
+    "tok-agent",
+    rpc("tools/call", { name: "control_blinds", arguments: { action: "open", fail: true } }),
+  )) as { result: { isError: boolean } };
+  assert.equal(controlFail.result.isError, true);
+
+  const audited = activity.list().filter((e) => e.title.startsWith("MCP: "));
+  assert.deepEqual(
+    audited.map(({ source, category, title, detail, tone }) => ({
+      source,
+      category,
+      title,
+      detail,
+      tone,
+    })),
+    [
+      {
+        source: "matter",
+        category: "home",
+        title: "MCP: control_blinds",
+        detail: "By token:agent (failed: bridge offline)",
+        tone: "err",
+      },
+      {
+        source: "matter",
+        category: "home",
+        title: "MCP: control_blinds",
+        detail: "By token:agent",
+        tone: "ok",
+      },
+    ],
+  );
+});
+
+test("rate-limits /mcp, /speak, and /announce per caller with 429 and Retry-After", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const { app } = await setup({
+    mcpRateLimit: { max: 2, windowMs: 60_000 },
+    notifyRateLimit: { max: 2, windowMs: 60_000 },
+    authYaml: `
+tokens:
+  callerA:
+    token: tok-a
+    scopes: [notify, mcp]
+  callerB:
+    token: tok-b
+    scopes: [notify, mcp]
+`,
+  });
+
+  const callMcp = (token: string) =>
+    app.request("/mcp", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify(rpc("ping")),
+    });
+  const callNotify = (token: string, path: "/speak" | "/announce") =>
+    app.request(path, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ message: "hi" }),
+    });
+
+  // /mcp rate limit per caller
+  assert.equal((await callMcp("tok-a")).status, 200);
+  assert.equal((await callMcp("tok-a")).status, 200);
+  const limitedMcp = await callMcp("tok-a");
+  assert.equal(limitedMcp.status, 429);
+  assert.ok(Number(limitedMcp.headers.get("retry-after")) >= 1);
+  // Distinct caller still allowed.
+  assert.equal((await callMcp("tok-b")).status, 200);
+
+  // /speak and /announce share the notify bucket (independent from /mcp)
+  assert.equal((await callNotify("tok-a", "/speak")).status, 200);
+  assert.equal((await callNotify("tok-a", "/announce")).status, 200);
+  const limitedNotify = await callNotify("tok-a", "/speak");
+  assert.equal(limitedNotify.status, 429);
+  assert.ok(Number(limitedNotify.headers.get("retry-after")) >= 1);
+  // Distinct caller still allowed.
+  assert.equal((await callNotify("tok-b", "/announce")).status, 200);
+});
+
+test("charges MCP rate limiter per JSON-RPC batch item", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  let calls = 0;
+  const counter: PluginParts = {
+    tools: [
+      defineTool({
+        name: "count_ping",
+        description: "Count calls.",
+        access: "read",
+        inputSchema: z.object({}),
+        run: async () => {
+          calls += 1;
+          return String(calls);
+        },
+      }),
+    ],
+  };
+
+  const { app } = await setup({
+    plugins: { counter },
+    mcpRateLimit: { max: 50, windowMs: 60_000 },
+  });
+
+  const postBatch = (size: number) =>
+    app.request("/mcp", {
+      method: "POST",
+      headers: { authorization: "Bearer secret", "content-type": "application/json" },
+      body: JSON.stringify(
+        Array.from({ length: size }, (_, i) =>
+          rpc("tools/call", { name: "count_ping", arguments: {} }, i + 1),
+        ),
+      ),
+    });
+
+  // A 50-item batch consumes all 50 units in the window.
+  const first = await postBatch(50);
+  assert.equal(first.status, 200);
+  assert.equal(calls, 50);
+
+  // The very next single request is rate-limited before invoking any tool.
+  const nextSingle = await app.request("/mcp", {
+    method: "POST",
+    headers: { authorization: "Bearer secret", "content-type": "application/json" },
+    body: JSON.stringify(rpc("tools/call", { name: "count_ping", arguments: {} })),
+  });
+  assert.equal(nextSingle.status, 429);
+  assert.ok(Number(nextSingle.headers.get("retry-after")) >= 1);
+  assert.equal(calls, 50);
+
+  // A batch larger than the remaining budget is rejected without executing any items.
+  const { app: smallApp } = await setup({
+    plugins: { counter },
+    mcpRateLimit: { max: 60, windowMs: 60_000 },
+  });
+  const sendSmall = (size: number) =>
+    smallApp.request("/mcp", {
+      method: "POST",
+      headers: { authorization: "Bearer secret", "content-type": "application/json" },
+      body: JSON.stringify(
+        Array.from({ length: size }, (_, i) =>
+          rpc("tools/call", { name: "count_ping", arguments: {} }, i + 1),
+        ),
+      ),
+    });
+
+  calls = 0;
+  assert.equal((await sendSmall(50)).status, 200);
+  assert.equal(calls, 50);
+  const secondBatch = await sendSmall(50);
+  assert.equal(secondBatch.status, 429);
+  assert.ok(Number(secondBatch.headers.get("retry-after")) >= 1);
+  assert.equal(calls, 50);
 });

@@ -23,6 +23,7 @@ export default definePlugin({
         defineTool({
           name: "get_proxmox_status",
           description: "Get Proxmox VE node health, CPU, memory, root disk and storage usage.",
+          access: "read",
           inputSchema: z.strictObject({}),
           async run() {
             return JSON.stringify(cluster.getStatus());

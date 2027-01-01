@@ -13,6 +13,7 @@ export function createDiffuserTools(
       name: "get_diffuser",
       description:
         "Get the scent diffuser's state, oil level, onboard device settings, warnings, and auto-scent settings.",
+      access: "read",
       inputSchema: z.object({}),
       async run() {
         return JSON.stringify({
@@ -27,6 +28,7 @@ export function createDiffuserTools(
       description:
         "Run the scent diffuser for a short burst. Returns the id of the sent command; " +
         "check get_diffuser for the result.",
+      access: "control",
       inputSchema: z.strictObject({
         durationSeconds: z
           .int()
@@ -44,6 +46,7 @@ export function createDiffuserTools(
       name: "configure_diffuser",
       description:
         "Update the scent diffuser's onboard hardware settings (mode, grade 1–20, schedules, internal fan, child lock, clock sync).",
+      access: "control",
       inputSchema: z
         .strictObject({
           fan: z.boolean().optional(),

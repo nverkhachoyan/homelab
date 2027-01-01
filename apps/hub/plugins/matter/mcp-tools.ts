@@ -56,6 +56,7 @@ export function createMatterTools<Device extends BlindsDevice>({
     defineTool({
       name: "get_matter_status",
       description: "Get the state of all Matter blinds (with their schedules) and lights.",
+      access: "read",
       inputSchema: z.object({}),
       async run() {
         return JSON.stringify({
@@ -67,6 +68,7 @@ export function createMatterTools<Device extends BlindsDevice>({
     defineTool({
       name: "control_blinds",
       description: "Open, close, stop or move a set of blinds to a position.",
+      access: "control",
       inputSchema: z
         .strictObject({
           id: deviceId("blind"),
@@ -97,6 +99,7 @@ export function createMatterTools<Device extends BlindsDevice>({
     defineTool({
       name: "control_light",
       description: "Turn a light on or off, or set its brightness, color or white tone.",
+      access: "control",
       inputSchema: z
         .strictObject({
           id: deviceId("light"),
@@ -162,6 +165,7 @@ export function createMatterTools<Device extends BlindsDevice>({
       name: "update_blinds_schedule",
       description:
         "Replace the daily schedule of a set of blinds. All existing moves are overwritten.",
+      access: "control",
       inputSchema: z.strictObject({
         id: deviceId("blind"),
         enabled: scheduleSchema.shape.enabled.describe("Whether the schedule runs."),

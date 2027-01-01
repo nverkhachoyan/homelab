@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
 import { z } from "zod";
-import { createRpcHandler, defineTool, HUB_VERSION } from "./rpc.js";
+import { PermissionManager } from "../permissions.js";
+import { canRunMcpTool, createRpcHandler, defineTool, HUB_VERSION } from "./rpc.js";
 
 const handle = createRpcHandler([
   defineTool({
@@ -93,4 +94,132 @@ test("syncs initialize serverInfo.version with package.json", async () => {
     result: { serverInfo: { name: string; version: string } };
   };
   assert.deepEqual(init.result.serverInfo, { name: "homelab-hub", version: pkg.version });
+});
+
+test("defineTool defaults to fail-closed control access and mutatesState derived from access", () => {
+  const defaultTool = defineTool({
+    name: "unspecified",
+    description: "",
+    inputSchema: z.object({}),
+    run: async () => "ok",
+  });
+  assert.equal(defaultTool.access, "control");
+  assert.equal(defaultTool.mutatesState, true);
+
+  const readTool = defineTool({
+    name: "reader",
+    description: "",
+    access: "read",
+    inputSchema: z.object({}),
+    run: async () => "ok",
+  });
+  assert.equal(readTool.access, "read");
+  assert.equal(readTool.mutatesState, false);
+
+  const notifyTool = defineTool({
+    name: "speaker",
+    description: "",
+    access: "notify",
+    inputSchema: z.object({}),
+    run: async () => "ok",
+  });
+  assert.equal(notifyTool.access, "notify");
+  assert.equal(notifyTool.mutatesState, true);
+});
+
+test("enforces per-tool authorization on tools/list and tools/call and invokes onToolCall audit hook", async () => {
+  const perms = new PermissionManager(["matter", "kubernetes", "gate-lock"], []);
+  const auditEvents: Array<{ name: string; actor?: string; ok: boolean; error?: string }> = [];
+  const tools = [
+    defineTool({
+      name: "speak",
+      description: "Speak",
+      access: "notify",
+      inputSchema: z.object({ message: z.string() }),
+      run: async ({ message }) => message,
+    }),
+    defineTool({
+      name: "get_matter_status",
+      description: "Read matter",
+      access: "read",
+      pluginId: "matter",
+      inputSchema: z.object({}),
+      run: async () => "ok",
+    }),
+    defineTool({
+      name: "control_blinds",
+      description: "Control blinds",
+      access: "control",
+      pluginId: "matter",
+      inputSchema: z.object({ fail: z.boolean().default(false) }),
+      run: async ({ fail }) => {
+        if (fail) throw new Error("motor jammed");
+        return "moved";
+      },
+    }),
+    defineTool({
+      name: "get_recent_activity",
+      description: "Read activity",
+      access: "read",
+      inputSchema: z.object({}),
+      run: async () => "[]",
+    }),
+  ];
+
+  const rpc = createRpcHandler(tools, {
+    canAccess: (tool, ctx) => (ctx ? canRunMcpTool(tool, ctx.principal, perms) : false),
+    onToolCall: ({ tool, context, ok, error }) => {
+      auditEvents.push({ name: tool.name, actor: context?.actor, ok, error });
+    },
+  });
+
+  const notifyOnly = { principal: { scopes: ["notify", "mcp"] as const }, actor: "token:notify" };
+  const notifyRead = {
+    principal: { scopes: ["notify", "mcp", "read"] as const },
+    actor: "token:notify",
+  };
+  const admin = { principal: { scopes: ["admin"] as const }, actor: "token:api" };
+
+  // [notify, mcp] sees only speak; calling read or control fails with -32003 Forbidden.
+  const listNotifyOnly = (await rpc({ id: 1, method: "tools/list" }, notifyOnly)) as {
+    result: { tools: Array<{ name: string }> };
+  };
+  assert.deepEqual(
+    listNotifyOnly.result.tools.map((t) => t.name),
+    ["speak"],
+  );
+  const deniedRead = (await rpc(
+    { id: 2, method: "tools/call", params: { name: "get_matter_status", arguments: {} } },
+    notifyOnly,
+  )) as { error: { code: number; message: string } };
+  assert.equal(deniedRead.error.code, -32003);
+  assert.match(deniedRead.error.message, /Forbidden/);
+
+  // [notify, mcp, read] sees speak + read tools, NOT control_blinds.
+  const listNotifyRead = (await rpc({ id: 3, method: "tools/list" }, notifyRead)) as {
+    result: { tools: Array<{ name: string }> };
+  };
+  assert.deepEqual(
+    listNotifyRead.result.tools.map((t) => t.name),
+    ["speak", "get_matter_status", "get_recent_activity"],
+  );
+  const deniedControl = (await rpc(
+    { id: 4, method: "tools/call", params: { name: "control_blinds", arguments: {} } },
+    notifyRead,
+  )) as { error: { code: number; message: string } };
+  assert.equal(deniedControl.error.code, -32003);
+
+  // Admin can list and invoke control_blinds; onToolCall fires on both ok and runtime error.
+  await rpc(
+    { id: 5, method: "tools/call", params: { name: "control_blinds", arguments: {} } },
+    admin,
+  );
+  await rpc(
+    { id: 6, method: "tools/call", params: { name: "control_blinds", arguments: { fail: true } } },
+    admin,
+  );
+  assert.deepEqual(auditEvents, [
+    { name: "control_blinds", actor: "token:api", ok: true, error: undefined },
+    { name: "control_blinds", actor: "token:api", ok: false, error: "motor jammed" },
+  ]);
 });

@@ -14,6 +14,7 @@ export function createMediaTools({
       description:
         "Get Jellyfin library counts and active sessions, Real-Debrid account status, and any " +
         "configured Jellyseerr, Radarr, Sonarr, and Decypharr status.",
+      access: "read",
       inputSchema: z.object({}),
       async run() {
         return JSON.stringify(await getStatus());
@@ -22,6 +23,7 @@ export function createMediaTools({
     defineTool({
       name: "scan_jellyfin_library",
       description: "Start a Jellyfin library scan to pick up newly added media.",
+      access: "control",
       inputSchema: z.object({}),
       async run() {
         await scanLibrary();

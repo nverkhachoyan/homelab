@@ -15,6 +15,8 @@ import {
   formatSessionCookie,
   hasScope,
   isSecureOrigin,
+  parseBearerToken,
+  timingSafeEqualString,
 } from "./auth.js";
 import { type AuthRateLimitConfig, createAuthRoutes } from "./auth-routes.js";
 import type { AuthScope, HubConfig } from "./config.js";
@@ -33,6 +35,11 @@ import { PermissionManager, type Principal } from "./permissions.js";
 import { PhoneAlerts } from "./phone-alerts.js";
 import type { PluginHost } from "./plugin-host.js";
 import { PluginSettingsManager } from "./plugin-settings.js";
+import {
+  createCallerRateLimiter,
+  createCallerRateLimitMiddleware,
+  type RateLimitConfig,
+} from "./rate-limit.js";
 import { canViewNotifications, createActivityRoutes } from "./routes/activity.js";
 import { createAlertsRoutes, listPhoneAlerts } from "./routes/alerts.js";
 import { type AppEnv, getPrincipal, requireScope } from "./routes/context.js";
@@ -67,6 +74,8 @@ interface AppOptions {
   authStore?: AuthStore;
   oidcClient?: OidcClient;
   authRateLimit?: AuthRateLimitConfig;
+  mcpRateLimit?: RateLimitConfig;
+  notifyRateLimit?: RateLimitConfig;
   permissions?: PermissionManager;
   pluginSettings?: PluginSettingsManager;
   syncPocketIdGroups?: () => Promise<void>;
@@ -215,6 +224,25 @@ function mountWebAssets(app: Hono<AppEnv>, webDir: string, oidcEnabled: boolean)
   app.get("*", (c) => c.html(indexHtml));
 }
 
+function resolveTokenLabel(
+  headers: Headers,
+  config: Pick<HubConfig, "apiToken" | "tokens">,
+): string | undefined {
+  const candidate = parseBearerToken(headers.get("authorization"));
+  if (!candidate) return undefined;
+  const matched: string[] = [];
+  if (config.tokens) {
+    for (const [name, entry] of Object.entries(config.tokens)) {
+      if (timingSafeEqualString(candidate, entry.token)) matched.push(name);
+    }
+  }
+  if (matched.length > 0) return `token:${matched.join("+")}`;
+  if (config.apiToken && timingSafeEqualString(candidate, config.apiToken)) {
+    return "token:api";
+  }
+  return undefined;
+}
+
 export function createApp({
   config,
   host,
@@ -224,6 +252,8 @@ export function createApp({
   authStore,
   oidcClient,
   authRateLimit,
+  mcpRateLimit: mcpRateLimitConfig,
+  notifyRateLimit,
   permissions,
   pluginSettings,
   syncPocketIdGroups,
@@ -338,6 +368,9 @@ export function createApp({
     c.set("user", auth.user);
     c.set("scopes", auth.scopes ?? []);
     c.set("authMethod", auth.method);
+    if (auth.method === "token") {
+      c.set("tokenLabel", resolveTokenLabel(c.req.raw.headers, config));
+    }
     c.set("sessionId", auth.sessionId);
     if (auth.refreshedCookie) {
       c.header(
@@ -445,8 +478,15 @@ export function createApp({
 
   registerEventStream(app, { events, perms, isShuttingDown });
 
+  const notifyRateLimiter = createCallerRateLimitMiddleware({
+    bucket: "notify",
+    config: notifyRateLimit,
+    trustProxy: config.trustProxy,
+    trustedProxyCidrs: config.trustedProxyCidrs,
+  });
+
   for (const mode of ["speak", "announce"] satisfies NotifyMode[]) {
-    app.post(`/${mode}`, requireScope("notify"), async (c) => {
+    app.post(`/${mode}`, requireScope("notify"), notifyRateLimiter, async (c) => {
       if (!perms.canSpeak(getPrincipal(c))) {
         return c.json({ error: "forbidden" }, 403);
       }
@@ -455,11 +495,35 @@ export function createApp({
     });
   }
 
+  const mcpRateLimit = createCallerRateLimiter({
+    bucket: "mcp",
+    config: mcpRateLimitConfig,
+    trustProxy: config.trustProxy,
+    trustedProxyCidrs: config.trustedProxyCidrs,
+  });
   app.use("/mcp", requireScope("mcp"));
   const speechTools = notifier.speaker ? createSpeechTools(notifier) : [];
-  const activityTools = activity ? createActivityTools(activity) : [];
-  const pluginTools = host.plugins.flatMap(({ parts }) => parts.tools ?? []);
-  app.route("/", createMcpRoutes([...speechTools, ...activityTools, ...pluginTools]));
+  const activityTools = activity ? createActivityTools(activity, perms, pluginIds) : [];
+  const pluginTools = host.plugins.flatMap(({ id, parts }) =>
+    (parts.tools ?? []).map((tool) => (tool.pluginId ? tool : { ...tool, pluginId: id })),
+  );
+  app.route(
+    "/",
+    createMcpRoutes([...speechTools, ...activityTools, ...pluginTools], {
+      permissions: perms,
+      activity,
+      rateLimit: mcpRateLimit,
+      resolveContext: (c) => ({
+        principal: getPrincipal(c),
+        actor:
+          c.get("user")?.name ??
+          c.get("tokenLabel") ??
+          c.get("userEmail") ??
+          c.get("authMethod") ??
+          "mcp",
+      }),
+    }),
+  );
 
   mountPlugins(app, { host, perms, isPostTo });
   app.all("/api/*", (c) => c.json({ error: "not found" }, 404));

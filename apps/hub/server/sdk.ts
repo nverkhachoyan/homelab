@@ -8,7 +8,7 @@ export { errorMessage } from "./errors.js";
 export { getUser, optionalQuery, readBody, readQuery, upstream } from "./http.js";
 export { getLocalJson, HttpStatusError } from "./local-https.js";
 export type { Logger } from "./logger.js";
-export { defineTool, type McpTool } from "./mcp/rpc.js";
+export { defineTool, type McpTool, type McpToolAccess, type McpToolContext } from "./mcp/rpc.js";
 export { type MqttClient, type MqttMessage, topicMatches } from "./mqtt.js";
 export { definePlugin, type PluginContext } from "./plugin.js";
 export { createMemoryStore, type Store } from "./store.js";

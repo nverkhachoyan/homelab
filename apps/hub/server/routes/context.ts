@@ -10,6 +10,7 @@ export interface AppVariables {
   user?: AuthUser;
   scopes: readonly AuthScope[];
   authMethod?: AuthMethod;
+  tokenLabel?: string;
   sessionId?: string;
   rejectReason?: string;
 }

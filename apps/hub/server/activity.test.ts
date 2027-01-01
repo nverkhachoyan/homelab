@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ActivityLog, notificationToActivity } from "./activity.js";
+import { ActivityLog, notificationToActivity, recordActivityIfEnabled } from "./activity.js";
 import { openTestDb } from "./db/test-db.js";
+import { PluginSettingsManager } from "./plugin-settings.js";
 import type { NotificationLogEntry } from "./types.js";
 
 test("records, filters, caps, and persists activity entries", async (t) => {
@@ -138,4 +139,71 @@ test("query escapes LIKE wildcards and handles NUL bytes cleanly", async (t) => 
   );
   assert.deepEqual(await activity.query({ q: "_" }), []);
   assert.deepEqual(await activity.query({ q: "abc\0def" }), []);
+});
+
+test("recordActivityIfEnabled never silences gate-lock events while honoring muteActivity for other plugins", () => {
+  const activity = new ActivityLog();
+  const settings = new PluginSettingsManager();
+  settings.update("gate-lock", { muteActivity: true });
+  settings.update("frigate", { muteActivity: true });
+  settings.update("matter", { muteActivity: true });
+
+  assert.equal(
+    recordActivityIfEnabled(activity, settings, "matter", {
+      category: "home",
+      title: "Blinds opened",
+    }),
+    null,
+  );
+  assert.equal(
+    recordActivityIfEnabled(activity, settings, "frigate", {
+      category: "notify",
+      title: "Doorbell announcement",
+    }),
+    null,
+  );
+  assert.equal(
+    recordActivityIfEnabled(activity, settings, "frigate", {
+      category: "security",
+      title: "Person on front",
+      tone: "warn",
+    }),
+    null,
+  );
+
+  const gateEvent = recordActivityIfEnabled(activity, settings, "gate-lock", {
+    category: "security",
+    title: "Gate unlocked by Max",
+    tone: "warn",
+  });
+  assert.ok(gateEvent);
+  assert.deepEqual(
+    activity.list().map((e) => [e.source, e.category, e.title]),
+    [["gate-lock", "security", "Gate unlocked by Max"]],
+  );
+});
+
+test("list and query honor excludeSecurityCategory", async (t) => {
+  const { db } = await openTestDb(t);
+  let tick = Date.parse("2026-12-30T10:00:00Z");
+  const activity = new ActivityLog({
+    db,
+    now: () => {
+      tick += 1000;
+      return tick;
+    },
+  });
+  activity.record("matter", { category: "home", title: "Blind opened" });
+  activity.record("gate-lock", { category: "security", title: "Gate unlocked" });
+  activity.record("custom-sec", { category: "security", title: "Audit event" });
+  await activity.flush();
+
+  assert.deepEqual(
+    activity.list({ excludeSecurityCategory: true }).map((e) => e.title),
+    ["Blind opened"],
+  );
+  assert.deepEqual(
+    (await activity.query({ excludeSecurityCategory: true })).map((e) => e.title),
+    ["Blind opened"],
+  );
 });

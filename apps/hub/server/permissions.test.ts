@@ -19,23 +19,18 @@ const plugins = [
   "gate-lock",
 ];
 
-test("builds home-first defaults for family members", () => {
+test("builds empty least-privilege defaults for the built-in Default role", () => {
   const defaults = buildDefaultPermissions(plugins, links);
-  assert.equal(defaults.plugins["homekit-thermostat"], "control");
-  assert.equal(defaults.plugins.matter, "control");
-  assert.equal(defaults.plugins.frigate, "read");
-  assert.equal(defaults.plugins["proxmox-ve"], "none");
-  assert.equal(defaults.plugins.kubernetes, "none");
-  assert.equal(defaults.plugins["notion-tasks"], "none");
-  // It opens the gate, so an admin has to grant it.
-  assert.equal(defaults.plugins["gate-lock"], "none");
+  for (const id of plugins) {
+    assert.equal(defaults.plugins[id], "none", id);
+  }
   assert.equal(defaults.showSystemSection, false);
-  assert.equal(defaults.showActivity, true);
-  assert.equal(defaults.allowSpeech, true);
-  assert.deepEqual(defaults.hiddenLinks, [
-    "https://radarr.example.com",
-    "https://sonarr.example.com",
-  ]);
+  assert.equal(defaults.showActivity, false);
+  assert.equal(defaults.allowSpeech, false);
+  assert.deepEqual(
+    defaults.hiddenLinks,
+    links.map((l) => l.url),
+  );
 });
 
 test("enforces member permissions while keeping admin unrestricted", () => {
@@ -57,29 +52,56 @@ test("enforces member permissions while keeping admin unrestricted", () => {
   assert.equal(manager.canViewSystem(admin), true);
   assert.equal(manager.filterLinks(admin).length, 4);
 
-  assert.equal(manager.canAccessPlugin(member, "matter", "control"), true);
-  assert.equal(manager.canAccessPlugin(member, "frigate", "read"), true);
-  assert.equal(manager.canAccessPlugin(member, "frigate", "control"), false);
+  // Built-in Default role starts empty so ungrouped members have no access until granted.
+  assert.equal(manager.canAccessPlugin(member, "matter", "read"), false);
+  assert.equal(manager.canAccessPlugin(member, "frigate", "read"), false);
   assert.equal(manager.canAccessPlugin(member, "proxmox-ve", "read"), false);
   assert.equal(manager.canViewSystem(member), false);
-  assert.deepEqual(
-    manager.filterLinks(member).map((l) => l.label),
-    ["Jellyfin", "Requests"],
-  );
+  assert.equal(manager.canViewActivity(member), false);
+  assert.equal(manager.canSpeak(member), false);
+  assert.deepEqual(manager.filterLinks(member), []);
 
   const current = manager.getMemberPermissions();
   manager.updateMemberPermissions({
     ...current,
-    plugins: { ...current.plugins, "proxmox-ve": "read" },
+    plugins: { ...current.plugins, matter: "control", frigate: "read", "proxmox-ve": "read" },
     showSystemSection: true,
-    allowSpeech: false,
+    showActivity: true,
+    allowSpeech: true,
+    hiddenLinks: ["https://radarr.example.com", "https://sonarr.example.com"],
   });
 
   assert.equal(changes, 1);
+  assert.equal(manager.canAccessPlugin(member, "matter", "control"), true);
+  assert.equal(manager.canAccessPlugin(member, "frigate", "read"), true);
+  assert.equal(manager.canAccessPlugin(member, "frigate", "control"), false);
   assert.equal(manager.canAccessPlugin(member, "proxmox-ve", "read"), true);
   assert.equal(manager.canAccessPlugin(member, "proxmox-ve", "control"), false);
   assert.equal(manager.canViewSystem(member), true);
-  assert.equal(manager.canSpeak(member), false);
+  assert.equal(manager.canViewActivity(member), true);
+  assert.equal(manager.canSpeak(member), true);
+  assert.deepEqual(
+    manager.filterLinks(member).map((l) => l.label),
+    ["Jellyfin", "Requests"],
+  );
+});
+
+test("restricts non-admin API tokens from gate-lock and frigate while preserving admin and member rules", () => {
+  const manager = new PermissionManager(plugins, links);
+  const readToken = { scopes: ["notify", "mcp", "read"] as const };
+  const controlToken = { scopes: ["mcp", "read", "control"] as const };
+  const adminToken = { scopes: ["admin"] as const };
+
+  assert.equal(manager.pluginAccess(readToken, "matter"), "read");
+  assert.equal(manager.pluginAccess(readToken, "gate-lock"), "none");
+  assert.equal(manager.pluginAccess(readToken, "frigate"), "none");
+
+  assert.equal(manager.pluginAccess(controlToken, "matter"), "control");
+  assert.equal(manager.pluginAccess(controlToken, "gate-lock"), "none");
+  assert.equal(manager.pluginAccess(controlToken, "frigate"), "none");
+
+  assert.equal(manager.pluginAccess(adminToken, "gate-lock"), "control");
+  assert.equal(manager.pluginAccess(adminToken, "frigate"), "control");
 });
 
 test("resolves Pocket ID group roles additively and applies per-user overrides on top", () => {
@@ -95,7 +117,15 @@ test("resolves Pocket ID group roles additively and applies per-user overrides o
   const roleIds = manager.getRoles().map((r) => r.id);
   assert.deepEqual(roleIds, ["default", "family", "gate", "guests"]);
 
-  // "family" inherits default home access; new groups start least-privilege.
+  // Freshly synced groups (including family when Default is empty) start least-privilege.
+  const familyMember = {
+    user: { id: "u-family", name: "Family", role: "member" as const, groups: ["family"] },
+    scopes: ["read", "control", "notify"] as const,
+  };
+  assert.equal(manager.pluginAccess(familyMember, "matter"), "none");
+  assert.equal(manager.pluginAccess(familyMember, "frigate"), "none");
+  assert.equal(manager.canViewActivity(familyMember), false);
+
   const guest = {
     user: { id: "u-guest", name: "Guest", role: "member" as const, groups: ["guests"] },
     scopes: ["read", "control", "notify"] as const,

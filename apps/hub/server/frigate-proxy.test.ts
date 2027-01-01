@@ -745,7 +745,14 @@ test("viewing access is enough for WebRTC signaling, and for no other POST", asy
     });
   const member = { authorization: `Bearer ${token}` };
 
-  assert.equal(permissions.getMemberPermissions().plugins.frigate, "read");
+  // Built-in Default role starts empty so members cannot view cameras until granted.
+  assert.equal(permissions.getMemberPermissions().plugins.frigate, "none");
+  assert.equal((await send(WEBRTC, member)).status, 403);
+
+  permissions.updateMemberPermissions({
+    ...permissions.getMemberPermissions(),
+    plugins: { frigate: "read" },
+  });
   assert.equal((await send(WEBRTC)).status, 401);
   assert.equal((await send(WEBRTC, member)).status, 200);
   assert.equal((await request(WEBRTC, { method: "POST", body: OFFER })).status, 200);
