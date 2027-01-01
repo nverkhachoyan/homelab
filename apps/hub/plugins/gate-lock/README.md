@@ -50,7 +50,7 @@ uvx --python 3.14 --from ttlock-ble ttlock verify 123456 && uvx --python 3.14 --
 ```
 
 This writes every lock on the account to `~/.ttlock/keys.json`. Keep only the one to control and save
-it on one line as `GATE_LOCK_KEY` in `.env`, in single quotes and still as a list: `'[{...}]'`.
+it on one line as `GATE_LOCK_KEY` in `ansible/.env`, in single quotes and still as a list: `'[{...}]'`.
 
 Anyone with the key and within Bluetooth range can open the lock. Changing the TTLock password does
 not replace it. Resetting and pairing the lock again does.
@@ -76,7 +76,8 @@ Run its tests in `bridge/` with `uv run --frozen python -m unittest`.
 to the bridge over WiFi (2.4 GHz). It is encrypted and never sees the lock's key. The board is a
 Freenove ESP32-WROVER.
 
-With `WIFI_SSID`, `WIFI_PASSWORD` and `GATE_RELAY_KEY` in the environment, run in `relay/`:
+With `WIFI_SSID`, `WIFI_PASSWORD` and `GATE_RELAY_KEY` in `relay/.env` (see `relay/.env.example`,
+loaded automatically with `direnv`), run in `relay/`:
 
 ```sh
 esphome run gate-relay.yaml --device /dev/ttyUSB0    # the first time, over USB

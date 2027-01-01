@@ -6,6 +6,14 @@ if ! command -v kubectl >/dev/null 2>&1; then
   exit 1
 fi
 
+env_file="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/.env"
+if [[ -z "${CLOUDFLARE_TUNNEL_TOKEN:-}" && -f "$env_file" ]]; then
+  set -a
+  # shellcheck source=/dev/null
+  source "$env_file"
+  set +a
+fi
+
 require_env() {
   local env_name="$1"
 
@@ -95,7 +103,7 @@ apply_secret automation automation-secrets \
   --from-file=pocket_id_api_key=<(printf '%s' "${POCKET_ID_API_KEY:-}")
 
 if [[ -z "${HUB_OIDC_CLIENT_ID:-}" || -z "${HUB_OIDC_CLIENT_SECRET:-}" ]]; then
-  echo "Note: HUB_OIDC_CLIENT_ID / HUB_OIDC_CLIENT_SECRET are not set yet. Bootstrap Pocket ID at https://auth.nverk.me, register the hub OIDC client, set both in .env, and re-run this script before rolling out hub."
+  echo "Note: HUB_OIDC_CLIENT_ID / HUB_OIDC_CLIENT_SECRET are not set yet. Bootstrap Pocket ID at https://auth.nverk.me, register the hub OIDC client, set both in kubernetes/.env, and re-run this script before rolling out hub."
 fi
 
 echo "Secrets applied."
