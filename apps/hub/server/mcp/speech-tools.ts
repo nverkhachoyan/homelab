@@ -14,6 +14,8 @@ function createSpeechTool(mode: NotifyMode, notifier: Notifier): McpTool {
   return defineTool({
     name: mode,
     description: DESCRIPTIONS[mode],
+    access: "notify",
+    mutatesState: true,
     inputSchema: z.strictObject({
       message: z.string().trim().min(1).describe("What to say, as plain text."),
       urgent: z

@@ -141,6 +141,9 @@ export class PluginHost {
       const plugin = await this.load(id);
       const settings = parseSettings(plugin.settings, rawSettings);
       const parts = await plugin.setup(this.createContext(id, settings, log, tasks, cleanups));
+      if (parts.tools?.length) {
+        parts.tools = parts.tools.map((tool) => (tool.pluginId ? tool : { ...tool, pluginId: id }));
+      }
       log.info("loaded");
       return { id, parts, tasks };
     } catch (err) {

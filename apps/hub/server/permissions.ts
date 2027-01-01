@@ -21,14 +21,8 @@ export const DEFAULT_ROLE_ID = "default";
 
 const log = createLogger("permissions");
 
-const DEFAULT_CONTROL_PLUGINS = new Set([
-  "homekit-thermostat",
-  "matter",
-  "vangogh-diffuser",
-  "alexa",
-]);
-const DEFAULT_READ_PLUGINS = new Set(["frigate", "sunpower", "media"]);
-const DEFAULT_HIDDEN_LINK_LABELS = new Set(["radarr", "sonarr", "prowlarr"]);
+/** Sensitive security plugins that non-admin API tokens may never read or control. */
+export const TOKEN_RESTRICTED_PLUGINS: ReadonlySet<string> = new Set(["gate-lock", "frigate"]);
 const ACCESS_RANK: Record<PluginAccessLevel, number> = { none: 0, read: 1, control: 2 };
 
 export const pluginAccessLevelSchema = z.enum(["none", "read", "control"]);
@@ -64,9 +58,7 @@ export const policyV2Schema = z.object({
   userOverrides: z.record(z.string().min(1), userPermissionOverridesSchema).default({}),
 });
 
-export function defaultPluginAccess(pluginId: string): PluginAccessLevel {
-  if (DEFAULT_CONTROL_PLUGINS.has(pluginId)) return "control";
-  if (DEFAULT_READ_PLUGINS.has(pluginId)) return "read";
+export function defaultPluginAccess(_pluginId: string): PluginAccessLevel {
   return "none";
 }
 
@@ -74,20 +66,7 @@ export function buildDefaultPermissions(
   pluginIds: readonly string[],
   links: readonly HubLink[],
 ): MemberPermissions {
-  const plugins: Record<string, PluginAccessLevel> = {};
-  for (const id of pluginIds) {
-    plugins[id] = defaultPluginAccess(id);
-  }
-  const hiddenLinks = links
-    .filter((link) => DEFAULT_HIDDEN_LINK_LABELS.has(link.label.trim().toLowerCase()))
-    .map((link) => link.url);
-  return {
-    plugins,
-    showSystemSection: false,
-    showActivity: true,
-    allowSpeech: true,
-    hiddenLinks,
-  };
+  return buildMinimalPermissions(pluginIds, links);
 }
 
 export function buildMinimalPermissions(
@@ -492,6 +471,7 @@ export class PermissionManager {
     if (this.isMember(principal) && principal.user) {
       return this.resolveForMember(principal.user).plugins[pluginId] ?? "none";
     }
+    if (TOKEN_RESTRICTED_PLUGINS.has(pluginId)) return "none";
     if (hasScope(principal.scopes, "control")) return "control";
     if (hasScope(principal.scopes, "read")) return "read";
     return "none";

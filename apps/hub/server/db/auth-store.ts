@@ -344,6 +344,7 @@ export class PostgresAuthStore implements AuthStore {
       let updated = 0;
       const disabledByFlag: string[] = [];
       const disabledByAbsence: string[] = [];
+      const revokedGroupLossIds: string[] = [];
 
       for (const [sub, { groups, role, disabled }] of memberships) {
         const nextGroups = normalizeGroups(groups);
@@ -359,6 +360,10 @@ export class PostgresAuthStore implements AuthStore {
           )
           .returning({ id: users.id });
         updated += rows.length;
+
+        if (!disabled && role !== "admin" && nextGroups.length === 0) {
+          for (const row of rows) revokedGroupLossIds.push(row.id);
+        }
 
         if (disabled) {
           const disabledRows = await tx
@@ -398,6 +403,16 @@ export class PostgresAuthStore implements AuthStore {
         if (disabledByAbsence.length > 0) {
           log.warn(`disabled ${disabledByAbsence.length} user(s) removed from Pocket ID`);
         }
+      }
+
+      if (revokedGroupLossIds.length > 0) {
+        await tx.delete(sessions).where(inArray(sessions.userId, revokedGroupLossIds));
+        await tx
+          .delete(authHandoffCodes)
+          .where(inArray(authHandoffCodes.userId, revokedGroupLossIds));
+        log.warn(
+          `revoked sessions for ${revokedGroupLossIds.length} user(s) who lost all OIDC groups`,
+        );
       }
 
       return updated;

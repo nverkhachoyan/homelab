@@ -1,5 +1,14 @@
-import { Hono } from "hono";
-import { createRpcHandler, type JsonRpcRequest, type McpTool } from "./rpc.js";
+import { type Context, Hono } from "hono";
+import type { ActivityLog } from "../activity.js";
+import type { PermissionManager } from "../permissions.js";
+import type { AppEnv } from "../routes/context.js";
+import {
+  canRunMcpTool,
+  createRpcHandler,
+  type JsonRpcRequest,
+  type McpTool,
+  type McpToolContext,
+} from "./rpc.js";
 
 const MAX_BATCH_SIZE = 50;
 
@@ -7,11 +16,35 @@ function isRecord(value: unknown): value is JsonRpcRequest {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function createMcpRoutes(tools: McpTool[]): Hono {
-  const app = new Hono();
-  const handleRpc = createRpcHandler(tools);
+export interface McpRoutesOptions {
+  permissions?: PermissionManager;
+  activity?: ActivityLog;
+  resolveContext?: (c: Context<AppEnv>) => McpToolContext;
+}
+
+export function createMcpRoutes(tools: McpTool[], options: McpRoutesOptions = {}): Hono<AppEnv> {
+  const app = new Hono<AppEnv>();
+  const { permissions, activity, resolveContext } = options;
+  const handleRpc = createRpcHandler(tools, {
+    canAccess: permissions
+      ? (tool, context) => (context ? canRunMcpTool(tool, context.principal, permissions) : false)
+      : undefined,
+    onToolCall: activity
+      ? ({ tool, context, ok, error }) => {
+          if (!tool.mutatesState || tool.access !== "control") return;
+          const actor = context?.actor ?? "mcp";
+          activity.record(tool.pluginId ?? "mcp", {
+            category: "home",
+            title: `MCP: ${tool.name}`,
+            detail: ok ? `By ${actor}` : `By ${actor} (failed: ${error ?? "unknown error"})`,
+            tone: ok ? "ok" : "err",
+          });
+        }
+      : undefined,
+  });
 
   app.post("/mcp", async (c) => {
+    const context = resolveContext?.(c);
     const payload: unknown = await c.req.json().catch(() => undefined);
     if (Array.isArray(payload)) {
       if (payload.length === 0) {
@@ -30,7 +63,7 @@ export function createMcpRoutes(tools: McpTool[]): Hono {
           });
           continue;
         }
-        const response = await handleRpc(item);
+        const response = await handleRpc(item, context);
         if (response !== null) responses.push(response);
       }
       return responses.length > 0 ? c.json(responses) : c.body(null, 202);
@@ -38,7 +71,7 @@ export function createMcpRoutes(tools: McpTool[]): Hono {
     if (!isRecord(payload)) {
       return c.json({ error: "body must be JSON" }, 400);
     }
-    const response = await handleRpc(payload);
+    const response = await handleRpc(payload, context);
     return response === null ? c.body(null, 202) : c.json(response);
   });
 

@@ -14,6 +14,7 @@ export function createTaskTools(notionTasks: NotionTasks): McpTool[] {
     defineTool({
       name: "list_tasks",
       description: "List open tasks from the user's Notion Tasks database.",
+      access: "read",
       inputSchema: z.strictObject({
         includeDone: z.boolean().default(false).describe("Include completed tasks."),
       }),
@@ -27,6 +28,7 @@ export function createTaskTools(notionTasks: NotionTasks): McpTool[] {
       name: "add_task",
       description:
         "Add a new task to the user's Notion Tasks database. Use priority 'High' for urgent items.",
+      access: "control",
       inputSchema: z.strictObject({
         title: z.string().trim().min(1).describe("Short task title."),
         priority: prioritySchema.optional().describe("Optional task priority."),
@@ -41,6 +43,7 @@ export function createTaskTools(notionTasks: NotionTasks): McpTool[] {
     defineTool({
       name: "complete_task",
       description: "Mark a Notion task as Done by its page ID.",
+      access: "control",
       inputSchema: z.strictObject({
         id: z.string().trim().min(1).describe("Notion page ID from list_tasks."),
       }),

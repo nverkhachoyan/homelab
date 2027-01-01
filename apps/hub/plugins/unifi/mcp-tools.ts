@@ -7,6 +7,7 @@ export function createNetworkTools(router: Pick<RouterHealth, "getStatus">): Mcp
       name: "get_network_status",
       description:
         "Get the home network's internet health, throughput, connected clients, router load and last speed test.",
+      access: "read",
       inputSchema: z.object({}),
       async run() {
         return JSON.stringify(await router.getStatus());

@@ -35,6 +35,7 @@ export default definePlugin({
           name: "get_ups_status",
           description:
             "Get the UPS power status: mains or battery, charge, load, estimated runtime and input voltage.",
+          access: "read",
           inputSchema: z.strictObject({}),
           async run() {
             return JSON.stringify(ups.getStatus());

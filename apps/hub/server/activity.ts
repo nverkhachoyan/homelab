@@ -35,7 +35,21 @@ export interface ActivityListOptions {
   source?: string;
   q?: string;
   excludeSystemCategory?: boolean;
+  excludeSecurityCategory?: boolean;
   excludeSources?: readonly string[];
+}
+
+/** Records an activity entry unless the source has activity muted. Security events are never muted. */
+export function recordActivityIfEnabled(
+  activity: Pick<ActivityLog, "record">,
+  pluginSettings: { get(pluginId: string): { muteActivity: boolean } },
+  source: string,
+  entry: ActivityInput,
+): ActivityEntry | null {
+  if (entry.category !== "security" && pluginSettings.get(source).muteActivity) {
+    return null;
+  }
+  return activity.record(source, entry);
 }
 
 function rowToEntry(row: typeof activityEvents.$inferSelect): ActivityEntry {
@@ -140,6 +154,7 @@ export class ActivityLog {
     return this.entries
       .filter((entry) => {
         if (options.excludeSystemCategory && entry.category === "system") return false;
+        if (options.excludeSecurityCategory && entry.category === "security") return false;
         if (excluded?.has(entry.source)) return false;
         if (options.category && entry.category !== options.category) return false;
         if (options.source && entry.source !== options.source) return false;
@@ -164,6 +179,9 @@ export class ActivityLog {
 
     if (options.excludeSystemCategory) {
       conditions.push(ne(activityEvents.category, "system"));
+    }
+    if (options.excludeSecurityCategory) {
+      conditions.push(ne(activityEvents.category, "security"));
     }
     if (options.excludeSources && options.excludeSources.length > 0) {
       conditions.push(notInArray(activityEvents.source, [...options.excludeSources]));

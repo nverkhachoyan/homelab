@@ -1,9 +1,13 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { type ActivityLog, activityCategorySchema } from "../activity.js";
+import { type ActivityListOptions, type ActivityLog, activityCategorySchema } from "../activity.js";
 import { optionalQuery, readQuery } from "../http.js";
 import type { Notifier } from "../notifier.js";
-import type { PermissionManager, Principal } from "../permissions.js";
+import {
+  type PermissionManager,
+  type Principal,
+  TOKEN_RESTRICTED_PLUGINS,
+} from "../permissions.js";
 import { type AppEnv, getPrincipal } from "./context.js";
 
 const optionalPositiveInt = optionalQuery(z.coerce.number().int().min(1));
@@ -28,6 +32,39 @@ export function canViewNotifications(perms: PermissionManager, principal: Princi
   );
 }
 
+export function excludedSourcesFor(
+  perms: PermissionManager,
+  principal: Principal,
+  pluginIds: readonly string[],
+): string[] | undefined {
+  if (perms.isAdmin(principal)) return undefined;
+  const candidates = new Set([...pluginIds, ...TOKEN_RESTRICTED_PLUGINS]);
+  const excluded: string[] = [];
+  for (const id of candidates) {
+    if (!perms.canAccessPlugin(principal, id, "read")) {
+      excluded.push(id);
+    }
+  }
+  return excluded;
+}
+
+export function activityVisibilityFor(
+  perms: PermissionManager,
+  principal: Principal,
+  pluginIds: readonly string[],
+): Pick<
+  ActivityListOptions,
+  "excludeSystemCategory" | "excludeSecurityCategory" | "excludeSources"
+> {
+  const isAdmin = perms.isAdmin(principal);
+  const isNonAdminToken = !isAdmin && !principal.user;
+  return {
+    excludeSystemCategory: !isAdmin && !perms.canViewSystem(principal),
+    excludeSecurityCategory: isNonAdminToken,
+    excludeSources: excludedSourcesFor(perms, principal, pluginIds),
+  };
+}
+
 export interface ActivityRoutesOptions {
   activity?: ActivityLog;
   notifier: Notifier;
@@ -43,11 +80,6 @@ export function createActivityRoutes({
 }: ActivityRoutesOptions) {
   const app = new Hono<AppEnv>();
 
-  const excludedSourcesFor = (principal: Principal) =>
-    perms.isAdmin(principal)
-      ? undefined
-      : pluginIds.filter((id) => !perms.canAccessPlugin(principal, id, "read"));
-
   app.get("/notifications", async (c) => {
     const principal = getPrincipal(c);
     if (!canViewNotifications(perms, principal)) {
@@ -56,7 +88,7 @@ export function createActivityRoutes({
     const { limit } = readQuery(c, notificationsQuerySchema);
     return c.json({
       notifications: await notifier.query(limit, {
-        excludeSources: excludedSourcesFor(principal),
+        excludeSources: excludedSourcesFor(perms, principal, pluginIds),
       }),
     });
   });
@@ -67,8 +99,7 @@ export function createActivityRoutes({
       return c.json({ error: "forbidden" }, 403);
     }
     const { limit, category, source, q } = readQuery(c, activityQuerySchema);
-    const isAdmin = perms.isAdmin(principal);
-    const excludeSystemCategory = !isAdmin && !perms.canViewSystem(principal);
+    const visibility = activityVisibilityFor(perms, principal, pluginIds);
 
     const events =
       (await activity?.query({
@@ -76,8 +107,7 @@ export function createActivityRoutes({
         category,
         source,
         q,
-        excludeSystemCategory,
-        excludeSources: excludedSourcesFor(principal),
+        ...visibility,
       })) ?? [];
     return c.json({ events });
   });

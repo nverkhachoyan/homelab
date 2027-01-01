@@ -7,7 +7,7 @@ import { eq, sql } from "drizzle-orm";
 import { hashSecretToken, PostgresAuthStore } from "./auth-store.js";
 import { withStartupLock } from "./client.js";
 import { LEGACY_MIGRATIONS, resolveMigrationsFolder, runMigrations } from "./migrations.js";
-import { activityEvents, kvStore, sessions, users } from "./schema.js";
+import { activityEvents, devicePushTokens, kvStore, sessions, users } from "./schema.js";
 import { openTestDb } from "./test-db.js";
 
 async function applyLegacyMigrations(
@@ -402,4 +402,102 @@ test("syncUserGroupsByOidcSub disables Pocket ID disabled and deleted users when
   });
   assert.ok(await store.validateSession(keptSess.token, { kind: "bearer" }));
   assert.equal(await store.validateSession(delSess.token, { kind: "bearer" }), null);
+});
+
+test("syncUserGroupsByOidcSub revokes sessions, handoff codes, and cascaded push tokens when a non-admin loses all groups", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const { db } = await openTestDb(t);
+  const store = new PostgresAuthStore(db);
+
+  const memberRemoved = await store.upsertUserFromOidc({
+    sub: "sub-removed-from-family",
+    name: "Removed Member",
+    role: "member",
+    groups: ["family"],
+  });
+  const memberPartial = await store.upsertUserFromOidc({
+    sub: "sub-partial-loss",
+    name: "Partial Member",
+    role: "member",
+    groups: ["family", "guests"],
+  });
+  const adminNoGroups = await store.upsertUserFromOidc({
+    sub: "sub-admin",
+    name: "Admin User",
+    role: "admin",
+    groups: ["admins"],
+  });
+  const demotedAdmin = await store.upsertUserFromOidc({
+    sub: "sub-demoted",
+    name: "Demoted Admin",
+    role: "admin",
+    groups: ["admins"],
+  });
+
+  const removedCookie = await store.createSession({
+    userId: memberRemoved.id,
+    kind: "cookie",
+    ttlMs: 60_000,
+  });
+  const removedBearer = await store.createSession({
+    userId: memberRemoved.id,
+    kind: "bearer",
+    ttlMs: 60_000,
+  });
+  const removedHandoff = await store.createHandoffCode({
+    userId: memberRemoved.id,
+    ttlMs: 60_000,
+  });
+  await db.insert(devicePushTokens).values({
+    token: "ExpoPushToken[removed-user-device]",
+    userId: memberRemoved.id,
+    sessionId: removedBearer.sessionId,
+    platform: "ios",
+  });
+
+  const partialSess = await store.createSession({
+    userId: memberPartial.id,
+    kind: "bearer",
+    ttlMs: 60_000,
+  });
+  const adminSess = await store.createSession({
+    userId: adminNoGroups.id,
+    kind: "bearer",
+    ttlMs: 60_000,
+  });
+  const demotedSess = await store.createSession({
+    userId: demotedAdmin.id,
+    kind: "bearer",
+    ttlMs: 60_000,
+  });
+
+  const updated = await store.syncUserGroupsByOidcSub(
+    new Map([
+      ["sub-removed-from-family", { groups: [], role: "member" }],
+      ["sub-partial-loss", { groups: ["guests"], role: "member" }],
+      ["sub-admin", { groups: [], role: "admin" }],
+      ["sub-demoted", { groups: [], role: "member" }],
+    ]),
+  );
+  assert.equal(updated, 4);
+
+  // Member who lost all groups has all sessions, handoff codes, and cascaded push tokens revoked.
+  assert.equal(await store.validateSession(removedCookie.token, { kind: "cookie" }), null);
+  assert.equal(await store.validateSession(removedBearer.token, { kind: "bearer" }), null);
+  assert.equal(await store.consumeHandoffCode(removedHandoff), null);
+  assert.deepEqual(
+    await db.select().from(devicePushTokens).where(eq(devicePushTokens.userId, memberRemoved.id)),
+    [],
+  );
+
+  // Demoted admin who now has empty groups also has sessions revoked.
+  assert.equal(await store.validateSession(demotedSess.token, { kind: "bearer" }), null);
+
+  // Member who still belongs to another group keeps their session with updated groups.
+  const partialValidated = await store.validateSession(partialSess.token, { kind: "bearer" });
+  assert.ok(partialValidated);
+  assert.deepEqual(partialValidated.user.groups, ["guests"]);
+
+  // Admin stays signed in even with empty non-admin group list.
+  assert.ok(await store.validateSession(adminSess.token, { kind: "bearer" }));
 });

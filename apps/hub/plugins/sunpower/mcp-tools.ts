@@ -7,6 +7,7 @@ export function createSolarTools(monitor: Pick<SolarMonitor, "getStatus">): McpT
       name: "get_solar_status",
       description:
         "Get current solar production, today's and lifetime energy, and how many panels are active.",
+      access: "read",
       inputSchema: z.object({}),
       async run() {
         return JSON.stringify(monitor.getStatus());

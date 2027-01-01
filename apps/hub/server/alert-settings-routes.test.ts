@@ -7,6 +7,7 @@ import { PostgresAuthStore } from "./db/auth-store.js";
 import { openTestDb } from "./db/test-db.js";
 import { EventBus } from "./events.js";
 import { Notifier } from "./notifier.js";
+import { PermissionManager } from "./permissions.js";
 import type { PluginParts } from "./plugin.js";
 import { PluginHost } from "./plugin-host.js";
 import { createMemoryStore } from "./store.js";
@@ -33,11 +34,17 @@ async function setup(t: TestContext) {
     async (id) => ({ settings: z.object({}), setup: () => PLUGINS[id] }),
   );
   await host.loadAll(PLUGINS);
+  const permissions = new PermissionManager(Object.keys(PLUGINS), config.links);
+  permissions.updateMemberPermissions({
+    ...permissions.getMemberPermissions(),
+    plugins: { frigate: "read", "gate-lock": "none" },
+  });
   const app = createApp({
     config,
     host,
     notifier,
     authStore,
+    permissions,
     isMqttConnected: () => null,
     webDir: "/nonexistent",
   });

@@ -8,6 +8,7 @@ export function createThermostatTools(
     defineTool({
       name: "get_thermostat",
       description: "Get the thermostat's current temperature, target, mode and activity.",
+      access: "read",
       inputSchema: z.object({}),
       async run() {
         return JSON.stringify(thermostat.getStatus());
@@ -16,6 +17,7 @@ export function createThermostatTools(
     defineTool({
       name: "set_thermostat",
       description: "Set the thermostat's mode, target temperature, or both.",
+      access: "control",
       inputSchema: z
         .strictObject({
           mode: z.enum(HVAC_MODES).optional().describe("HVAC mode."),

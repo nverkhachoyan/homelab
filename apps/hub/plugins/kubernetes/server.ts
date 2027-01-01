@@ -32,6 +32,7 @@ export default definePlugin({
           name: "get_kubernetes_status",
           description:
             "Get k3s node readiness, CPU/memory usage, disk space, and unhealthy pod status.",
+          access: "read",
           inputSchema: z.strictObject({}),
           async run() {
             return JSON.stringify(monitor.getStatus());

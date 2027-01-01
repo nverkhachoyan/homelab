@@ -299,3 +299,32 @@ test("cleans up event and MQTT subscriptions when plugin setup throws", async (t
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(eventFired, 0);
 });
+
+test("automatically tags loaded plugin MCP tools with their pluginId", async () => {
+  const withTool = definePlugin({
+    settings: z.object({}),
+    setup: () => ({
+      tools: [
+        {
+          name: "check_thing",
+          description: "Check thing",
+          access: "read" as const,
+          mutatesState: false,
+          inputSchema: z.object({}),
+          run: async () => "ok",
+        },
+      ],
+    }),
+  });
+  const host = new PluginHost(
+    {
+      events: new EventBus(),
+      mqtt: null,
+      store: () => createMemoryStore(),
+      notify: async () => ({ status: "sent" }),
+    },
+    async () => withTool as Plugin,
+  );
+  await host.loadAll({ "my-plugin": {} });
+  assert.equal(host.plugins[0]?.parts.tools?.[0]?.pluginId, "my-plugin");
+});
