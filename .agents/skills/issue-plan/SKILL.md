@@ -52,8 +52,8 @@ Ground the body in `HEAD`:
 - Keep secrets, private tokens, and local host paths out of this public repo's issues.
 - If the user asked to add this issue to an existing epic, link it via GitHub's native sub-issues API and add it to the epic's checklist:
   ```sh
-  id=$(gh api "repos/nverkhachoyan/homelab-cluster/issues/<n>" --jq '.id')
-  gh api --method POST "repos/nverkhachoyan/homelab-cluster/issues/<epic>/sub_issues" -F "sub_issue_id=$id" --jq '.number'
+  id=$(gh api "repos/nverkhachoyan/homelab/issues/<n>" --jq '.id')
+  gh api --method POST "repos/nverkhachoyan/homelab/issues/<epic>/sub_issues" -F "sub_issue_id=$id" --jq '.number'
   ```
 - If a tracker tool like `link_issue` is available, link the filed issue to the thread too.
 - Verify `git status --short` is completely clean.

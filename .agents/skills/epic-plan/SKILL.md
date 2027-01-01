@@ -54,8 +54,8 @@ Match the repository's existing issue style (follow `.github/ISSUE_TEMPLATE/` if
    ```sh
    export GH_PAGER="" PAGER="cat"
    for n in <sub-issue-numbers>; do
-     id=$(gh api "repos/nverkhachoyan/homelab-cluster/issues/$n" --jq '.id')
-     gh api --method POST "repos/nverkhachoyan/homelab-cluster/issues/<epic>/sub_issues" -F "sub_issue_id=$id" --jq '.number'
+     id=$(gh api "repos/nverkhachoyan/homelab/issues/$n" --jq '.id')
+     gh api --method POST "repos/nverkhachoyan/homelab/issues/<epic>/sub_issues" -F "sub_issue_id=$id" --jq '.number'
    done
    ```
    (If a tracker tool like `link_issue` is available, link the filed issues to the thread too.)

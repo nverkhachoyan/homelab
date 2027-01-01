@@ -27,7 +27,7 @@ Ships one GitHub issue cleanly from `main` to squash merge, whether it is a stan
 ## 1. Read & verify starting state
 
 1. Read the **target issue** in full.
-2. Check whether the issue belongs to a **parent epic** (via `gh api "repos/nverkhachoyan/homelab-cluster/issues/<n>/parent"` or an explicit epic link in the issue body/comments):
+2. Check whether the issue belongs to a **parent epic** (via `gh api "repos/nverkhachoyan/homelab/issues/<n>/parent"` or an explicit epic link in the issue body/comments):
    - **If linked to an epic:** read the epic in full too (for hard invariants, ordering, and checklist). Skip unrelated closed epics unless explicitly referenced as required context.
    - **If standalone:** proceed with the issue alone.
 3. Read the relevant repo docs (`README.md`, `docs/architecture.md`, `apps/hub/README.md`, `proxmox/README.md`, `ansible/README.md`, `.github/workflows/build-hub.yml`, and `AGENTS.md` if present) for conventions, checks, and invariants.
