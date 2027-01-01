@@ -9,6 +9,3 @@ spec:
     - name: http
       port: 8080
       targetPort: http
-    - name: alexa-proxy
-      port: 3456
-      targetPort: alexa-proxy

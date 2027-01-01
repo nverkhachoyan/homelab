@@ -18,6 +18,7 @@ spec:
           labels:
             app: postgres-backup
         spec:
+          automountServiceAccountToken: false
           # Never keeps failed pods around so the hub kubernetes plugin can alert on them.
           restartPolicy: Never
           nodeSelector:
@@ -39,6 +40,7 @@ spec:
                 - -c
                 - |
                   set -euo pipefail
+                  umask 077
 
                   stamp="$(date +%Y-%m-%d)"
                   target="/backups/pg_dumpall-${stamp}.sql.gz"

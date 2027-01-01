@@ -16,6 +16,7 @@ spec:
       labels:
         app: postgres
     spec:
+      automountServiceAccountToken: false
       nodeSelector:
         kubernetes.io/hostname: k3s-server-01
       securityContext:

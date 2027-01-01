@@ -15,6 +15,7 @@ spec:
       labels:
         app: mosquitto
     spec:
+      automountServiceAccountToken: false
       nodeSelector:
         kubernetes.io/hostname: k3s-server-01
       securityContext:

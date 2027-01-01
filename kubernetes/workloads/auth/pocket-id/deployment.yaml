@@ -15,6 +15,7 @@ spec:
       labels:
         app: pocket-id
     spec:
+      automountServiceAccountToken: false
       nodeSelector:
         kubernetes.io/hostname: k3s-server-01
       securityContext:
@@ -39,6 +40,8 @@ spec:
               value: https://auth.nverk.me
             - name: TRUST_PROXY
               value: "true"
+            - name: TRUSTED_PLATFORM
+              value: "CF-Connecting-IP"
             - name: DB_CONNECTION_STRING
               valueFrom:
                 secretKeyRef:

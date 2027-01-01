@@ -16,6 +16,7 @@ spec:
       labels:
         app: decypharr
     spec:
+      automountServiceAccountToken: false
       nodeSelector:
         kubernetes.io/hostname: k3s-server-01
       # The Service is named "decypharr", so Kubernetes would inject
