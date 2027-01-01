@@ -143,6 +143,9 @@ spec:
           podSelector:
             matchLabels:
               app: hub
+        - podSelector:
+            matchLabels:
+              app: decypharr
       ports:
         - { protocol: TCP, port: 7878 }
   egress:
@@ -177,6 +180,9 @@ spec:
           podSelector:
             matchLabels:
               app: hub
+        - podSelector:
+            matchLabels:
+              app: decypharr
       ports:
         - { protocol: TCP, port: 8989 }
   egress:
@@ -218,7 +224,7 @@ spec:
   podSelector:
     matchLabels:
       app: decypharr
-  policyTypes: [Ingress]
+  policyTypes: [Ingress, Egress]
   ingress:
     - from:
         - namespaceSelector:
@@ -234,3 +240,16 @@ spec:
                 values: [radarr, sonarr]
       ports:
         - { protocol: TCP, port: 8282 }
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: radarr
+      ports:
+        - { protocol: TCP, port: 7878 }
+    - to:
+        - podSelector:
+            matchLabels:
+              app: sonarr
+      ports:
+        - { protocol: TCP, port: 8989 }
