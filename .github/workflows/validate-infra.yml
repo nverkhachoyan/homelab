@@ -7,12 +7,14 @@ on:
       - "kubernetes/**"
       - "proxmox/**"
       - "ansible/**"
+      - "docs/topology/render.sh"
       - ".github/workflows/validate-infra.yml"
   pull_request:
     paths:
       - "kubernetes/**"
       - "proxmox/**"
       - "ansible/**"
+      - "docs/topology/render.sh"
       - ".github/workflows/validate-infra.yml"
   workflow_dispatch:
 
@@ -67,7 +69,7 @@ jobs:
         run: kubernetes/scripts/validate.sh
 
       - name: Lint shell scripts
-        run: shellcheck kubernetes/scripts/*.sh
+        run: shellcheck kubernetes/scripts/*.sh kubernetes/workloads/data/postgres/01-init-apps.sh ansible/roles/nut_client/files/upssched-cmd docs/topology/render.sh
 
   proxmox:
     runs-on: ubuntu-latest
@@ -100,6 +102,11 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Check playbook syntax
         run: |
-          for pb in site.yml backups.yml ble_bridge.yml firewall.yml frigate.yml gate_lock.yml matter.yml offsite_backup.yml; do
-            uvx --python 3.13 --from ansible-core==2.22.1 ansible-playbook "$pb" --syntax-check
+          shopt -s nullglob
+          playbooks=()
+          for pb in *.yml; do
+            [ "$pb" = "inventory.yml" ] && continue
+            playbooks+=("$pb")
           done
+          [ "${#playbooks[@]}" -gt 0 ] || { echo "No playbooks found" >&2; exit 1; }
+          uvx --python 3.13 --from ansible-core==2.22.1 ansible-playbook --syntax-check "${playbooks[@]}"

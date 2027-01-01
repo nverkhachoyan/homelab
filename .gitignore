@@ -22,5 +22,6 @@ crash.*.log
 ansible/.cache/
 
 # Python
+**/.venv/
 **/__pycache__/
 *.pyc
