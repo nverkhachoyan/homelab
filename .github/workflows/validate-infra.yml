@@ -30,7 +30,7 @@ jobs:
       KUBECONFORM_VERSION: v0.8.0
       KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Install kubectl, helm and kubeconform
         run: |
@@ -75,8 +75,8 @@ jobs:
       run:
         working-directory: proxmox
     steps:
-      - uses: actions/checkout@v5
-      - uses: opentofu/setup-opentofu@v2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
         with:
           tofu_version: "1.13.11"
           tofu_wrapper: false
@@ -96,7 +96,7 @@ jobs:
         # ansible.cfg and inventory.yml are only picked up from here.
         working-directory: ansible
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Check playbook syntax
         run: |
