@@ -39,7 +39,7 @@ Facilitates the end-to-end execution of a GitHub Epic by dispatching fresh sub-a
 2. Fetch all linked native sub-issues (falling back to `#NNN` links in the epic body if native sub-issues are not attached):
    ```sh
    export GH_PAGER="" PAGER="cat"
-   gh api "repos/nverkhachoyan/homelab-cluster/issues/<epic>/sub_issues" --jq '.[] | {number, state, title}'
+   gh api "repos/nverkhachoyan/homelab/issues/<epic>/sub_issues" --jq '.[] | {number, state, title}'
    ```
 3. List the **open** sub-issues. If the epic doesn't settle their order, read them in full now. Skip already-closed sub-issues, but harvest any carry-over notes or measurement results from the epic's comments.
 4. Read the relevant repo docs (`README.md`, `docs/architecture.md`, `apps/hub/README.md`, `.github/workflows/build-hub.yml`, and `AGENTS.md` if present) for repo invariants and check commands.
@@ -106,7 +106,7 @@ After each sub-agent (or parallel wave) finishes, verify before dispatching the 
 Once every sub-issue on `#<epic>` is closed:
 
 1. If the epic ends with a final manual or runtime verification item on merged `main`, run what can be verified locally or ask the user to run/waive any hardware or cluster-only check before closing.
-2. Verify `gh api "repos/nverkhachoyan/homelab-cluster/issues/<epic>/sub_issues"` shows zero open sub-issues, every checklist item on `#<epic>` is checked, and local `main` is clean and synced (`git pull --ff-only`).
+2. Verify `gh api "repos/nverkhachoyan/homelab/issues/<epic>/sub_issues"` shows zero open sub-issues, every checklist item on `#<epic>` is checked, and local `main` is clean and synced (`git pull --ff-only`).
 3. Post the overall wrap-up comment on `#<epic>` (all merged PR links, cumulative file/line deltas, verification summary, and any filed follow-up issues) and close `#<epic>`.
 4. Report concisely to the user:
    - Closed epic `#<epic>` link

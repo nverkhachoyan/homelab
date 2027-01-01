@@ -3,7 +3,7 @@ Pod::Spec.new do |s|
   s.version        = '1.0.0'
   s.summary        = 'Audio routing for live video and two-way talk'
   s.author         = 'Homelab Hub'
-  s.homepage       = 'https://github.com/nverkhachoyan/homelab-cluster'
+  s.homepage       = 'https://github.com/nverkhachoyan/homelab'
   s.license        = 'MIT'
   s.platforms      = { :ios => '16.4' }
   s.swift_version  = '5.9'
