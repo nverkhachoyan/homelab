@@ -67,6 +67,9 @@ its own Bluetooth if it has no relay address and is close enough.
 - An unlock without an answer is never repeated. The last reading is dropped, the card says that the gate
   may be unlocked, and the bridge reads the lock again as soon as it can.
 - Commands work once and expire after 45 seconds, so the clocks of the hub and the bridge must agree.
+- The bridge signs its state and its answers with the same secret. The hub ignores those without a valid
+  signature, and readings older than the last one it got.
+- It signs in to MQTT as `gate_bridge`, which can only read commands and report back.
 
 Run its tests in `bridge/` with `uv run --frozen python -m unittest`.
 

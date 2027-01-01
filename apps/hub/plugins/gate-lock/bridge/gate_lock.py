@@ -30,6 +30,12 @@ RESULT_TOPIC = "gate-lock/result"
 STATE_TOPIC = "gate-lock/state"
 BRIDGE_TOPIC = "gate-lock/bridge"
 
+# What the hub checks the signature of, in this order.
+SIGNED_FIELDS = {
+    STATE_TOPIC: ("state", ("reachable", "locked", "batteryPercent", "checkedAt")),
+    RESULT_TOPIC: ("result", ("id", "ok", "error", "uncertain")),
+}
+
 ACTIONS = {"lock", "unlock", "refresh"}
 MAX_LIFETIME_S = 60
 REFRESH_EVERY_S = 30 * 60
@@ -123,6 +129,14 @@ class Verifier:
             raise RejectedError("it was already used")
         self._seen[command_id] = expires_at
         return Command(command_id, action, expires_at)
+
+
+def sign_report(secret: str, topic: str, report: dict[str, object]) -> dict[str, object]:
+    """Proves to the hub that a report is the bridge's own. See signing.ts."""
+    kind, fields = SIGNED_FIELDS[topic]
+    values = [report.get(field) for field in fields]
+    text = f"{kind}:{json.dumps(values, separators=(',', ':'), ensure_ascii=False)}"
+    return report | {"sig": hmac.new(secret.encode(), text.encode(), hashlib.sha256).hexdigest()}
 
 
 @dataclass
@@ -240,7 +254,7 @@ class Lock:
         before = asdict(self.state)
         after = before | changes
         if changes.get("reachable"):
-            after["checkedAt"] = datetime.now(UTC).isoformat(timespec="seconds")
+            after["checkedAt"] = datetime.now(UTC).isoformat(timespec="milliseconds")
         self.state = State(**after)
         if {**before, "checkedAt": None} != {**after, "checkedAt": None}:
             self._on_change(self.state)
@@ -368,15 +382,16 @@ def load_key(file: Path) -> VirtualKey:
 
 
 async def serve() -> None:
-    verifier = Verifier(os.environ["GATE_LOCK_SECRET"])
+    secret = os.environ["GATE_LOCK_SECRET"]
+    verifier = Verifier(secret)
     key = load_key(Path(os.environ["CREDENTIALS_DIRECTORY"]) / "key")
     url = urlsplit(os.environ["MQTT_URL"])
     outbox: asyncio.Queue[tuple[str, str, bool]] = asyncio.Queue(maxsize=100)
 
-    def publish(topic: str, payload: object, *, retain: bool = False) -> None:
+    def publish(topic: str, report: dict[str, object], *, retain: bool = False) -> None:
         if outbox.full():
             outbox.get_nowait()
-        outbox.put_nowait((topic, json.dumps(payload), retain))
+        outbox.put_nowait((topic, json.dumps(sign_report(secret, topic, report)), retain))
 
     lock = Lock(key, lambda state: publish(STATE_TOPIC, asdict(state), retain=True))
     bridge = Bridge(lock, publish)
@@ -387,7 +402,7 @@ async def serve() -> None:
                 async with aiomqtt.Client(
                     url.hostname or "",
                     url.port or 1883,
-                    username=os.environ.get("MQTT_USERNAME", "hub"),
+                    username=os.environ.get("MQTT_USERNAME", "gate_bridge"),
                     password=os.environ["MQTT_PASSWORD"],
                     identifier="gate-lock-bridge",
                     will=aiomqtt.Will(BRIDGE_TOPIC, "offline", qos=1, retain=True),

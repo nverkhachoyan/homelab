@@ -6,7 +6,7 @@ import {
   type Store,
   z,
 } from "../../server/sdk.js";
-import { signCommand } from "./signing.js";
+import { isSameSignature, signCommand, signResult, signState } from "./signing.js";
 import type { CommandResult, LockAction, LockCommand, LockState, LockStatus } from "./types.js";
 
 export const STATE_TOPIC = "gate-lock/state";
@@ -32,6 +32,8 @@ const resultSchema = z.object({
   error: z.string().optional(),
   uncertain: z.boolean().optional(),
 });
+
+const signatureSchema = z.object({ sig: z.string().catch("") });
 
 export class LockCommandError extends Error {
   constructor(
@@ -68,6 +70,8 @@ export class GateLock {
     batteryPercent: null,
     checkedAt: null,
   };
+  /** When the lock was last read, as far as the hub knows. In milliseconds since 1970. */
+  private lastReadAt = 0;
   private bridgeOnline = false;
   private readonly pending = new Map<string, (result: CommandResult) => void>();
   private readonly running: LockAction[] = [];
@@ -88,14 +92,18 @@ export class GateLock {
       onChange?.();
     });
     mqtt.subscribe(STATE_TOPIC, ({ payload }) => {
-      const state = this.parse(stateSchema, payload);
+      const state = this.parse(stateSchema, signState, payload);
       if (!state) return;
+      if (this.isOutdated(state)) {
+        log.warn("ignored a reading that is older than the last one");
+        return;
+      }
       this.state = state;
       if (this.settlesUnconfirmed(state)) this.remember({ unconfirmed: null });
       onChange?.();
     });
     mqtt.subscribe(RESULT_TOPIC, ({ payload }) => {
-      const result = this.parse(resultSchema, payload);
+      const result = this.parse(resultSchema, signResult, payload);
       if (result) this.pending.get(result.id)?.(result);
     });
   }
@@ -205,12 +213,30 @@ export class GateLock {
     return Date.parse(checkedAt) > Date.parse(unconfirmed.at);
   }
 
+  /** An old message keeps its valid signature, so it could be sent again to hide a newer reading. */
+  private isOutdated({ checkedAt }: LockState): boolean {
+    if (checkedAt === null) return false;
+    const readAt = Date.parse(checkedAt);
+    if (readAt < this.lastReadAt) return true;
+    // A bridge whose clock was ahead must not have its next readings refused.
+    this.lastReadAt = Math.max(this.lastReadAt, Math.min(readAt, Date.now()));
+    return false;
+  }
+
+  /** Returns only what the bridge has signed. */
   private parse<Schema extends z.ZodType>(
     schema: Schema,
+    sign: (secret: string, report: z.output<Schema>) => string,
     payload: Buffer,
   ): z.output<Schema> | undefined {
     try {
-      return schema.parse(JSON.parse(payload.toString("utf8")));
+      const message: unknown = JSON.parse(payload.toString("utf8"));
+      const report = schema.parse(message);
+      const { sig } = signatureSchema.parse(message);
+      if (!isSameSignature(sign(this.options.secret, report), sig)) {
+        throw new Error("the signature is missing or wrong");
+      }
+      return report;
     } catch (err) {
       this.options.log.warn(`ignored an invalid message: ${errorMessage(err)}`);
       return undefined;

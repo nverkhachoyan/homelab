@@ -72,7 +72,7 @@ Real-Debrid-only streaming pipeline—no local torrenting or NFS:
 - All pods run on `k3s-server-01`; consumers mount `/mnt/debrid` read-only with `HostToContainer` propagation so remounts survive Decypharr restarts.
 
 ### Automation (`namespace: automation`)
-- **Mosquitto**: Authenticated MQTT broker (`mosquitto:1883` in-cluster, `NodePort 31883` at `192.168.1.21:31883` for Frigate). Topic ACLs limit the `frigate` user to `frigate/#`; `hub`, which the bridges also use, has every topic.
+- **Mosquitto**: Authenticated MQTT broker (`mosquitto:1883` in-cluster, `NodePort 31883` at `192.168.1.21:31883` for Frigate and the bridges). `frigate`, `hub`, `gate_bridge` and `ble_bridge` each have their own login, and topic ACLs limit them to the topics they use. A hub plugin that needs a new topic has to get it in the ACL in `mosquitto/deployment.yaml`.
 - **`homelab-hub`** (`apps/hub`): Node 24 + TypeScript + Hono API (`ghcr.io/nverkhachoyan/homelab-hub`, auto-built via `.github/workflows/build-hub.yml`):
   - A small core loads plugins from `apps/hub/plugins/`. `kubernetes/workloads/automation/hub/hub.yaml` lists the enabled plugins and their settings; secrets come from `automation-secrets`. See `apps/hub/README.md`.
   - The dashboard is a universal Expo app (`apps/hub/client`, with each plugin's cards in `ui.tsx`). The image build exports it with `expo export --platform web` to `dist/web`, which Hono serves; the runtime image holds only the server's own dependencies. It replaced the former Vite dashboard.
@@ -95,10 +95,12 @@ Real-Debrid-only streaming pipeline—no local torrenting or NFS:
   - Thread devices still connect through the Echo's Thread radio, so the Echo must stay on until the Pi has its own.
 - **`gate-lock`** (`apps/hub/plugins/gate-lock/bridge`, on `matter-pi`): Locks and unlocks the TTLock gate lock over Bluetooth, through an ESP32 near the gate (`192.168.1.17`), without TTLock's cloud. Set up by `ansible/gate_lock.yml`.
   - Topics: `gate-lock/command`, `gate-lock/result`, `gate-lock/state` (retained) and `gate-lock/bridge` (retained `online`/`offline`).
-  - Commands are signed with `GATE_LOCK_SECRET`, work once and expire within a minute, because other devices share the broker.
+  - Commands are signed with `GATE_LOCK_SECRET`, work once and expire within a minute, because other devices share the broker. The bridge signs its state and results with the same secret, and the hub ignores anything else.
+  - MQTT login: `gate_bridge`.
   - The lock's key is only on the Pi. The hub never has it.
 - **`ble-bridge`** (`apps/hub/plugins/vangogh-diffuser/bridge`): Runs outside the cluster, on one machine within Bluetooth range of the diffuser.
-  - Topics: `diffuser/vangogh/cmd` (commands), `diffuser/vangogh/state` (retained state and last command result), `diffuser/vangogh/bridge` (retained `online`/`offline`, set to `offline` by the broker if the bridge disappears).
+  - Topics: `diffuser/vangogh/cmd` (commands), `diffuser/vangogh/state` (retained state and last command result), `diffuser/vangogh/bridge` (retained `online`/`offline`, set to `offline` by the broker if the bridge disappears). Retained commands are ignored.
+  - MQTT login: `ble_bridge`.
   - Bursts are saved to disk, so a restart still turns the diffuser off on time; a failed auto-off is retried until it works.
   - `hal9000`: `apps/hub/plugins/vangogh-diffuser/bridge/scripts/install-user-service.sh` installs or updates a systemd user service. It runs only while that user is logged in.
   - `athena`: the `ble_bridge` Ansible role, once an antenna reaches the attic. Stop the `hal9000` service first; two bridges would both act on every command.
@@ -126,5 +128,5 @@ Proxmox Backup Server runs on `athena` (`https://192.168.1.13:8007`) with a 110 
 | `notify.nverk.me`, `hub.nverk.me` | `homelab-hub` | Pocket ID OIDC passkey login + Postgres sliding sessions (`HttpOnly` cookie for web, `Bearer` session via `/api/auth/exchange` for the Expo mobile app), plus scoped Bearer token (`NOTIFY_API_TOKEN`: `notify`, `mcp`), except `/healthz` |
 | `auth.nverk.me` | `pocket-id` | Passkey-only, invite-only OIDC identity provider backed by PostgreSQL |
 | `frigate.nverk.me` | Frigate VM (`192.168.1.22:8971`) | Cloudflare Tunnel + Access Service Token (`Service Auth`) for Fregata iOS app; TCP/UDP `8555` forwarded on Dream Router 7 for remote WebRTC + two-way doorbell talk |
-| `192.168.1.21:31883` (LAN) | Mosquitto | Frigate MQTT ingest |
+| `192.168.1.21:31883` (LAN) | Mosquitto | MQTT for Frigate and the Bluetooth bridges |
 | `kubectl -n media port-forward svc/decypharr 8282:8282` | Decypharr | Cluster-internal UI |

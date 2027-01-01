@@ -40,19 +40,37 @@ spec:
               autosave_interval 300
               log_dest stdout
               CONF
-              # Frigate's VM is reachable from the internet, so it gets only its own topics.
+              # Every user gets only the topics it uses. A new topic in a hub plugin has to be added here:
+              # the broker drops what is not allowed without telling the client.
               cat > /mosquitto/config/acl <<'ACL'
               user frigate
               topic readwrite frigate/#
 
               user hub
-              topic readwrite #
+              topic read frigate/#
+              topic write gate-lock/command
+              topic read gate-lock/+
+              topic write diffuser/vangogh/cmd
+              topic read diffuser/vangogh/+
+
+              user gate_bridge
+              topic read gate-lock/command
+              topic write gate-lock/state
+              topic write gate-lock/result
+              topic write gate-lock/bridge
+
+              user ble_bridge
+              topic read diffuser/vangogh/cmd
+              topic write diffuser/vangogh/state
+              topic write diffuser/vangogh/bridge
               ACL
               chmod 0700 /mosquitto/config/acl
               touch /mosquitto/config/passwd
               chmod 0700 /mosquitto/config/passwd
               mosquitto_passwd -b /mosquitto/config/passwd frigate "$MQTT_FRIGATE_PASSWORD"
               mosquitto_passwd -b /mosquitto/config/passwd hub "$MQTT_HUB_PASSWORD"
+              mosquitto_passwd -b /mosquitto/config/passwd gate_bridge "$MQTT_GATE_BRIDGE_PASSWORD"
+              mosquitto_passwd -b /mosquitto/config/passwd ble_bridge "$MQTT_BLE_BRIDGE_PASSWORD"
           env:
             - name: MQTT_FRIGATE_PASSWORD
               valueFrom:
@@ -64,6 +82,16 @@ spec:
                 secretKeyRef:
                   name: automation-secrets
                   key: mqtt_hub_password
+            - name: MQTT_GATE_BRIDGE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: automation-secrets
+                  key: mqtt_gate_bridge_password
+            - name: MQTT_BLE_BRIDGE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: automation-secrets
+                  key: mqtt_ble_bridge_password
           securityContext:
             runAsNonRoot: true
             runAsUser: 1883

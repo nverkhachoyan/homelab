@@ -44,6 +44,8 @@ require_env NOTION_API_TOKEN
 require_env NOTIFY_API_TOKEN
 require_env MQTT_FRIGATE_PASSWORD
 require_env MQTT_HUB_PASSWORD
+require_env MQTT_GATE_BRIDGE_PASSWORD
+require_env MQTT_BLE_BRIDGE_PASSWORD
 require_env FRIGATE_PASSWORD
 require_env UNIFI_API_KEY
 require_env SOLAR_PASSWORD
@@ -83,6 +85,8 @@ apply_secret media realdebrid-secrets \
 apply_secret automation automation-secrets \
   --from-file=mqtt_frigate_password=<(printf '%s' "$MQTT_FRIGATE_PASSWORD") \
   --from-file=mqtt_hub_password=<(printf '%s' "$MQTT_HUB_PASSWORD") \
+  --from-file=mqtt_gate_bridge_password=<(printf '%s' "$MQTT_GATE_BRIDGE_PASSWORD") \
+  --from-file=mqtt_ble_bridge_password=<(printf '%s' "$MQTT_BLE_BRIDGE_PASSWORD") \
   --from-file=notify_api_token=<(printf '%s' "$NOTIFY_API_TOKEN") \
   --from-file=jellyfin_api_key=<(printf '%s' "$JELLYFIN_KEY") \
   --from-file=jellyseerr_api_key=<(printf '%s' "$JELLYSEERR_KEY") \

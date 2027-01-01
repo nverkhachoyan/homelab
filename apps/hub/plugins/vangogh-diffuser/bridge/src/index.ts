@@ -1,12 +1,12 @@
 import mqtt from "mqtt";
 import { BurstController, clampBurstSeconds } from "./burst.js";
 import { FileBurstStore } from "./burst-store.js";
+import { createCommandListener } from "./commands.js";
 import { config } from "./config.js";
-import type { DiffuserAction, DiffuserCommandRequest, DiffuserState } from "./messages.js";
+import type { DiffuserCommandRequest, DiffuserState } from "./messages.js";
 import type { VangoghState } from "./protocol.js";
 import { VangoghBleClient } from "./vangogh.js";
 
-const ACTIONS: readonly DiffuserAction[] = ["on", "off", "burst", "refresh", "configure"];
 const SHUTDOWN_OFF_TIMEOUT_MS = 20_000;
 
 const ble = new VangoghBleClient(config.diffuserMac);
@@ -128,15 +128,6 @@ async function handleCommand(command: DiffuserCommandRequest): Promise<void> {
   publishState();
 }
 
-function parseCommand(payload: Buffer): DiffuserCommandRequest | null {
-  try {
-    const parsed = JSON.parse(payload.toString("utf8")) as DiffuserCommandRequest | null;
-    return parsed && ACTIONS.includes(parsed.action) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
 client.on("connect", () => {
   console.log(`[ble-bridge] connected to ${config.mqttUrl} as ${config.bridgeHost}`);
   client.subscribe(config.commandTopic, (err) => {
@@ -153,15 +144,10 @@ client.on("error", (err) => {
   console.error("[ble-bridge] mqtt error:", err.message);
 });
 
-client.on("message", (topic, payload) => {
-  if (topic !== config.commandTopic) return;
-  const command = parseCommand(payload);
-  if (!command) {
-    console.warn("[ble-bridge] ignored an invalid command");
-    return;
-  }
-  void handleCommand(command);
-});
+client.on(
+  "message",
+  createCommandListener(config.commandTopic, (command) => void handleCommand(command)),
+);
 
 burst.resume();
 

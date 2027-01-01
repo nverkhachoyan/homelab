@@ -7,7 +7,17 @@ from types import SimpleNamespace
 from unittest import mock
 
 import gate_lock
-from gate_lock import Bridge, Command, Lock, LockError, RejectedError, Verifier
+from gate_lock import (
+    RESULT_TOPIC,
+    STATE_TOPIC,
+    Bridge,
+    Command,
+    Lock,
+    LockError,
+    RejectedError,
+    Verifier,
+    sign_report,
+)
 
 SECRET = "test-secret-test-secret-test-secret"
 
@@ -60,6 +70,38 @@ class VerifierTest(unittest.TestCase):
     def test_needs_a_long_secret(self):
         with self.assertRaises(ValueError):
             Verifier("short")
+
+
+class SignReportTest(unittest.TestCase):
+    def test_agrees_with_the_hub(self):
+        # The same reports and signatures are in signing.test.ts.
+        state = gate_lock.State(True, False, 90, "2026-12-31T20:00:00.000+00:00")
+        error = "The lock did not confirm. Check it"
+        for topic, report, signature in [
+            (
+                STATE_TOPIC,
+                gate_lock.asdict(state),
+                "9ada84ae42aad36924639ab865121ca65e9726a39ec653d78cf5290eb9188e98",
+            ),
+            (
+                RESULT_TOPIC,
+                {"id": "id-1", "ok": False, "error": error, "uncertain": True},
+                "beadc788a391174f0cc0d308d8a02b2828c02f6e8052205376c7552ca8264cc4",
+            ),
+            (
+                RESULT_TOPIC,
+                {"id": "id-1", "ok": True},
+                "d91d3a9649228f7b6017462fcaf2026e4a21c986b93e5b7afb4ab70be11ff6a5",
+            ),
+        ]:
+            with self.subTest(report):
+                self.assertEqual(sign_report(SECRET, topic, report), report | {"sig": signature})
+
+    def test_a_report_is_not_a_command(self):
+        report = {"id": "a", "ok": True}
+        signature = sign_report(SECRET, RESULT_TOPIC, report)["sig"]
+        with self.assertRaisesRegex(RejectedError, "signature"):
+            Verifier(SECRET).verify(signed(signature=signature))
 
 
 class FakeClient:
