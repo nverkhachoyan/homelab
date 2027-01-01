@@ -34,7 +34,7 @@ The dashboard I run the house from, on the web and as an iOS app. Code and setup
 
 ## Quickstart
 
-Requires `kubectl`, `helm`, `kubeconform`, and secrets loaded via `.env` (see `.env.example`, loaded automatically with `direnv`).
+Requires `kubectl`, `helm`, `kubeconform`, and cluster secrets in `kubernetes/.env` (see `kubernetes/.env.example`, loaded automatically with `direnv` or by `apply_secrets.sh`). Each tool directory (`kubernetes/`, `proxmox/`, `ansible/`, `apps/hub/plugins/gate-lock/relay/`) has its own `.env.example` and `.envrc`; see the root `.env.example` for an index.
 
 ```sh
 kubernetes/scripts/apply_secrets.sh

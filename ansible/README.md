@@ -21,6 +21,8 @@ uvx --from ansible-core ansible-playbook site.yml --limit athena   # one node
 ```
 
 The inventory uses IPs because node hostnames don't resolve on the LAN.
+Playbooks that need credentials read them from `ansible/.env` (see
+`ansible/.env.example`, loaded automatically with `direnv`).
 
 ## Roles
 
@@ -281,7 +283,7 @@ here does.
 
 Runs the attic diffuser's Bluetooth to MQTT bridge (`apps/hub/plugins/vangogh-diffuser/bridge`)
 as a systemd service. It has its own playbook, so `site.yml` doesn't start it.
-Needs `pnpm` locally and `MQTT_HUB_PASSWORD` from `.env`.
+Needs `pnpm` locally and `MQTT_HUB_PASSWORD` from `ansible/.env`.
 
 Check that the node can hear the diffuser before moving the bridge there:
 
@@ -326,7 +328,7 @@ rm -r /tmp/matter-restore
 
 Run by `gate_lock.yml`. Runs the gate lock's Bluetooth bridge (`apps/hub/plugins/gate-lock/bridge`)
 on the Raspberry Pi. It needs `MQTT_HUB_PASSWORD`, `GATE_LOCK_SECRET`, `GATE_LOCK_KEY` and
-`GATE_RELAY_KEY` in `.env`, and reaches the lock through an ESP32 (`apps/hub/plugins/gate-lock/relay`).
+`GATE_RELAY_KEY` in `ansible/.env`, and reaches the lock through an ESP32 (`apps/hub/plugins/gate-lock/relay`).
 To see whether it does:
 
 ```sh
@@ -342,4 +344,4 @@ volume; the second adds it to the cluster and schedules the nightly job. To back
 up another VM, add its ID to `backup_client_vms`.
 
 Access tokens are created once and stay in `athena:/root/backup-tokens/`. The
-`hub` token can only list backups; copy it to `BACKUP_TOKEN` in `.env`.
+`hub` token can only list backups; copy it to `BACKUP_TOKEN` in `kubernetes/.env`.

@@ -23,7 +23,7 @@ remount after a Decypharr restart shows up in consumers without restarting them.
 
 - `config.json` is a seed: the init container copies it to the config volume on
   first start only, so web UI changes persist. It fills in the Real-Debrid key
-  from the `realdebrid-secrets` Secret (`REALDEBRID_API_TOKEN` in `.env`).
+  from the `realdebrid-secrets` Secret (`REALDEBRID_API_TOKEN` in `kubernetes/.env`).
 - Auth is token-only. The init container creates `/app/auth.json` with a random
   token and `token_only: true`. That token is the web UI password and the
   Sonarr/Radarr download client password:

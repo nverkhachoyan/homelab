@@ -5,9 +5,10 @@ It is a brownfield import of the running Proxmox guests in the
 `olympus` cluster. Node OS, guest VM, and Raspberry Pi
 configuration lives in [`../ansible/`](../ansible/README.md).
 
-Credentials are intentionally not stored here. With direnv, `.envrc` loads the
-ignored repo-local `.env` file automatically. You can also export the variables
-in your shell directly; use the variable names in `.env.example`.
+Credentials are intentionally not stored here. With direnv, `proxmox/.envrc`
+loads the ignored `proxmox/.env` file automatically when you enter this
+directory. You can also export the variables in your shell directly; use the
+variable names in `proxmox/.env.example`.
 
 State is stored in S3:
 
@@ -41,7 +42,7 @@ State is stored in S3:
 
 ## Credential Setup
 
-Set these variables in `.env` or your shell:
+Set these variables in `proxmox/.env` or your shell:
 
 - `PROXMOX_VE_API_TOKEN`
 - `AWS_ACCESS_KEY_ID`
@@ -85,7 +86,7 @@ PROXMOX_VE_API_TOKEN="user@realm!token_id=secret"
 ```
 
 If a 1Password item stores the Proxmox token ID and secret as separate fields,
-normalize them into the single `PROXMOX_VE_API_TOKEN` value in `.env`.
+normalize them into the single `PROXMOX_VE_API_TOKEN` value in `proxmox/.env`.
 
 Privilege-separated Proxmox API tokens need an ACL of their own. The current
 token is granted `PVEAdmin` at `/`:
