@@ -12,6 +12,8 @@
       tags: freeze_recovery
     - role: root_mail
       tags: root_mail
+    - role: ssh_hardening
+      tags: ssh_hardening
 
 - name: Record kernel messages from the other nodes
   hosts: kernel_log_server

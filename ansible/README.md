@@ -154,6 +154,17 @@ needs a password: `proton` (email, using an SMTP token from Proton's settings)
 and `proxman` (phone). The built-in `mail-to-root` isn't used: it sends straight
 from the home IP, which Gmail rejects.
 
+### `ssh_hardening`
+
+Disables SSH password and keyboard-interactive logins on the Proxmox nodes so
+root access requires an SSH key. Drops `/etc/ssh/sshd_config.d/00-key-only.conf`
+(`PermitRootLogin prohibit-password`, `PasswordAuthentication no`,
+`KbdInteractiveAuthentication no`), validates with `sshd -t`, and reloads `ssh`.
+
+Before changing sshd, the role checks that `/etc/pve/priv/authorized_keys`
+exists and is non-empty so a misconfigured node isn't locked out. Check the
+active settings on a node with `sshd -T | grep -E '^(permitrootlogin|passwordauthentication|kbdinteractiveauthentication)'`.
+
 ### `gvt_host` (hosts in `gvt_hosts`: zeus)
 
 Enables Intel GVT-g so the iGPU is split into mediated virtual GPUs (mdev) for
