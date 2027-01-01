@@ -21,7 +21,8 @@ export function createRateLimiter(config: RateLimitConfig, now: () => number = D
   const buckets = new Map<string, { count: number; resetAt: number }>();
   let lastSweepAt = 0;
 
-  return function allow(key: string): { allowed: boolean; retryAfterSec?: number } {
+  return function allow(key: string, cost = 1): { allowed: boolean; retryAfterSec?: number } {
+    const units = Math.max(1, Math.floor(cost));
     const nowMs = now();
     if (buckets.size > 1_000 && nowMs - lastSweepAt >= config.windowMs) {
       lastSweepAt = nowMs;
@@ -35,16 +36,22 @@ export function createRateLimiter(config: RateLimitConfig, now: () => number = D
         const oldest = buckets.keys().next().value;
         if (oldest !== undefined) buckets.delete(oldest);
       }
-      buckets.set(key, { count: 1, resetAt: nowMs + config.windowMs });
+      if (units > config.max) {
+        return {
+          allowed: false,
+          retryAfterSec: Math.max(1, Math.ceil(config.windowMs / 1000)),
+        };
+      }
+      buckets.set(key, { count: units, resetAt: nowMs + config.windowMs });
       return { allowed: true };
     }
-    if (existing.count >= config.max) {
+    if (existing.count + units > config.max) {
       return {
         allowed: false,
         retryAfterSec: Math.max(1, Math.ceil((existing.resetAt - nowMs) / 1000)),
       };
     }
-    existing.count += 1;
+    existing.count += units;
     return { allowed: true };
   };
 }
@@ -138,18 +145,20 @@ export interface CallerRateLimitOptions {
   now?: () => number;
 }
 
-/** Per-caller rate-limiting middleware keyed by session ID, hashed bearer token, user/email, or client IP. */
-export function createCallerRateLimitMiddleware({
+export type CallerRateLimitChecker = (c: Context<AppEnv>, cost?: number) => Response | null;
+
+/** Creates a per-caller rate-limit check keyed by session ID, hashed bearer token, user/email, or client IP. */
+export function createCallerRateLimiter({
   bucket,
   config = DEFAULT_API_RATE_LIMIT,
   trustProxy = "none",
   trustedProxyCidrs = [],
   now = Date.now,
-}: CallerRateLimitOptions): MiddlewareHandler<AppEnv> {
+}: CallerRateLimitOptions): CallerRateLimitChecker {
   const allow = createRateLimiter(config, now);
   const isTrustedProxy = createTrustedProxyMatcher(trustedProxyCidrs);
 
-  return async (c, next) => {
+  return (c, cost = 1) => {
     const sessionId = c.get("sessionId");
     const bearer = parseBearerToken(c.req.header("authorization"));
     const userId = c.get("user")?.id;
@@ -169,12 +178,24 @@ export function createCallerRateLimitMiddleware({
       caller = `ip:${resolveClientIp(c, trustProxy, isTrustedProxy).slice(0, 64)}`;
     }
 
-    const result = allow(`${bucket}:${caller}`);
+    const result = allow(`${bucket}:${caller}`, cost);
     if (!result.allowed) {
       if (result.retryAfterSec) c.header("Retry-After", String(result.retryAfterSec));
       c.set("rejectReason", `rate limited (${bucket})`);
       return c.json({ error: "too many requests" }, 429);
     }
+    return null;
+  };
+}
+
+/** Per-caller rate-limiting middleware keyed by session ID, hashed bearer token, user/email, or client IP. */
+export function createCallerRateLimitMiddleware(
+  options: CallerRateLimitOptions,
+): MiddlewareHandler<AppEnv> {
+  const check = createCallerRateLimiter(options);
+  return async (c, next) => {
+    const limited = check(c, 1);
+    if (limited) return limited;
     return next();
   };
 }

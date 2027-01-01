@@ -333,7 +333,7 @@ export class PermissionManager {
         }
         continue;
       }
-      // Seed an existing "family" group from Default so upgrading preserves current access.
+      // Seed "family" from Default (minimal on a fresh install, or customized Default on upgrade).
       const permissions =
         id.toLowerCase() === "family"
           ? this.getMemberPermissions()

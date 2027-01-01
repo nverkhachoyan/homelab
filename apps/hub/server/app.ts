@@ -35,7 +35,11 @@ import { PermissionManager, type Principal } from "./permissions.js";
 import { PhoneAlerts } from "./phone-alerts.js";
 import type { PluginHost } from "./plugin-host.js";
 import { PluginSettingsManager } from "./plugin-settings.js";
-import { createCallerRateLimitMiddleware, type RateLimitConfig } from "./rate-limit.js";
+import {
+  createCallerRateLimiter,
+  createCallerRateLimitMiddleware,
+  type RateLimitConfig,
+} from "./rate-limit.js";
 import { canViewNotifications, createActivityRoutes } from "./routes/activity.js";
 import { createAlertsRoutes, listPhoneAlerts } from "./routes/alerts.js";
 import { type AppEnv, getPrincipal, requireScope } from "./routes/context.js";
@@ -248,7 +252,7 @@ export function createApp({
   authStore,
   oidcClient,
   authRateLimit,
-  mcpRateLimit,
+  mcpRateLimit: mcpRateLimitConfig,
   notifyRateLimit,
   permissions,
   pluginSettings,
@@ -491,13 +495,13 @@ export function createApp({
     });
   }
 
-  const mcpRateLimiter = createCallerRateLimitMiddleware({
+  const mcpRateLimit = createCallerRateLimiter({
     bucket: "mcp",
-    config: mcpRateLimit,
+    config: mcpRateLimitConfig,
     trustProxy: config.trustProxy,
     trustedProxyCidrs: config.trustedProxyCidrs,
   });
-  app.use("/mcp", requireScope("mcp"), mcpRateLimiter);
+  app.use("/mcp", requireScope("mcp"));
   const speechTools = notifier.speaker ? createSpeechTools(notifier) : [];
   const activityTools = activity ? createActivityTools(activity, perms, pluginIds) : [];
   const pluginTools = host.plugins.flatMap(({ id, parts }) =>
@@ -508,6 +512,7 @@ export function createApp({
     createMcpRoutes([...speechTools, ...activityTools, ...pluginTools], {
       permissions: perms,
       activity,
+      rateLimit: mcpRateLimit,
       resolveContext: (c) => ({
         principal: getPrincipal(c),
         actor:

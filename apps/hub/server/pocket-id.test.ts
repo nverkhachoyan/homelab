@@ -136,3 +136,30 @@ test("syncPocketId parses disabled users and flags truncated user lists", async 
   );
   assert.equal(emptyMiddlePage.complete, false);
 });
+
+test("syncPocketId omits groups and role when neither userGroups nor groups is an array", async () => {
+  const result = await syncPocketId(
+    { issuer: "https://auth.example.com", apiKey: "pk-key", adminGroup: "admin" },
+    async (input) => {
+      const url = String(input);
+      if (url.includes("user-groups")) {
+        return Response.json({ data: [], pagination: { totalPages: 1 } });
+      }
+      return Response.json({
+        data: [
+          { id: "sub-missing-fields" },
+          { id: "sub-missing-disabled", disabled: true },
+          { id: "sub-explicit-empty", userGroups: [] },
+        ],
+        pagination: { totalPages: 1 },
+      });
+    },
+  );
+
+  assert.deepEqual(result.userMemberships.get("sub-missing-fields"), {});
+  assert.deepEqual(result.userMemberships.get("sub-missing-disabled"), { disabled: true });
+  assert.deepEqual(result.userMemberships.get("sub-explicit-empty"), {
+    groups: [],
+    role: "member",
+  });
+});

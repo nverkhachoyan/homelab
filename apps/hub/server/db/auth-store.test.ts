@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { eq, sql } from "drizzle-orm";
+import { syncPocketId } from "../pocket-id.js";
 import { hashSecretToken, PostgresAuthStore } from "./auth-store.js";
 import { withStartupLock } from "./client.js";
 import { LEGACY_MIGRATIONS, resolveMigrationsFolder, runMigrations } from "./migrations.js";
@@ -500,4 +501,78 @@ test("syncUserGroupsByOidcSub revokes sessions, handoff codes, and cascaded push
 
   // Admin stays signed in even with empty non-admin group list.
   assert.ok(await store.validateSession(adminSess.token, { kind: "bearer" }));
+});
+
+test("Pocket ID payload missing both userGroups and groups preserves roles, groups, and sessions", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const { db } = await openTestDb(t);
+  const store = new PostgresAuthStore(db);
+
+  const admin = await store.upsertUserFromOidc({
+    sub: "sub-admin-missing",
+    name: "Admin",
+    role: "admin",
+    groups: ["admin"],
+  });
+  const member = await store.upsertUserFromOidc({
+    sub: "sub-member-missing",
+    name: "Family",
+    role: "member",
+    groups: ["family"],
+  });
+  const removed = await store.upsertUserFromOidc({
+    sub: "sub-member-empty",
+    name: "Removed",
+    role: "member",
+    groups: ["family"],
+  });
+
+  const adminSess = await store.createSession({ userId: admin.id, kind: "bearer", ttlMs: 60_000 });
+  const memberSess = await store.createSession({
+    userId: member.id,
+    kind: "bearer",
+    ttlMs: 60_000,
+  });
+  const removedSess = await store.createSession({
+    userId: removed.id,
+    kind: "bearer",
+    ttlMs: 60_000,
+  });
+
+  const synced = await syncPocketId(
+    { issuer: "https://auth.example.com", apiKey: "pk-key", adminGroup: "admin" },
+    async (input) => {
+      const url = String(input);
+      if (url.includes("user-groups")) {
+        return Response.json({ data: [], pagination: { totalPages: 1 } });
+      }
+      return Response.json({
+        data: [
+          { id: "sub-admin-missing" },
+          { id: "sub-member-missing" },
+          { id: "sub-member-empty", userGroups: [] },
+        ],
+        pagination: { totalPages: 1 },
+      });
+    },
+  );
+
+  const updated = await store.syncUserGroupsByOidcSub(synced.userMemberships, {
+    disableMissing: synced.complete,
+    missingCreatedBefore: new Date(Date.now() + 60_000),
+  });
+  assert.equal(updated, 1);
+
+  const validAdmin = await store.validateSession(adminSess.token, { kind: "bearer" });
+  assert.ok(validAdmin);
+  assert.equal(validAdmin.user.role, "admin");
+  assert.deepEqual(validAdmin.user.groups, ["admin"]);
+
+  const validMember = await store.validateSession(memberSess.token, { kind: "bearer" });
+  assert.ok(validMember);
+  assert.equal(validMember.user.role, "member");
+  assert.deepEqual(validMember.user.groups, ["family"]);
+
+  // Explicit empty array still revokes sessions for the non-admin user.
+  assert.equal(await store.validateSession(removedSess.token, { kind: "bearer" }), null);
 });

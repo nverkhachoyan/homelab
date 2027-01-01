@@ -39,14 +39,20 @@ export interface ActivityListOptions {
   excludeSources?: readonly string[];
 }
 
-/** Records an activity entry unless the source has activity muted. Security events are never muted. */
+/**
+ * Sources whose activity events are never suppressed by `muteActivity`.
+ * Gate-lock actions remain auditable even if activity recording is toggled off.
+ */
+const UNMUTABLE_ACTIVITY_SOURCES: ReadonlySet<string> = new Set(["gate-lock"]);
+
+/** Records an activity entry unless the source has activity muted. Gate-lock events are never muted. */
 export function recordActivityIfEnabled(
   activity: Pick<ActivityLog, "record">,
   pluginSettings: { get(pluginId: string): { muteActivity: boolean } },
   source: string,
   entry: ActivityInput,
 ): ActivityEntry | null {
-  if (entry.category !== "security" && pluginSettings.get(source).muteActivity) {
+  if (!UNMUTABLE_ACTIVITY_SOURCES.has(source) && pluginSettings.get(source).muteActivity) {
     return null;
   }
   return activity.record(source, entry);

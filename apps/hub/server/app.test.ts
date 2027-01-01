@@ -2106,3 +2106,77 @@ tokens:
   // Distinct caller still allowed.
   assert.equal((await callNotify("tok-b", "/announce")).status, 200);
 });
+
+test("charges MCP rate limiter per JSON-RPC batch item", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  let calls = 0;
+  const counter: PluginParts = {
+    tools: [
+      defineTool({
+        name: "count_ping",
+        description: "Count calls.",
+        access: "read",
+        inputSchema: z.object({}),
+        run: async () => {
+          calls += 1;
+          return String(calls);
+        },
+      }),
+    ],
+  };
+
+  const { app } = await setup({
+    plugins: { counter },
+    mcpRateLimit: { max: 50, windowMs: 60_000 },
+  });
+
+  const postBatch = (size: number) =>
+    app.request("/mcp", {
+      method: "POST",
+      headers: { authorization: "Bearer secret", "content-type": "application/json" },
+      body: JSON.stringify(
+        Array.from({ length: size }, (_, i) =>
+          rpc("tools/call", { name: "count_ping", arguments: {} }, i + 1),
+        ),
+      ),
+    });
+
+  // A 50-item batch consumes all 50 units in the window.
+  const first = await postBatch(50);
+  assert.equal(first.status, 200);
+  assert.equal(calls, 50);
+
+  // The very next single request is rate-limited before invoking any tool.
+  const nextSingle = await app.request("/mcp", {
+    method: "POST",
+    headers: { authorization: "Bearer secret", "content-type": "application/json" },
+    body: JSON.stringify(rpc("tools/call", { name: "count_ping", arguments: {} })),
+  });
+  assert.equal(nextSingle.status, 429);
+  assert.ok(Number(nextSingle.headers.get("retry-after")) >= 1);
+  assert.equal(calls, 50);
+
+  // A batch larger than the remaining budget is rejected without executing any items.
+  const { app: smallApp } = await setup({
+    plugins: { counter },
+    mcpRateLimit: { max: 60, windowMs: 60_000 },
+  });
+  const sendSmall = (size: number) =>
+    smallApp.request("/mcp", {
+      method: "POST",
+      headers: { authorization: "Bearer secret", "content-type": "application/json" },
+      body: JSON.stringify(
+        Array.from({ length: size }, (_, i) =>
+          rpc("tools/call", { name: "count_ping", arguments: {} }, i + 1),
+        ),
+      ),
+    });
+
+  calls = 0;
+  assert.equal((await sendSmall(50)).status, 200);
+  assert.equal(calls, 50);
+  const secondBatch = await sendSmall(50);
+  assert.equal(secondBatch.status, 429);
+  assert.ok(Number(secondBatch.headers.get("retry-after")) >= 1);
+  assert.equal(calls, 50);
+});

@@ -53,8 +53,9 @@ one of:
   `trustedProxyCidrs` to skip trusted upstream proxy hops and ignore headers from untrusted peers),
   or `trustProxy: cloudflare` only when all traffic arrives exclusively through Cloudflare.
 - **Scoped Bearer tokens**: configure either a single full-access `apiToken` or named scoped
-  `tokens` (`notify` for `/speak` and `/announce`, `mcp` for `/mcp` and all MCP tools including
-  speech tools, `read` for `GET /api/*`, `control` for mutating `/api/*`, `admin` for everything).
+  `tokens` (`notify` for `/speak` and `/announce`, `mcp` for `/mcp` — where each tool also checks
+  its own `notify`, `read`, or `control` scope and plugin permissions — `read` for `GET /api/*`,
+  `control` for mutating `/api/*`, `admin` for everything).
 - **Cloudflare Access** (optional / transitional): verified via `Cf-Access-Jwt-Assertion`.
 
 For local work, `pnpm dev:db` starts PostgreSQL in Docker and keeps its data in a volume

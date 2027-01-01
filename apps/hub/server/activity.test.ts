@@ -141,7 +141,7 @@ test("query escapes LIKE wildcards and handles NUL bytes cleanly", async (t) => 
   assert.deepEqual(await activity.query({ q: "abc\0def" }), []);
 });
 
-test("recordActivityIfEnabled never silences security category events when muteActivity is enabled", () => {
+test("recordActivityIfEnabled never silences gate-lock events while honoring muteActivity for other plugins", () => {
   const activity = new ActivityLog();
   const settings = new PluginSettingsManager();
   settings.update("gate-lock", { muteActivity: true });
@@ -162,25 +162,24 @@ test("recordActivityIfEnabled never silences security category events when muteA
     }),
     null,
   );
+  assert.equal(
+    recordActivityIfEnabled(activity, settings, "frigate", {
+      category: "security",
+      title: "Person on front",
+      tone: "warn",
+    }),
+    null,
+  );
 
   const gateEvent = recordActivityIfEnabled(activity, settings, "gate-lock", {
     category: "security",
     title: "Gate unlocked by Max",
     tone: "warn",
   });
-  const frigateEvent = recordActivityIfEnabled(activity, settings, "frigate", {
-    category: "security",
-    title: "Person on front",
-    tone: "warn",
-  });
   assert.ok(gateEvent);
-  assert.ok(frigateEvent);
   assert.deepEqual(
     activity.list().map((e) => [e.source, e.category, e.title]),
-    [
-      ["frigate", "security", "Person on front"],
-      ["gate-lock", "security", "Gate unlocked by Max"],
-    ],
+    [["gate-lock", "security", "Gate unlocked by Max"]],
   );
 });
 

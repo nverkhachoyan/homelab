@@ -1,6 +1,7 @@
 import { type Context, Hono } from "hono";
 import type { ActivityLog } from "../activity.js";
 import type { PermissionManager } from "../permissions.js";
+import type { CallerRateLimitChecker } from "../rate-limit.js";
 import type { AppEnv } from "../routes/context.js";
 import {
   canRunMcpTool,
@@ -20,11 +21,12 @@ export interface McpRoutesOptions {
   permissions?: PermissionManager;
   activity?: ActivityLog;
   resolveContext?: (c: Context<AppEnv>) => McpToolContext;
+  rateLimit?: CallerRateLimitChecker;
 }
 
 export function createMcpRoutes(tools: McpTool[], options: McpRoutesOptions = {}): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
-  const { permissions, activity, resolveContext } = options;
+  const { permissions, activity, resolveContext, rateLimit } = options;
   const handleRpc = createRpcHandler(tools, {
     canAccess: permissions
       ? (tool, context) => (context ? canRunMcpTool(tool, context.principal, permissions) : false)
@@ -32,6 +34,8 @@ export function createMcpRoutes(tools: McpTool[], options: McpRoutesOptions = {}
     onToolCall: activity
       ? ({ tool, context, ok, error }) => {
           if (!tool.mutatesState || tool.access !== "control") return;
+          // MCP control tool invocations intentionally record directly to the activity log,
+          // bypassing per-plugin `muteActivity`, so agent-driven mutations remain auditable.
           const actor = context?.actor ?? "mcp";
           activity.record(tool.pluginId ?? "mcp", {
             category: "home",
@@ -48,11 +52,17 @@ export function createMcpRoutes(tools: McpTool[], options: McpRoutesOptions = {}
     const payload: unknown = await c.req.json().catch(() => undefined);
     if (Array.isArray(payload)) {
       if (payload.length === 0) {
+        const limited = rateLimit?.(c, 1);
+        if (limited) return limited;
         return c.json({ error: "batch must not be empty" }, 400);
       }
       if (payload.length > MAX_BATCH_SIZE) {
+        const limited = rateLimit?.(c, 1);
+        if (limited) return limited;
         return c.json({ error: `batch exceeds maximum size of ${MAX_BATCH_SIZE}` }, 400);
       }
+      const limited = rateLimit?.(c, payload.length);
+      if (limited) return limited;
       const responses: unknown[] = [];
       for (const item of payload) {
         if (!isRecord(item)) {
@@ -68,6 +78,8 @@ export function createMcpRoutes(tools: McpTool[], options: McpRoutesOptions = {}
       }
       return responses.length > 0 ? c.json(responses) : c.body(null, 202);
     }
+    const limited = rateLimit?.(c, 1);
+    if (limited) return limited;
     if (!isRecord(payload)) {
       return c.json({ error: "body must be JSON" }, 400);
     }
@@ -76,6 +88,8 @@ export function createMcpRoutes(tools: McpTool[], options: McpRoutesOptions = {}
   });
 
   app.all("/mcp", (c) => {
+    const limited = rateLimit?.(c, 1);
+    if (limited) return limited;
     c.header("Allow", "POST");
     return c.json({ error: "use POST" }, 405);
   });
