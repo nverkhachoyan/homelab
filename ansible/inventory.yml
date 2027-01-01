@@ -27,9 +27,10 @@ all:
         proxmox_firewall_enable: 1
         # May log in to the nodes once the firewall is on. Needs fixed IPs in UniFi.
         proxmox_firewall_admins:
-          workstation: 192.168.1.151
+          workstation: 192.168.1.217
           workstation-wifi: 192.168.1.180
           laptop: 192.168.1.157
+          laptop-wired: 192.168.1.151
     # Nodes whose iGPU is split into GVT-g virtual GPUs for VMs.
     gvt_hosts:
       hosts:
