@@ -13,14 +13,26 @@ metadata:
   name: media-internal
   namespace: media
 spec:
-  podSelector: {}
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: NotIn
+        values: [decypharr]
   policyTypes: [Ingress, Egress]
   ingress:
     - from:
-        - podSelector: {}
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: NotIn
+                values: [decypharr]
   egress:
     - to:
-        - podSelector: {}
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: NotIn
+                values: [decypharr]
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -116,7 +128,7 @@ spec:
   podSelector:
     matchLabels:
       app: radarr
-  policyTypes: [Ingress]
+  policyTypes: [Ingress, Egress]
   ingress:
     - from:
         - namespaceSelector:
@@ -133,6 +145,13 @@ spec:
               app: hub
       ports:
         - { protocol: TCP, port: 7878 }
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: decypharr
+      ports:
+        - { protocol: TCP, port: 8282 }
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -143,7 +162,7 @@ spec:
   podSelector:
     matchLabels:
       app: sonarr
-  policyTypes: [Ingress]
+  policyTypes: [Ingress, Egress]
   ingress:
     - from:
         - namespaceSelector:
@@ -160,6 +179,13 @@ spec:
               app: hub
       ports:
         - { protocol: TCP, port: 8989 }
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: decypharr
+      ports:
+        - { protocol: TCP, port: 8282 }
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -201,5 +227,10 @@ spec:
           podSelector:
             matchLabels:
               app: hub
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [radarr, sonarr]
       ports:
         - { protocol: TCP, port: 8282 }

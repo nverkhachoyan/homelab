@@ -1,3 +1,7 @@
+# traefik:v3.8.3
+image:
+  digest: sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09
+versionOverride: v3.8.3
 service:
   spec:
     type: LoadBalancer
@@ -35,7 +39,7 @@ providers:
     enabled: false
   kubernetesIngress:
     enabled: true
-    allowExternalNameServices: true
+    allowExternalNameServices: false
     publishedService:
       enabled: true
 resources:
@@ -45,3 +49,125 @@ resources:
   limits:
     cpu: "500m"
     memory: "256Mi"
+extraObjects:
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: default-deny
+      namespace: traefik
+    spec:
+      podSelector: {}
+      policyTypes: [Ingress, Egress]
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: traefik
+      namespace: traefik
+    spec:
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: traefik
+      policyTypes: [Ingress, Egress]
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: cloudflared
+              podSelector:
+                matchLabels:
+                  app: cloudflared
+            # MetalLB uses externalTrafficPolicy: Local, so LAN and Tailscale
+            # clients keep their own source addresses.
+            - ipBlock:
+                cidr: 192.168.1.0/24
+            - ipBlock:
+                cidr: 100.64.0.0/10
+          ports:
+            - { protocol: TCP, port: 8000 }
+            - { protocol: TCP, port: 8443 }
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: kube-system
+              podSelector:
+                matchLabels:
+                  k8s-app: kube-dns
+          ports:
+            - { protocol: UDP, port: 53 }
+            - { protocol: TCP, port: 53 }
+        # Kubernetes API. The policy sees the node address behind the service IP,
+        # so both are listed.
+        - to:
+            - ipBlock:
+                cidr: 192.168.1.21/32
+          ports:
+            - { protocol: TCP, port: 6443 }
+        - to:
+            - ipBlock:
+                cidr: 10.43.0.1/32
+          ports:
+            - { protocol: TCP, port: 443 }
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: automation
+              podSelector:
+                matchLabels:
+                  app: hub
+          ports:
+            - { protocol: TCP, port: 8080 }
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: auth
+              podSelector:
+                matchLabels:
+                  app: pocket-id
+          ports:
+            - { protocol: TCP, port: 1411 }
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: media
+              podSelector:
+                matchLabels:
+                  app: jellyfin
+          ports:
+            - { protocol: TCP, port: 8096 }
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: media
+              podSelector:
+                matchLabels:
+                  app: jellyseerr
+          ports:
+            - { protocol: TCP, port: 5055 }
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: media
+              podSelector:
+                matchLabels:
+                  app: radarr
+          ports:
+            - { protocol: TCP, port: 7878 }
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: media
+              podSelector:
+                matchLabels:
+                  app: sonarr
+          ports:
+            - { protocol: TCP, port: 8989 }
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: media
+              podSelector:
+                matchLabels:
+                  app: prowlarr
+          ports:
+            - { protocol: TCP, port: 9696 }
