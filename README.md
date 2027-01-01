@@ -7,6 +7,22 @@ Single-node k3s media & automation cluster on Proxmox.
   <img alt="Homelab topology: internet traffic reaches a single-node k3s cluster through a Cloudflare Tunnel and the router. The router connects the main network, with five Proxmox nodes and smart home devices, and an isolated IoT network." src="docs/topology/topology-light.svg">
 </picture>
 
+## Hub
+
+The dashboard I run the house from, on the web and as an iOS app. Code and setup are in [apps/hub](apps/hub/README.md).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/hub-web-dark.webp">
+  <img alt="Hub overview on the web: front gate camera and lock, thermostat, scent, lights, blinds, solar and tasks." src="docs/screenshots/hub-web-light.webp">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/hub-ios-dark.webp">
+  <img alt="Hub on an iPhone: the Overview, Devices, Solar and System tabs." src="docs/screenshots/hub-ios-light.webp">
+</picture>
+
+<sub>Demo data. Camera photo from [Pexels](https://www.pexels.com/photo/empty-walkway-between-shrubs-under-shiny-garland-4917106/).</sub>
+
 ## Layout
 
 - `ansible/` — Ansible playbooks for Proxmox nodes, guest VMs (Frigate), and the Raspberry Pi (Matter, gate lock)
@@ -30,4 +46,4 @@ See [docs/architecture.md](docs/architecture.md) for stack details, [proxmox/REA
 
 ## License
 
-[MIT](LICENSE). Third-party logos in `docs/topology/icons/` and bundled agent skills in `.agents/skills/` keep their own licenses.
+[MIT](LICENSE). Third-party logos in `docs/topology/icons/`, the camera photo in `docs/screenshots/` and bundled agent skills in `.agents/skills/` keep their own licenses.
