@@ -5,8 +5,8 @@
     install_recommends: false
 
 - name: Write the port rules
-  ansible.builtin.template:
-    src: tailscale-ports.nft.j2
+  ansible.builtin.copy:
+    src: tailscale-ports.nft
     dest: /etc/tailscale-ports.nft
     mode: "0644"
     validate: /usr/sbin/nft -c -f %s

@@ -43,7 +43,7 @@
       when: not ansible_check_mode
 
     # Run from the extracted files, so the installer downloads nothing itself.
-    # It copies itself to /opt/proxmorph and restarts pveproxy.
+    # It installs themes into /opt/proxmorph and restarts pveproxy.
     - name: Run the ProxMorph installer
       ansible.builtin.command:
         # The tarball ships install.sh without the executable bit.
