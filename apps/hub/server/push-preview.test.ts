@@ -171,7 +171,14 @@ test("serves the link that an Android push carries", async (t) => {
   const sink = new ExpoPushSink(
     {
       listActiveRecipients: async () => [
-        { token: "t", userId, role: "member", groups: [], platform: "android" },
+        {
+          token: "t",
+          userId,
+          role: "member",
+          groups: [],
+          platform: "android",
+          capabilities: [],
+        },
       ],
       deleteTokens: async () => 0,
     } as unknown as PostgresPushTokenStore,

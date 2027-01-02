@@ -173,6 +173,8 @@ async function main() {
     sink: expoPushSink,
     permissions,
     phoneAlerts,
+    alertSnoozes,
+    configuredPlugins: host.plugins.map(({ id }) => id),
     hubTitle: config.title,
   });
 

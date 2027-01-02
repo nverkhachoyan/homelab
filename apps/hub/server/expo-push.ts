@@ -1,10 +1,12 @@
 import { z } from "zod";
+import { alertId } from "./alert-dismissals.js";
+import type { AlertSnoozes } from "./alert-snoozes.js";
 import { scopesForRole } from "./auth.js";
 import type { PendingPushTicket, PushTicketStore } from "./db/push-ticket-store.js";
 import type { PushRecipient, PushTokenStore } from "./db/push-token-store.js";
 import { errorMessage } from "./errors.js";
 import { createLogger } from "./logger.js";
-import type { PermissionManager } from "./permissions.js";
+import type { PermissionManager, Principal } from "./permissions.js";
 import { OTHER_PROBLEMS, type PhoneAlerts, phoneAlertId, URGENT_PROBLEMS } from "./phone-alerts.js";
 import { DEFAULT_PUSH_PREVIEW_TTL_MS, signPushPreviewToken } from "./push-preview-token.js";
 import type { HubAlert, MobilePushRequest, PushPreviewRef } from "./types.js";
@@ -40,11 +42,20 @@ const expoErrorBodySchema = z.object({
 });
 
 type PushResult = z.infer<typeof resultSchema>;
-export type PushContent = Omit<MobilePushRequest, "alert">;
-type Target = Pick<PushRecipient, "token" | "platform" | "userId">;
+export type PushContent = Omit<MobilePushRequest, "alert"> & {
+  /** Names the action buttons the app shows with the push. */
+  categoryId?: string;
+};
+/** Words a push for one device. `null` leaves that device out. */
+export type PushContentResolver = (recipient: PushRecipient) => PushContent | null;
+interface Delivery {
+  target: PushRecipient;
+  content: PushContent;
+}
+type Target = Pick<PushRecipient, "token" | "platform">;
 interface FailedDelivery {
   /** No user id, because persisted tickets do not keep one. */
-  target: Pick<PushRecipient, "token" | "platform">;
+  target: Target;
   result: PushResult;
   sentAt?: Date;
 }
@@ -83,6 +94,21 @@ export interface PushPreviewSignParams {
   preview: PushPreviewRef;
 }
 
+const snapshotRoute = (plugin: string) =>
+  `/api/push-preview/${encodeURIComponent(plugin)}/snapshot`;
+
+/** Where a device with its own credential fetches a preview, relative to the hub's address. */
+export function pushPreviewPath(
+  plugin: string,
+  { eventId, camera, label }: PushPreviewRef,
+): string {
+  const query = new URLSearchParams();
+  for (const [name, value] of Object.entries({ eventId, camera, label })) {
+    if (value) query.set(name, value);
+  }
+  return query.size > 0 ? `${snapshotRoute(plugin)}?${query}` : snapshotRoute(plugin);
+}
+
 /** Makes a link to preview images, if the hub has a web address and a key to sign with. */
 function createPreviewUrlSigner(
   publicUrl: string | undefined,
@@ -97,7 +123,7 @@ function createPreviewUrlSigner(
   return ({ plugin, userId, preview }) => {
     try {
       const token = signPushPreviewToken({ ...preview, plugin, userId }, key, { nowMs: now() });
-      const url = new URL(`api/push-preview/${encodeURIComponent(plugin)}/snapshot`, base);
+      const url = new URL(snapshotRoute(plugin).slice(1), base);
       url.searchParams.set("token", token);
       return url.toString();
     } catch (err) {
@@ -166,20 +192,23 @@ export class ExpoPushSink {
 
   /** Sends to every active device that `isEligible` accepts. Failures are logged, never thrown. */
   async send(
-    request: PushContent,
-    isEligible: (recipient: PushRecipient) => boolean,
+    content: PushContent | PushContentResolver,
+    isEligible: (recipient: PushRecipient) => boolean = () => true,
   ): Promise<void> {
-    let targets: Target[];
+    let deliveries: Delivery[];
     try {
       const recipients = await this.tokens.listActiveRecipients();
-      targets = recipients.filter(isEligible);
+      deliveries = recipients.filter(isEligible).flatMap((target) => {
+        const own = typeof content === "function" ? content(target) : content;
+        return own ? [{ target, content: own }] : [];
+      });
     } catch (err) {
-      log.warn(`could not list the devices: ${errorMessage(err)}`);
+      log.warn(`could not prepare the push: ${errorMessage(err)}`);
       return;
     }
-    for (let start = 0; start < targets.length; start += MAX_BATCH) {
+    for (let start = 0; start < deliveries.length; start += MAX_BATCH) {
       try {
-        await this.sendBatchWithRetry(targets.slice(start, start + MAX_BATCH), request);
+        await this.sendBatchWithRetry(deliveries.slice(start, start + MAX_BATCH));
       } catch (err) {
         log.warn(`sending failed: ${errorMessage(err)}`);
       }
@@ -242,14 +271,14 @@ export class ExpoPushSink {
     }
   }
 
-  private async sendBatchWithRetry(targets: Target[], request: PushContent): Promise<void> {
+  private async sendBatchWithRetry(deliveries: Delivery[]): Promise<void> {
     const maxRetries = this.options.maxSendRetries ?? DEFAULT_MAX_SEND_RETRIES;
     const baseDelayMs = this.options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
-    const urgent = Boolean(request.urgent);
+    const urgent = deliveries.some(({ content }) => content.urgent);
     let attempt = 0;
     while (true) {
       try {
-        await this.sendBatch(targets, request);
+        await this.sendBatch(deliveries);
         return;
       } catch (err) {
         if (attempt >= maxRetries || !isRetryableSendError(err, urgent)) {
@@ -263,7 +292,7 @@ export class ExpoPushSink {
 
   /** What makes a phone show a preview image with the push. */
   private previewFields(
-    { platform, userId }: Target,
+    { platform, userId }: PushRecipient,
     plugin: string,
     preview: PushPreviewRef,
   ): { mutableContent?: true; richContent?: { image: string }; ttl?: number } {
@@ -275,34 +304,60 @@ export class ExpoPushSink {
     return { richContent: { image }, ttl: Math.floor(DEFAULT_PUSH_PREVIEW_TTL_MS / 1000) };
   }
 
-  private async sendBatch(targets: Target[], request: PushContent): Promise<void> {
-    const { title, body, urgent, data, preview } = request;
+  /** The message Expo is asked to send to one device. */
+  private toMessage({ target, content }: Delivery) {
+    const { title, body, urgent, data, preview, categoryId } = content;
     const { plugin } = data;
+    const delivery = {
+      to: target.token,
+      priority: urgent ? "high" : "default",
+      channelId: "default",
+    };
+    if (target.platform === "android" && target.capabilities.includes("android-native-fcm")) {
+      // Nothing but data, so that the app's own service draws the push even when it is closed.
+      // FCM data holds only strings.
+      return {
+        ...delivery,
+        data: {
+          ...data,
+          hubRich: "1",
+          title,
+          body,
+          urgent: urgent ? "1" : "0",
+          channelId: delivery.channelId,
+          ...(categoryId ? { categoryId } : {}),
+          ...(preview && plugin ? { previewPath: pushPreviewPath(plugin, preview) } : {}),
+        },
+      };
+    }
+    return {
+      ...delivery,
+      title,
+      body,
+      data,
+      sound: "default",
+      ...(categoryId ? { categoryId } : {}),
+      ...(preview && plugin ? this.previewFields(target, plugin, preview) : {}),
+    };
+  }
+
+  private async sendBatch(deliveries: Delivery[]): Promise<void> {
     const { data: tickets } = ticketsSchema.parse(
       await this.post(
         "send",
-        targets.map((target) => ({
-          to: target.token,
-          title,
-          body,
-          data,
-          sound: "default",
-          priority: urgent ? "high" : "default",
-          channelId: "default",
-          ...(preview && plugin ? this.previewFields(target, plugin, preview) : {}),
-        })),
+        deliveries.map((delivery) => this.toMessage(delivery)),
       ),
     );
 
-    if (tickets.length !== targets.length) {
-      log.warn(`Expo returned ${tickets.length} ticket(s) for ${targets.length} message(s)`);
+    if (tickets.length !== deliveries.length) {
+      log.warn(`Expo returned ${tickets.length} ticket(s) for ${deliveries.length} message(s)`);
     }
 
     const rejected: FailedDelivery[] = [];
     const accepted = new Map<string, Target>();
     // Expo answers with one ticket for each message, in the same order.
     for (const [index, ticket] of tickets.entries()) {
-      const target = targets[index];
+      const target = deliveries[index]?.target;
       if (!target) break;
       if (ticket.status !== "ok") rejected.push({ target, result: ticket });
       else if (ticket.id) accepted.set(ticket.id, target);
@@ -381,41 +436,92 @@ export class ExpoPushSink {
   }
 }
 
+/** The action buttons a push can carry. The apps register them under these names. */
+export const NOTIFICATION_CATEGORIES = {
+  doorbell: "frigate-doorbell",
+  doorbellWithGate: "frigate-doorbell-gate",
+  person: "frigate-person",
+  hubAlert: "hub-alert",
+} as const;
+
+/** The plugin that the doorbell's unlock button works through. */
+const GATE_PLUGIN = "gate-lock";
+
 interface MobilePushOptions {
   sink: Pick<ExpoPushSink, "send">;
   permissions: PermissionManager;
   phoneAlerts: PhoneAlerts;
+  alertSnoozes?: AlertSnoozes;
+  /** The plugins this hub has loaded. */
+  configuredPlugins?: Iterable<string>;
   hubTitle: string;
 }
 
-/** Decides which users' phones a push goes to. */
-export class MobilePush {
-  constructor(private readonly options: MobilePushOptions) {}
+function principalOf({ userId, role, groups }: PushRecipient): Principal {
+  return { user: { id: userId, name: "", role, groups }, scopes: scopesForRole(role) };
+}
 
-  async pushAlertToAdmins({ plugin, message, urgent }: HubAlert): Promise<void> {
-    const { sink, phoneAlerts, hubTitle } = this.options;
-    const id = urgent ? URGENT_PROBLEMS : OTHER_PROBLEMS;
+/** Decides which users' phones a push goes to, and what each of them is offered with it. */
+export class MobilePush {
+  private readonly configuredPlugins: ReadonlySet<string>;
+
+  constructor(private readonly options: MobilePushOptions) {
+    this.configuredPlugins = new Set(options.configuredPlugins);
+  }
+
+  async pushAlertToAdmins(alert: HubAlert): Promise<void> {
+    const { sink, hubTitle } = this.options;
+    const { plugin, message, urgent } = alert;
+    const problemKey = urgent ? URGENT_PROBLEMS : OTHER_PROBLEMS;
     await sink.send(
-      { title: hubTitle, body: message, urgent, data: { url: "/system", plugin } },
-      ({ userId, role }) => role === "admin" && phoneAlerts.isWanted(userId, id),
+      {
+        title: hubTitle,
+        body: message,
+        urgent,
+        categoryId: NOTIFICATION_CATEGORIES.hubAlert,
+        data: { url: "/system", plugin, alertId: alertId(alert), snoozeAlertId: problemKey },
+      },
+      ({ userId, role }) => role === "admin" && this.wants(userId, problemKey),
     );
   }
 
   async pushToEligible(pluginId: string, request: MobilePushRequest): Promise<void> {
-    const { sink, permissions, phoneAlerts } = this.options;
+    const { sink, permissions } = this.options;
     const { alert, ...message } = request;
+    const alertKey = phoneAlertId(pluginId, alert);
+    const data = { ...message.data, plugin: pluginId, snoozeAlertId: alertKey };
     await sink.send(
-      { ...message, data: { ...message.data, plugin: pluginId } },
-      ({ userId, role, groups }) => {
-        const principal = {
-          user: { id: userId, name: "", role, groups },
-          scopes: scopesForRole(role),
-        };
-        return (
-          permissions.canAccessPlugin(principal, pluginId, "read") &&
-          phoneAlerts.isWanted(userId, phoneAlertId(pluginId, alert))
-        );
+      (recipient) => {
+        const categoryId = this.categoryFor(alertKey, recipient);
+        return { ...message, data, ...(categoryId ? { categoryId } : {}) };
       },
+      (recipient) =>
+        permissions.canAccessPlugin(principalOf(recipient), pluginId, "read") &&
+        this.wants(recipient.userId, alertKey, message.data.camera),
+    );
+  }
+
+  /** Whether they have this alert on, and have not snoozed it, or this camera of it. */
+  private wants(userId: string, alertKey: string, camera?: string): boolean {
+    const { phoneAlerts, alertSnoozes } = this.options;
+    return (
+      phoneAlerts.isWanted(userId, alertKey) && !alertSnoozes?.isSnoozed(userId, alertKey, camera)
+    );
+  }
+
+  private categoryFor(alertKey: string, recipient: PushRecipient): string | undefined {
+    if (alertKey === "frigate/people") return NOTIFICATION_CATEGORIES.person;
+    if (alertKey !== "frigate/doorbell") return undefined;
+    return this.canUnlockGate(principalOf(recipient))
+      ? NOTIFICATION_CATEGORIES.doorbellWithGate
+      : NOTIFICATION_CATEGORIES.doorbell;
+  }
+
+  private canUnlockGate(principal: Principal): boolean {
+    // Admins are told they control any plugin, even one that this hub does not have.
+    return (
+      this.configuredPlugins.has(GATE_PLUGIN) &&
+      this.options.permissions.canAccessPlugin(principal, GATE_PLUGIN, "control")
     );
   }
 }

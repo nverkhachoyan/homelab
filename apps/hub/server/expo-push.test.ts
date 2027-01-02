@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
+import { alertId } from "./alert-dismissals.js";
+import { AlertSnoozes } from "./alert-snoozes.js";
 import type { PendingPushTicket, PushTicketStore } from "./db/push-ticket-store.js";
 import type { PushRecipient, PushTokenStore } from "./db/push-token-store.js";
 import {
@@ -8,12 +10,13 @@ import {
   ExpoPushSink,
   MobilePush,
   type PushContent,
+  pushPreviewPath,
 } from "./expo-push.js";
 import { PermissionManager } from "./permissions.js";
-import { OTHER_PROBLEMS, PhoneAlerts } from "./phone-alerts.js";
+import { OTHER_PROBLEMS, PhoneAlerts, URGENT_PROBLEMS } from "./phone-alerts.js";
 import { AlertWatcher } from "./push.js";
 import { derivePushPreviewKey, verifyPushPreviewToken } from "./push-preview-token.js";
-import type { HubAlert, MobilePushRequest, UserRole } from "./types.js";
+import type { HubAlert, MobilePushRequest, PluginAccessLevel, UserRole } from "./types.js";
 
 interface SentMessage {
   to: string;
@@ -21,6 +24,8 @@ interface SentMessage {
   body: string;
   priority: string;
   data: Record<string, string>;
+  categoryId?: string;
+  channelId: string;
   mutableContent?: boolean;
   richContent?: { image: string };
   ttl?: number;
@@ -284,20 +289,43 @@ const push = (changes: Partial<MobilePushRequest> = {}) => ({
 
 function setupRouting({
   access = "read",
+  gateAccess = "none",
+  configuredPlugins = ["frigate", "gate-lock"],
+  recipients = [recipient("admin", "admin"), recipient("member")],
   phoneAlerts = new PhoneAlerts(),
+  alertSnoozes,
 }: {
-  access?: "none" | "read" | "control";
+  access?: PluginAccessLevel;
+  gateAccess?: PluginAccessLevel;
+  configuredPlugins?: string[];
+  recipients?: PushRecipient[];
   phoneAlerts?: PhoneAlerts;
+  alertSnoozes?: AlertSnoozes;
 } = {}) {
-  const { sink, calls } = setup([recipient("admin", "admin"), recipient("member")]);
-  const permissions = new PermissionManager(["frigate"], []);
+  const { sink, calls } = setup(recipients);
+  const permissions = new PermissionManager(configuredPlugins, []);
   permissions.updateMemberPermissions({
     ...permissions.getMemberPermissions(),
-    plugins: { frigate: access },
+    plugins: { frigate: access, "gate-lock": gateAccess },
   });
-  const mobile = new MobilePush({ sink, permissions, phoneAlerts, hubTitle: "Hub" });
-  const sentTo = () => calls.flatMap(({ messages }) => messages.map(({ to }) => to));
-  return { mobile, calls, sentTo };
+  const mobile = new MobilePush({
+    sink,
+    permissions,
+    phoneAlerts,
+    alertSnoozes,
+    configuredPlugins,
+    hubTitle: "Hub",
+  });
+  const sent = () => calls.flatMap(({ messages }) => messages);
+  const sentTo = () => sent().map(({ to }) => to);
+  /** Who got the next push, forgetting the ones before it. */
+  const reached = async (send: Promise<void>) => {
+    await send;
+    const to = sentTo();
+    calls.length = 0;
+    return to;
+  };
+  return { mobile, calls, sent, sentTo, reached };
 }
 
 test("plugin pushes reach only users who may view the plugin", async () => {
@@ -310,7 +338,11 @@ test("plugin pushes reach only users who may view the plugin", async () => {
     await mobile.pushToEligible("frigate", push());
     assert.deepEqual(sentTo(), expected, access);
     const [message] = calls[0].messages;
-    assert.deepEqual(message.data, { url: "/overview", plugin: "frigate" });
+    assert.deepEqual(message.data, {
+      url: "/overview",
+      plugin: "frigate",
+      snoozeAlertId: "frigate/people",
+    });
     assert.equal("alert" in message, false);
   }
 });
@@ -355,7 +387,20 @@ test("new alerts reach admins once per occurrence", async () => {
       priority,
       data,
     ]),
-    [["admin", "Hub", "On battery", "high", { url: "/system", plugin: "nut-ups" }]],
+    [
+      [
+        "admin",
+        "Hub",
+        "On battery",
+        "high",
+        {
+          url: "/system",
+          plugin: "nut-ups",
+          alertId: alertId(alerts[0]),
+          snoozeAlertId: URGENT_PROBLEMS,
+        },
+      ],
+    ],
   );
 
   alerts = [];
@@ -469,14 +514,22 @@ async function sendFrigateAlert(
 }
 
 const PLAIN_FIELDS = ["body", "channelId", "data", "priority", "sound", "title", "to"];
+const PEOPLE_FIELDS = [...PLAIN_FIELDS, "categoryId"].sort();
+const FRIGATE_DATA = {
+  url: "/frigate",
+  ...PREVIEW,
+  plugin: "frigate",
+  snoozeAlertId: "frigate/people",
+};
 const keys = (message: SentMessage) => Object.keys(message).sort();
 
 test("a preview push lets iOS fetch the image itself, with no link in its message", async () => {
   const { ios } = await sendFrigateAlert(LINKS);
   for (const message of ios) {
-    assert.deepEqual(keys(message), [...PLAIN_FIELDS, "mutableContent"].sort());
+    assert.deepEqual(keys(message), [...PEOPLE_FIELDS, "mutableContent"].sort());
     assert.equal(message.mutableContent, true);
-    assert.deepEqual(message.data, { url: "/frigate", ...PREVIEW, plugin: "frigate" });
+    assert.equal(message.categoryId, "frigate-person");
+    assert.deepEqual(message.data, FRIGATE_DATA);
     assert.doesNotMatch(JSON.stringify(message), /https?:\/\//);
   }
 });
@@ -484,9 +537,9 @@ test("a preview push lets iOS fetch the image itself, with no link in its messag
 test("a preview push gives each Android recipient a link of their own", async () => {
   const { android } = await sendFrigateAlert(LINKS);
   const tokens = android.map((message) => {
-    assert.deepEqual(keys(message), [...PLAIN_FIELDS, "richContent", "ttl"].sort());
+    assert.deepEqual(keys(message), [...PEOPLE_FIELDS, "richContent", "ttl"].sort());
     assert.equal(message.ttl, 600);
-    assert.deepEqual(message.data, { url: "/frigate", ...PREVIEW, plugin: "frigate" });
+    assert.deepEqual(message.data, FRIGATE_DATA);
     const url = new URL(message.richContent?.image ?? "");
     assert.equal(url.origin, "https://hub.example.com");
     assert.equal(url.pathname, "/api/push-preview/frigate/snapshot");
@@ -524,7 +577,7 @@ test("without a usable address or key, Android pushes are text only", async () =
     { ...LINKS, publicUrl: "ftp://hub.example.com" },
   ]) {
     const { ios, android } = await sendFrigateAlert(links);
-    for (const message of android) assert.deepEqual(keys(message), PLAIN_FIELDS);
+    for (const message of android) assert.deepEqual(keys(message), PEOPLE_FIELDS);
     for (const message of ios) assert.equal(message.mutableContent, true);
   }
 });
@@ -532,7 +585,7 @@ test("without a usable address or key, Android pushes are text only", async () =
 test("a preview that cannot be signed still goes out as text", async (t) => {
   const warn = t.mock.method(console, "warn", () => {});
   const { ios, android } = await sendFrigateAlert(LINKS, { preview: { eventId: "" } });
-  for (const message of android) assert.deepEqual(keys(message), PLAIN_FIELDS);
+  for (const message of android) assert.deepEqual(keys(message), PEOPLE_FIELDS);
   for (const message of ios) assert.equal(message.mutableContent, true);
   assert.equal(warn.mock.callCount(), 2);
 });
@@ -540,7 +593,7 @@ test("a preview that cannot be signed still goes out as text", async (t) => {
 test("pushes without a preview are the same on both platforms", async () => {
   const plugin = await sendFrigateAlert(LINKS, { preview: undefined });
   for (const message of [...plugin.ios, ...plugin.android]) {
-    assert.deepEqual(keys(message), PLAIN_FIELDS);
+    assert.deepEqual(keys(message), PEOPLE_FIELDS);
   }
 
   const { sink, calls } = setup(
@@ -556,5 +609,254 @@ test("pushes without a preview are the same on both platforms", async () => {
   });
   await mobile.pushAlertToAdmins({ plugin: "nut-ups", message: "On battery.", urgent: true });
   assert.equal(calls[0].messages.length, 2);
-  for (const message of calls[0].messages) assert.deepEqual(keys(message), PLAIN_FIELDS);
+  for (const message of calls[0].messages) assert.deepEqual(keys(message), PEOPLE_FIELDS);
+});
+
+const doorbell = () => push({ alert: "doorbell", urgent: true });
+
+test("the doorbell offers to unlock only to those who may work the gate lock", async () => {
+  for (const [gateAccess, configured, admin, member] of [
+    ["control", true, "frigate-doorbell-gate", "frigate-doorbell-gate"],
+    ["read", true, "frigate-doorbell-gate", "frigate-doorbell"],
+    ["none", true, "frigate-doorbell-gate", "frigate-doorbell"],
+    ["control", false, "frigate-doorbell", "frigate-doorbell"],
+  ] as const) {
+    const { mobile, sent } = setupRouting({
+      gateAccess,
+      configuredPlugins: configured ? ["frigate", "gate-lock"] : ["frigate"],
+    });
+    await mobile.pushToEligible("frigate", doorbell());
+    assert.deepEqual(
+      sent().map(({ to, categoryId }) => [to, categoryId]),
+      [
+        ["admin", admin],
+        ["member", member],
+      ],
+      `${gateAccess}, configured: ${configured}`,
+    );
+  }
+});
+
+test("only alerts with actions of their own carry a category", async () => {
+  const { mobile, sent } = setupRouting();
+  await mobile.pushToEligible("frigate", push({ alert: "something-else" }));
+  for (const message of sent()) assert.equal("categoryId" in message, false);
+});
+
+test("problem pushes carry the ids to dismiss and to snooze them by", async () => {
+  const { mobile, sent } = setupRouting();
+  const alerts: HubAlert[] = [
+    { plugin: "nut-ups", message: "On battery.", urgent: true, since: "2026-12-30T12:00:00Z" },
+    { plugin: "proxmox-backup", message: "The backup is late." },
+  ];
+  for (const alert of alerts) await mobile.pushAlertToAdmins(alert);
+  assert.deepEqual(
+    sent().map(({ categoryId, data }) => [categoryId, data.alertId, data.snoozeAlertId]),
+    [
+      ["hub-alert", alertId(alerts[0]), URGENT_PROBLEMS],
+      ["hub-alert", alertId(alerts[1]), OTHER_PROBLEMS],
+    ],
+  );
+});
+
+test("a snooze holds back pushes from one person, for one camera or all, until it ends", async () => {
+  let nowMs = Date.parse("2026-12-30T12:00:00Z");
+  const alertSnoozes = new AlertSnoozes({ now: () => nowMs });
+  const { mobile, reached } = setupRouting({ alertSnoozes });
+  const seenAt = (camera: string) =>
+    reached(mobile.pushToEligible("frigate", push({ data: { url: "/cameras", camera } })));
+
+  alertSnoozes.snooze("user-member", "frigate/people", 15 * 60_000, "porch");
+  assert.deepEqual(await seenAt("porch"), ["admin"]);
+  assert.deepEqual(await seenAt("garage"), ["admin", "member"]);
+  assert.deepEqual(await reached(mobile.pushToEligible("frigate", doorbell())), [
+    "admin",
+    "member",
+  ]);
+
+  alertSnoozes.snooze("user-admin", "frigate/people", 30 * 60_000);
+  assert.deepEqual(await seenAt("porch"), []);
+  assert.deepEqual(await seenAt("garage"), ["member"]);
+
+  nowMs += 15 * 60_000;
+  assert.deepEqual(await seenAt("porch"), ["member"]);
+  nowMs += 15 * 60_000;
+  assert.deepEqual(await seenAt("porch"), ["admin", "member"]);
+});
+
+test("a snoozed admin misses problem pushes that other admins still get", async () => {
+  let nowMs = Date.parse("2026-12-30T12:00:00Z");
+  const alertSnoozes = new AlertSnoozes({ now: () => nowMs });
+  const { mobile, reached } = setupRouting({
+    alertSnoozes,
+    recipients: [recipient("a", "admin"), recipient("b", "admin")],
+  });
+  const problem = (urgent: boolean) =>
+    reached(mobile.pushAlertToAdmins({ plugin: "nut-ups", message: "Trouble.", urgent }));
+
+  alertSnoozes.snooze("user-a", URGENT_PROBLEMS, 15 * 60_000);
+  assert.deepEqual(await problem(true), ["b"]);
+  assert.deepEqual(await problem(false), ["a", "b"]);
+  nowMs += 15 * 60_000;
+  assert.deepEqual(await problem(true), ["a", "b"]);
+});
+
+const device = (
+  token: string,
+  platform: PushRecipient["platform"],
+  capabilities: PushRecipient["capabilities"] = [],
+): PushRecipient => ({ ...recipient(token, "admin"), platform, capabilities });
+
+test("a preview path names the picture, and no host or secret", () => {
+  assert.equal(
+    pushPreviewPath("frigate", { eventId: "1.5-abc", camera: "front porch&x", label: "person" }),
+    "/api/push-preview/frigate/snapshot?eventId=1.5-abc&camera=front+porch%26x&label=person",
+  );
+  assert.equal(
+    pushPreviewPath("a/b", { camera: "porch", eventId: "" }),
+    "/api/push-preview/a%2Fb/snapshot?camera=porch",
+  );
+  assert.equal(pushPreviewPath("frigate", {}), "/api/push-preview/frigate/snapshot");
+});
+
+test("an Android app with its own push service gets nothing but data", async () => {
+  const { sink, calls } = setup(
+    [device("native", "android", ["actions-v1", "android-native-fcm"])],
+    undefined,
+    LINKS,
+  );
+  const permissions = new PermissionManager(["frigate"], []);
+  const mobile = new MobilePush({
+    sink,
+    permissions,
+    phoneAlerts: new PhoneAlerts(),
+    hubTitle: "Hub",
+  });
+  await mobile.pushToEligible(
+    "frigate",
+    push({
+      alert: "doorbell",
+      urgent: true,
+      data: { url: "/cameras", ...PREVIEW },
+      preview: PREVIEW,
+    }),
+  );
+  const problem: HubAlert = { plugin: "proxmox-backup", message: "The backup is late." };
+  await mobile.pushAlertToAdmins(problem);
+
+  const [pictured, plain] = calls.flatMap(({ messages }) => messages);
+  assert.deepEqual(pictured, {
+    to: "native",
+    priority: "high",
+    channelId: "default",
+    data: {
+      url: "/cameras",
+      ...PREVIEW,
+      plugin: "frigate",
+      snoozeAlertId: "frigate/doorbell",
+      hubRich: "1",
+      title: "Hi",
+      body: "There",
+      urgent: "1",
+      channelId: "default",
+      categoryId: "frigate-doorbell",
+      previewPath: "/api/push-preview/frigate/snapshot?eventId=1.5-abc&camera=porch&label=person",
+    },
+  });
+  assert.deepEqual(plain, {
+    to: "native",
+    priority: "default",
+    channelId: "default",
+    data: {
+      url: "/system",
+      plugin: "proxmox-backup",
+      alertId: alertId(problem),
+      snoozeAlertId: OTHER_PROBLEMS,
+      hubRich: "1",
+      title: "Hub",
+      body: "The backup is late.",
+      urgent: "0",
+      channelId: "default",
+      categoryId: "hub-alert",
+    },
+  });
+  for (const message of [pictured, plain]) {
+    assert.ok(Object.values(message.data).every((value) => typeof value === "string"));
+    assert.doesNotMatch(JSON.stringify(message), /https?:\/\/|token/i);
+  }
+});
+
+test("each device can be told something else, or nothing", async () => {
+  const { sink, calls } = setup([recipient("a"), recipient("b"), recipient("c")]);
+  await sink.send(({ token }) => (token === "b" ? null : { ...REQUEST, title: token }));
+  assert.deepEqual(
+    calls.flatMap(({ messages }) => messages.map(({ to, title }) => [to, title])),
+    [
+      ["a", "a"],
+      ["c", "c"],
+    ],
+  );
+  await sink.send(() => null);
+  assert.equal(calls.length, 1);
+});
+
+test("a timed out batch is sent again only if something in it is urgent", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  for (const [urgentFor, attempts] of [
+    ["b", 2],
+    ["nobody", 1],
+  ] as const) {
+    const { sink, calls } = setup(
+      [recipient("a"), recipient("b")],
+      (_, call) => {
+        if (call === 1) throw new DOMException("too slow", "TimeoutError");
+        return undefined;
+      },
+      { maxSendRetries: 1 },
+    );
+    await sink.send(({ token }) => ({ ...REQUEST, urgent: token === urgentFor }));
+    assert.equal(calls.length, attempts, urgentFor);
+  }
+});
+
+test("batches, receipts and cleanup work across every kind of device", async (t) => {
+  t.mock.method(console, "log", () => {});
+  let nowMs = Date.parse("2026-12-30T12:00:00Z");
+  const tickets = createMemoryTicketStore();
+  const everyone = Array.from({ length: 150 }, (_, index) => {
+    const token = `t${index}`;
+    if (index % 3 === 0) return device(token, "ios");
+    if (index % 3 === 1) return device(token, "android", ["actions-v1"]);
+    return device(token, "android", ["android-native-fcm"]);
+  });
+  const gone = { status: "error", details: { error: "DeviceNotRegistered" } };
+  const { sink, calls, removed } = setup(
+    everyone,
+    (body) => {
+      // The receipts: one of each remaining kind has gone.
+      if (!Array.isArray(body)) {
+        return { data: { t3: gone, t4: gone, t5: gone } };
+      }
+      return {
+        data: body.map(({ to }) =>
+          ["t0", "t1", "t2"].includes(to) ? gone : { status: "ok", id: to },
+        ),
+      };
+    },
+    { tickets, now: () => nowMs },
+  );
+  await sink.send(REQUEST);
+  assert.deepEqual(
+    calls.map(({ messages }) => messages.length),
+    [100, 50],
+  );
+  assert.deepEqual(removed, ["t0", "t1", "t2"]);
+  assert.equal(tickets.items.size, 147);
+  // A title means that the system draws the push, and only the native app does without one.
+  const [ios, legacy, native] = calls[0].messages;
+  assert.deepEqual([ios.title, legacy.title, native.title], ["Hi", "Hi", undefined]);
+
+  nowMs += 15 * 60_000;
+  await sink.processDueReceipts();
+  assert.deepEqual(removed, ["t0", "t1", "t2", "t3", "t4", "t5"]);
 });
