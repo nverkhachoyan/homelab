@@ -12,6 +12,7 @@ import {
   solarDays,
   solarSamples,
   thermostatEvents,
+  userAlertSnoozes,
 } from "./schema.js";
 import { openTestDb } from "./test-db.js";
 
@@ -104,6 +105,7 @@ test("pruneDatabase enforces retention cutoffs at boundaries and preserves solar
     notifications: 1,
     thermostatEvents: 1,
     solarSamples: 1,
+    alertSnoozes: 0,
   });
 
   assert.deepEqual(
@@ -125,7 +127,29 @@ test("pruneDatabase enforces retention cutoffs at boundaries and preserves solar
     notifications: 0,
     thermostatEvents: 0,
     solarSamples: 0,
+    alertSnoozes: 0,
   });
+});
+
+test("pruneDatabase deletes snoozes that have run out and keeps the rest", async (t) => {
+  t.mock.method(console, "log", () => {});
+  const { db } = await openTestDb(t);
+  const now = new Date("2026-12-30T12:00:00Z");
+  const auth = new PostgresAuthStore(db);
+  const { id: userId } = await auth.upsertUserFromOidc({ sub: "max", name: "max", role: "member" });
+  const row = (scope: string, offsetMs: number) => ({
+    userId,
+    alertId: "frigate/doorbell",
+    scope,
+    snoozedUntil: new Date(now.getTime() + offsetMs),
+  });
+  await db.insert(userAlertSnoozes).values([row("past", -1), row("now", 0), row("later", 1)]);
+
+  assert.equal((await pruneDatabase(db, undefined, now)).alertSnoozes, 2);
+  assert.deepEqual(
+    (await db.select().from(userAlertSnoozes)).map(({ scope }) => scope),
+    ["later"],
+  );
 });
 
 test("ExpoPushSink persists tickets across restarts, removes DeviceNotRegistered tokens, and expires old tickets", async (t) => {

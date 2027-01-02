@@ -3,6 +3,7 @@ import { serve } from "@hono/node-server";
 import { sql } from "drizzle-orm";
 import { ActivityLog, notificationToActivity, recordActivityIfEnabled } from "./activity.js";
 import { AlertDismissals } from "./alert-dismissals.js";
+import { AlertSnoozes } from "./alert-snoozes.js";
 import { createApp } from "./app.js";
 import { serverBindHostname } from "./auth.js";
 import { createCertMonitor, resolveDeviceCertsFile } from "./certs.js";
@@ -155,7 +156,8 @@ async function main() {
 
   const phoneAlerts = new PhoneAlerts(db);
   const dismissals = new AlertDismissals({ db });
-  await Promise.all([phoneAlerts.load(), dismissals.load()]);
+  const alertSnoozes = new AlertSnoozes({ db });
+  await Promise.all([phoneAlerts.load(), dismissals.load(), alertSnoozes.load()]);
 
   const pushTokens = new PostgresPushTokenStore(db);
   const pushTicketStore = new PostgresPushTicketStore(db);
@@ -209,6 +211,7 @@ async function main() {
     pushPreviewKey,
     phoneAlerts,
     dismissals,
+    alertSnoozes,
     isMqttConnected: () => mqtt?.connected ?? null,
     isShuttingDown: () => shuttingDown,
     checkReady: async () => {
@@ -265,6 +268,7 @@ async function main() {
         permissions.flush(),
         phoneAlerts.flush(),
         dismissals.flush(),
+        alertSnoozes.flush(),
       ]);
       await dbClient.close();
     },

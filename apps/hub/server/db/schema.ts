@@ -193,6 +193,7 @@ export const devicePushTokens = pgTable(
     platform: text("platform").$type<"ios" | "android">().notNull(),
     deviceName: text("device_name"),
     snapshotTokenHash: text("snapshot_token_hash").unique(),
+    pushCapabilities: text("push_capabilities").array().notNull().default(sql`'{}'::text[]`),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -258,6 +259,24 @@ export const userAlertDismissals = pgTable(
   (table) => [primaryKey({ columns: [table.userId, table.alertId] })],
 );
 
+export const userAlertSnoozes = pgTable(
+  "user_alert_snoozes",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    alertId: text("alert_id").notNull(),
+    /** Empty for the whole alert, otherwise the one camera that is snoozed. */
+    scope: text("scope").notNull().default(""),
+    snoozedUntil: timestamp("snoozed_until", { withTimezone: true }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.alertId, table.scope] }),
+    index("user_alert_snoozes_snoozed_until_idx").on(table.snoozedUntil),
+  ],
+);
+
 export const expoPushTickets = pgTable(
   "expo_push_tickets",
   {
@@ -289,5 +308,6 @@ export const schema = {
   userPermissionOverrides,
   userAlertPreferences,
   userAlertDismissals,
+  userAlertSnoozes,
   expoPushTickets,
 };

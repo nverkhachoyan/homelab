@@ -149,6 +149,17 @@ Everyone gets all of these until they turn some off under Phone alerts in the ac
 `GET` and `PATCH /api/alert-settings`. The gate lock sends nothing: what happens to it is only in the activity list.
 For silence at night, use the phone's own Focus or Do Not Disturb.
 
+One alert can also be snoozed for a while, for yourself only. The hub saves snoozes and shows them in
+the alert settings, but does not yet leave snoozed pushes out.
+
+- `POST /api/alerts/snooze` takes `{ alertId, durationMinutes?, scope? }`, for an alert in your settings.
+  It lasts 15 minutes unless `durationMinutes` (1 to 480) says otherwise, and `scope` narrows it to one
+  camera. Snoozing again replaces the snooze.
+- `DELETE /api/alerts/snooze` takes `{ alertId, scope? }` or the same as a query, and ends exactly that
+  snooze: clearing the whole alert leaves camera snoozes running.
+- `GET /api/alert-settings` has `snoozedUntil` on an alert that is snoozed as a whole, and lists every
+  running snooze in `snoozes`.
+
 They are sent through Expo's push service. Set `EXPO_ACCESS_TOKEN` if the Expo project requires
 one. Signing out, revoking a session or disabling a user stops them for that device.
 
@@ -170,10 +181,14 @@ due (15 minutes after sending, surviving restarts), deletes `DeviceNotRegistered
 other delivery refusals under `[expo-push]`. `InvalidCredentials` means that the Expo project has
 no valid push key for that platform: check it with `eas credentials`.
 
-- `POST /api/devices/push-token` takes `{ token, platform: "ios" | "android", deviceName? }` and
-  returns `{ ok: true, snapshotToken }`. The snapshot token is a per-device credential for preview
-  images only: it does not sign in to the API, only its hash is stored, and registering the device
-  again replaces it.
+- `POST /api/devices/push-token` takes
+  `{ token, platform: "ios" | "android", deviceName?, capabilities? }` and returns
+  `{ ok: true, snapshotToken }`. `capabilities` says what the app build can do with a push
+  (`android-native-fcm`, `actions-v1`), and each registration replaces the last.
+- The snapshot token is a per-device credential for a notification: it fetches preview images, and
+  as `Authorization: Bearer` it may `POST /api/alerts/snooze` and `POST /api/alerts/dismiss` for its
+  user. It does not sign in to anything else. Only its hash is stored, registering the device again
+  replaces it, and it stops working with its session or when its user is disabled.
 - `DELETE /api/devices/push-token` takes `{ token }` or `?token=`, and removes only your own devices.
 - `GET /api/push-preview/<plugin>/snapshot` returns the picture for a notification, as a JPEG. It needs
   no session, but either a snapshot token as `Authorization: Bearer` (with `eventId`, `camera` and

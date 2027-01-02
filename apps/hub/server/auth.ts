@@ -38,7 +38,14 @@ export function serverBindHostname(env: NodeJS.ProcessEnv = process.env): string
   return isDevBypassEnabled(env) ? "127.0.0.1" : undefined;
 }
 
-export type AuthMethod = "token" | "cookie" | "bearer-session" | "cloudflare" | "dev";
+export type AuthMethod =
+  | "token"
+  | "cookie"
+  | "bearer-session"
+  | "cloudflare"
+  | "dev"
+  /** A device's notification credential. `authenticate` never returns it: see `createApp`. */
+  | "push-credential";
 
 export interface AuthResult {
   ok: boolean;

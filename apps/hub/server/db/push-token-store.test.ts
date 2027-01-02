@@ -6,7 +6,7 @@ import { type TestContext, test } from "node:test";
 import { eq } from "drizzle-orm";
 import { type AuthStore, hashSecretToken, PostgresAuthStore } from "./auth-store.js";
 import { resolveMigrationsFolder, runMigrations } from "./migrations.js";
-import { PostgresPushTokenStore } from "./push-token-store.js";
+import { PostgresPushTokenStore, type PushCapability } from "./push-token-store.js";
 import { devicePushTokens, users } from "./schema.js";
 import { openTestDb } from "./test-db.js";
 
@@ -33,7 +33,14 @@ test("PostgresPushTokenStore moves a token to whoever registered it last", async
   await tokens.upsertToken({ token: "phone", platform: "ios", deviceName: "iPhone", ...alice });
   await tokens.upsertToken({ token: "phone", platform: "ios", ...bob });
   assert.deepEqual(await tokens.listActiveRecipients(), [
-    { token: "phone", userId: bob.userId, role: "member", groups: [], platform: "ios" },
+    {
+      token: "phone",
+      userId: bob.userId,
+      role: "member",
+      groups: [],
+      platform: "ios",
+      capabilities: [],
+    },
   ]);
 });
 
@@ -242,4 +249,61 @@ test("devices registered before snapshot tokens survive the migration", async (t
     sessionId,
   });
   assert.equal((await tokens.validateSnapshotToken(snapshotToken))?.userId, userId);
+});
+
+test("registration replaces a device's capabilities, sorted and without repeats", async (t) => {
+  const { db } = await openTestDb(t);
+  const auth = new PostgresAuthStore(db);
+  const tokens = new PostgresPushTokenStore(db);
+  const alice = await signIn(auth, "alice", "member");
+  const register = (capabilities?: PushCapability[]) =>
+    tokens.upsertToken({ token: "a", platform: "android", capabilities, ...alice });
+  const listed = async () => (await tokens.listActiveRecipients())[0].capabilities;
+  const stored = async () => (await db.select().from(devicePushTokens))[0].pushCapabilities;
+
+  await register(["android-native-fcm", "actions-v1", "android-native-fcm"]);
+  assert.deepEqual(await stored(), ["actions-v1", "android-native-fcm"]);
+  assert.deepEqual(await listed(), ["actions-v1", "android-native-fcm"]);
+
+  await register(["actions-v1"]);
+  assert.deepEqual(await listed(), ["actions-v1"]);
+
+  // An older build, installed over a newer one, says nothing.
+  await register();
+  assert.deepEqual(await stored(), []);
+
+  // A newer hub may have saved a name that this one does not know.
+  await db.update(devicePushTokens).set({ pushCapabilities: ["from-the-future", "actions-v1"] });
+  assert.deepEqual(await listed(), ["actions-v1"]);
+});
+
+test("devices registered before capabilities survive the migration", async (t) => {
+  const { db, pg } = await openTestDb(t, { migrate: false });
+  await runMigrations(db, { migrationsFolder: migrationsUpTo(t, 5) });
+  const userId = "00000000-0000-4000-8000-000000000001";
+  const sessionId = "00000000-0000-4000-8000-000000000002";
+  const insert = (token: string) =>
+    pg.exec(`
+      INSERT INTO device_push_tokens (token, user_id, session_id, platform)
+        VALUES ('${token}', '${userId}', '${sessionId}', 'ios');
+    `);
+  await pg.exec(`
+    INSERT INTO users (id, oidc_sub, name) VALUES ('${userId}', 'alice', 'alice');
+    INSERT INTO sessions (id, token_hash, user_id, kind, expires_at)
+      VALUES ('${sessionId}', 'hash', '${userId}', 'bearer', now() + interval '1 hour');
+  `);
+  await insert("before");
+
+  await runMigrations(db);
+  // The previous hub keeps writing rows without the column while the new one rolls out.
+  await insert("during");
+
+  const tokens = new PostgresPushTokenStore(db);
+  assert.deepEqual(
+    (await tokens.listActiveRecipients()).map(({ token, capabilities }) => [token, capabilities]),
+    [
+      ["before", []],
+      ["during", []],
+    ],
+  );
 });
