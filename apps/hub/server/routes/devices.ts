@@ -29,8 +29,12 @@ export function createDeviceRoutes({ pushTokens }: DeviceRoutesOptions) {
       return c.json({ error: SESSION_REQUIRED_ERROR }, 400);
     }
     const body = await readBody(c, pushTokenSchema);
-    await pushTokens.upsertToken({ ...body, userId: user.id, sessionId });
-    return c.json({ ok: true });
+    const { snapshotToken } = await pushTokens.upsertToken({
+      ...body,
+      userId: user.id,
+      sessionId,
+    });
+    return c.json({ ok: true, snapshotToken });
   });
 
   app.delete("/devices/push-token", async (c) => {

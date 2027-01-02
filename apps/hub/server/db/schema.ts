@@ -192,6 +192,7 @@ export const devicePushTokens = pgTable(
       .references(() => sessions.id, { onDelete: "cascade" }),
     platform: text("platform").$type<"ios" | "android">().notNull(),
     deviceName: text("device_name"),
+    snapshotTokenHash: text("snapshot_token_hash").unique(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

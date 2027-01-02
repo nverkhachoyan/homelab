@@ -1,0 +1,2 @@
+ALTER TABLE "device_push_tokens" ADD COLUMN "snapshot_token_hash" text;--> statement-breakpoint
+ALTER TABLE "device_push_tokens" ADD CONSTRAINT "device_push_tokens_snapshot_token_hash_unique" UNIQUE("snapshot_token_hash");
