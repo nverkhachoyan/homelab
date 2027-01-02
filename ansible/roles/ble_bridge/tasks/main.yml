@@ -4,6 +4,12 @@
     fail_msg: Set MQTT_BLE_BRIDGE_PASSWORD (see .env.example).
     quiet: true
 
+- name: Check that the diffuser MAC is set
+  ansible.builtin.assert:
+    that: ble_bridge_diffuser_mac | length > 0
+    fail_msg: Set DIFFUSER_MAC (see .env.example).
+    quiet: true
+
 - name: Bundle the bridge on this machine
   ansible.builtin.shell: |
     set -euo pipefail

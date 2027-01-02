@@ -10,9 +10,9 @@ loads the ignored `proxmox/.env` file automatically when you enter this
 directory. You can also export the variables in your shell directly; use the
 variable names in `proxmox/.env.example`.
 
-State is stored in S3 (`backend.tf` holds the configured bucket name):
+State is stored in S3 (the bucket name is passed via `TF_CLI_ARGS_init` in `proxmox/.env`):
 
-- bucket: `<opentofu-state-bucket>`
+- bucket: `<opentofu-state-bucket>` (via `TF_CLI_ARGS_init="-backend-config=bucket=..."`)
 - key: `homelab-cluster/proxmox/terraform.tfstate`
 - region: `us-west-1`
 
@@ -45,6 +45,9 @@ Set these variables in `proxmox/.env` or your shell:
 
 - `PROXMOX_VE_API_TOKEN`
 - `SSL_CERT_DIR` (see [API Certificate](#api-certificate))
+- `TF_CLI_ARGS_init="-backend-config=bucket=<opentofu-state-bucket>"`
+- `TF_VAR_default_ssh_public_key` (cloud-init SSH public key for Linux VMs)
+- `TF_VAR_k3s_dns_domain` (cloud-init DNS search domain for `k3s-server-01`)
 - `AWS_ACCESS_KEY_ID`
 - `AWS_SECRET_ACCESS_KEY`
 - `AWS_EC2_METADATA_DISABLED=true`
@@ -136,8 +139,9 @@ The new certificate takes its domain from the first `search` entry in the node's
 If Tailscale put its own domain there, run `tailscale set --accept-dns=false`
 on the node first.
 
-The `proxmox_endpoint` and default SSH public key values in `variables.tf` are
-intentionally committed non-secret defaults.
+The `proxmox_endpoint` value in `variables.tf` is an intentionally committed
+non-secret LAN default; credentials and host-specific inputs (`TF_VAR_*`,
+`TF_CLI_ARGS_init`) live in `proxmox/.env`.
 
 ## Workflow
 

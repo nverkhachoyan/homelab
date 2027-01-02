@@ -1,6 +1,6 @@
 terraform {
   backend "s3" {
-    bucket       = "proxmox-opentofu-770565632827-us-west-1-an"
+    # Supply the bucket via TF_CLI_ARGS_init="-backend-config=bucket=..." (see .env.example).
     key          = "homelab-cluster/proxmox/terraform.tfstate"
     region       = "us-west-1"
     encrypt      = true
