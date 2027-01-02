@@ -149,8 +149,8 @@ Everyone gets all of these until they turn some off under Phone alerts in the ac
 `GET` and `PATCH /api/alert-settings`. The gate lock sends nothing: what happens to it is only in the activity list.
 For silence at night, use the phone's own Focus or Do Not Disturb.
 
-One alert can also be snoozed for a while, for yourself only. The hub saves snoozes and shows them in
-the alert settings, but does not yet leave snoozed pushes out.
+One alert can also be snoozed for a while, for yourself only. Until the snooze ends, the hub leaves
+that push off your phones. The dashboard and Alexa announcements are not affected.
 
 - `POST /api/alerts/snooze` takes `{ alertId, durationMinutes?, scope? }`, for an alert in your settings.
   It lasts 15 minutes unless `durationMinutes` (1 to 480) says otherwise, and `scope` narrows it to one
