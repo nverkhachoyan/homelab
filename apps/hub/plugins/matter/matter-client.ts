@@ -91,13 +91,25 @@ export function toNumber(value: unknown): number | null {
   return typeof value === "number" ? value : null;
 }
 
+/** The Matter server already knows the device is offline and aborted the request immediately. */
+export class UnreachableError extends Error {
+  constructor(message = "The device is unreachable") {
+    super(message);
+    this.name = "UnreachableError";
+  }
+}
+
+export function isUnreachable(err: unknown): boolean {
+  return err instanceof UnreachableError;
+}
+
 /** Messages can get lost on a weak link, so try a few times. */
 export async function retry<T>(task: () => Promise<T>, isWanted = () => true): Promise<T> {
   for (let attempt = 1; ; attempt += 1) {
     try {
       return await task();
     } catch (err) {
-      if (attempt === ATTEMPTS || !isWanted()) throw err;
+      if (attempt === ATTEMPTS || isUnreachable(err) || !isWanted()) throw err;
     }
   }
 }
@@ -251,7 +263,11 @@ export function createMatterClient(
     } else if (message.message_id !== undefined) {
       const entry = take(message.message_id);
       if (message.error_code === undefined) entry?.resolve(message.result);
-      else entry?.reject(new Error(message.details || `Matter error ${message.error_code}`));
+      else if (message.details && /^operation aborted$/i.test(message.details.trim())) {
+        entry?.reject(new UnreachableError());
+      } else {
+        entry?.reject(new Error(message.details || `Matter error ${message.error_code}`));
+      }
     }
   };
 

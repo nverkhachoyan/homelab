@@ -18,7 +18,9 @@ function setup(changes: Record<string, unknown> = {}) {
     ...changes,
   };
   const sent: MatterCommand[] = [];
+  const link = { listening: false };
   const client: MatterClient = {
+    isListening: () => link.listening,
     read: async (_nodeId, paths) =>
       Object.fromEntries(paths.map((path) => [path, attributes[path]])),
     invoke: async (command) => void sent.push(command),
@@ -33,7 +35,7 @@ function setup(changes: Record<string, unknown> = {}) {
     offlineGraceMs: 1_000,
     now: () => clock.time,
   });
-  return { light, client, attributes, sent, clock };
+  return { light, client, attributes, sent, clock, link };
 }
 
 test("reads a color", async () => {
@@ -183,4 +185,41 @@ test("warns once the light has been unreachable for the grace window", async () 
   clock.time = 2_000;
   light.applyAttributes({}, true);
   assert.deepEqual(light.getAlerts(), []);
+});
+
+test("skips polling while listening and the server marks the light unavailable", async () => {
+  const { light, client, link } = setup();
+  link.listening = true;
+  await light.refresh();
+
+  let reads = 0;
+  const originalRead = client.read;
+  client.read = async (nodeId, paths) => {
+    reads += 1;
+    return originalRead(nodeId, paths);
+  };
+
+  light.applyAttributes({}, false);
+  await light.refresh();
+  assert.equal(reads, 0);
+  assert.deepEqual([light.getStatus().online, light.getStatus().error], [false, undefined]);
+
+  // Re-enables polling once the server reports the light available again.
+  light.applyAttributes({}, true);
+  await light.refresh();
+  assert.equal(reads, 1);
+  assert.equal(light.getStatus().online, true);
+});
+
+test("clears a prior read error once the server marks the light unavailable", async () => {
+  const { light, client, link } = setup();
+  link.listening = true;
+  client.read = async () => {
+    throw new Error("The device is unreachable");
+  };
+  await light.refresh();
+  assert.equal(light.getStatus().error, "The device is unreachable");
+
+  light.applyAttributes({}, false);
+  assert.deepEqual([light.getStatus().online, light.getStatus().error], [false, undefined]);
 });

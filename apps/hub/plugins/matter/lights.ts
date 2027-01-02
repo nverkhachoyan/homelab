@@ -45,6 +45,8 @@ export class Light {
   private commandCount = 0;
   private pushCount = 0;
   private offlineSince: number | null = null;
+  /** True while the Matter server has explicitly reported this node unavailable. */
+  private serverOffline = false;
   /** The latest known value of each attribute, by path. */
   private attributes: Record<string, unknown> = {};
   /** Revision at which each attribute path was last updated by a push. */
@@ -81,13 +83,15 @@ export class Light {
   /** Takes over changes the server pushed, for this endpoint or any other of the node. */
   applyAttributes(attributes: Record<string, unknown>, available?: boolean): void {
     if (available === false) {
+      this.serverOffline = true;
       this.pushCount += 1;
       this.markOffline();
-      this.status = { ...this.status, online: false };
+      this.status = { ...this.status, online: false, error: undefined };
       return;
     }
     const own = this.paths().filter((path) => path in attributes);
     if (own.length === 0 && available === undefined) return;
+    this.serverOffline = false;
     this.pushCount += 1;
     for (const path of own) this.pathRevisions.set(path, this.pushCount);
     this.attributes = {
@@ -100,6 +104,8 @@ export class Light {
 
   async refresh(): Promise<void> {
     const { client, nodeId, name, log } = this.options;
+    // While listening, the Matter server manages reconnection and pushes updates when it returns.
+    if (this.serverOffline && client.isListening?.()) return;
     const startedAt = this.commandCount;
     const pushesBefore = this.pushCount;
     const revisionsBefore = new Map(this.pathRevisions);
@@ -107,6 +113,7 @@ export class Light {
       const values = await retry(() => client.read(nodeId, this.paths()));
       // A command sent in the meantime makes this reading out of date.
       if (startedAt !== this.commandCount) return;
+      this.serverOffline = false;
       // Changes pushed in the meantime are newer than this reading, even if a value bounced back.
       const pushed = Object.entries(this.attributes).filter(
         ([path]) => (this.pathRevisions.get(path) ?? 0) > (revisionsBefore.get(path) ?? 0),
@@ -125,6 +132,7 @@ export class Light {
   async control(command: LightCommand): Promise<LightStatus> {
     this.commandCount += 1;
     await this.send(command);
+    this.serverOffline = false;
     await this.refresh();
     return this.getStatus();
   }

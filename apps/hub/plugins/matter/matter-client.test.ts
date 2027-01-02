@@ -3,9 +3,12 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   createMatterClient,
+  isUnreachable,
   type MatterClientOptions,
   type MatterSocket,
   type MatterUpdate,
+  retry,
+  UnreachableError,
 } from "./matter-client.js";
 
 interface SentMessage {
@@ -131,6 +134,32 @@ test("fails only the request the server rejected", async (t) => {
   await assert.rejects(bad, /No such node/);
   assert.deepEqual(await good, {});
   client.close();
+});
+
+test("translates aborted Matter server replies as unreachable and does not retry them", async (t) => {
+  const { client, connect } = setup();
+  t.after(() => client.close());
+  client.start();
+  const socket = connect();
+  let attempts = 0;
+  const reading = retry(() => {
+    attempts += 1;
+    const promise = client.read(2, ["1/6/0"]);
+    const latest = socket.sent[socket.sent.length - 1];
+    socket.receive({
+      message_id: latest.message_id,
+      error_code: 1,
+      details: "Operation aborted",
+    });
+    return promise;
+  });
+  await assert.rejects(reading, (err) => {
+    assert.ok(err instanceof UnreachableError);
+    assert.equal(isUnreachable(err), true);
+    assert.equal(err.message, "The device is unreachable");
+    return true;
+  });
+  assert.equal(attempts, 1);
 });
 
 test("reconnects and subscribes again after losing the connection", async (t) => {

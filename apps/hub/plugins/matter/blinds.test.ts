@@ -229,3 +229,22 @@ test("warns once the blinds have been unreachable for the grace window", async (
   blinds.applyAttributes({}, true);
   assert.deepEqual(blinds.getAlerts(), [battery]);
 });
+
+test("skips polling while listening and the server marks the blinds unavailable", async () => {
+  const { blinds, reads, failures, link } = setup();
+  link.listening = true;
+  failures.push("lost", "lost", "lost");
+  await blinds.refresh();
+  assert.equal(blinds.getStatus().error, "lost");
+  reads.length = 0;
+
+  blinds.applyAttributes({}, false);
+  assert.deepEqual([blinds.getStatus().online, blinds.getStatus().error], [false, undefined]);
+  await blinds.refresh();
+  assert.equal(reads.length, 0);
+
+  blinds.applyAttributes({}, true);
+  await blinds.refresh();
+  assert.equal(reads.length, 1);
+  assert.equal(blinds.getStatus().online, true);
+});
