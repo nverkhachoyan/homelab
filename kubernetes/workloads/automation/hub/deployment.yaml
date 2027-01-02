@@ -28,8 +28,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: hub
-          # ghcr.io/nverkhachoyan/homelab-hub:sha-d79196b
-          image: ghcr.io/nverkhachoyan/homelab-hub@sha256:e82fd1b431d454c45134df3174f009c557cf2707e572a9925d6f8b43a2a86674
+          # ghcr.io/nverkhachoyan/homelab-hub:sha-b211c2e
+          image: ghcr.io/nverkhachoyan/homelab-hub@sha256:ebfa618b83a9aedbd65d4c435a6dd42183321abb71e9ee62cf02d513efc24a31
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
