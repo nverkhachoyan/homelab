@@ -20,6 +20,7 @@
         ]
       },
       "infoPlist": {
+        "HubKeychainAccessGroup": "$(AppIdentifierPrefix)me.nverk.hub.push-preview",
         "ITSAppUsesNonExemptEncryption": false,
         "NSLocalNetworkUsageDescription": "Homelab Hub connects straight to your cameras at home, so live video starts faster."
       }

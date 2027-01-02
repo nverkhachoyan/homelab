@@ -26,6 +26,10 @@ test("the app's own Keychain group stays first, so the session stays private", (
   ]);
 });
 
+test("the app reads the group that it shares from its Info.plist", () => {
+  assert.equal(configFor(undefined).ios?.infoPlist?.HubKeychainAccessGroup, shared);
+});
+
 test("the signing team names the shared Keychain group", () => {
   const { ios, extra } = configFor(" TESTTEAM01 ");
   assert.equal(ios?.appleTeamId, "TESTTEAM01");
