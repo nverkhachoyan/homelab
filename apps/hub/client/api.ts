@@ -116,7 +116,7 @@ export const alertsApi = {
 
 export const devicesApi = {
   registerPushToken: (token: string, platform: "ios" | "android", deviceName?: string) =>
-    request<{ ok: boolean }>("POST", "/api/devices/push-token", {
+    request<{ ok: boolean; snapshotToken?: string }>("POST", "/api/devices/push-token", {
       body: { token, platform, deviceName: deviceName || undefined },
       timeoutMs: PUSH_TOKEN_TIMEOUT_MS,
     }),
