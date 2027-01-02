@@ -17,3 +17,7 @@ export async function saveHubUrl(_next: string): Promise<void> {}
 export async function saveToken(_next: string): Promise<void> {}
 
 export async function clearSession(): Promise<void> {}
+
+export async function savePushPreviewCredential(_snapshotToken: string): Promise<void> {}
+
+export async function clearPushPreviewCredential(): Promise<void> {}

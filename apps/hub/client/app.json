@@ -13,6 +13,12 @@
     "ios": {
       "bundleIdentifier": "me.nverk.hub",
       "supportsTablet": true,
+      "entitlements": {
+        "keychain-access-groups": [
+          "$(AppIdentifierPrefix)me.nverk.hub",
+          "$(AppIdentifierPrefix)me.nverk.hub.push-preview"
+        ]
+      },
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "NSLocalNetworkUsageDescription": "Homelab Hub connects straight to your cameras at home, so live video starts faster."
@@ -53,6 +59,7 @@
       "expo-secure-store",
       "expo-video",
       "expo-web-browser",
+      "@bacons/apple-targets",
       [
         "@config-plugins/react-native-webrtc",
         {

@@ -7,6 +7,7 @@ import { Platform } from "react-native";
 import { devicesApi } from "../api";
 import { useInForeground } from "../hooks/useInForeground";
 import { pushTarget } from "../lib/push";
+import { clearPushPreviewCredential, getConnection, savePushPreviewCredential } from "./session";
 
 const isSupported =
   Device.isDevice && Constants.executionEnvironment !== ExecutionEnvironment.StoreClient;
@@ -36,7 +37,16 @@ async function register(isCurrent: () => boolean): Promise<void> {
   const { data: token } = await Notifications.getExpoPushTokenAsync({ projectId });
   if (!isCurrent()) return;
   registeredToken = token;
-  await devicesApi.registerPushToken(token, platform, Constants.deviceName?.trim().slice(0, 120));
+  const session = getConnection().token;
+  const { snapshotToken } = await devicesApi.registerPushToken(
+    token,
+    platform,
+    Constants.deviceName?.trim().slice(0, 120),
+  );
+  // The answer to a session that has since ended or moved to another hub is not kept.
+  if (platform === "ios" && snapshotToken && getConnection().token === session) {
+    await savePushPreviewCredential(snapshotToken);
+  }
 }
 
 function openTarget(response: NotificationsModule.NotificationResponse): void {
@@ -96,12 +106,15 @@ export function usePushBlocked(): boolean {
 /** Best effort: ending the session also makes the hub forget the device. */
 export async function unregisterPush(): Promise<void> {
   const token = registeredToken;
-  if (!token) return;
   registeredToken = null;
-  try {
-    await registering;
-    await devicesApi.unregisterPushToken(token);
-  } catch (err) {
-    console.warn("could not unregister from push notifications", err);
+  if (token) {
+    try {
+      await registering;
+      await devicesApi.unregisterPushToken(token);
+    } catch (err) {
+      console.warn("could not unregister from push notifications", err);
+    }
   }
+  // Last, so that it also removes what a registration still in flight has just saved.
+  await clearPushPreviewCredential();
 }
