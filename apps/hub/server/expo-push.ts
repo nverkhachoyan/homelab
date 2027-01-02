@@ -80,6 +80,9 @@ function isRetryableSendError(err: unknown, urgent: boolean): boolean {
   return !(err instanceof z.ZodError) && !(err instanceof SyntaxError);
 }
 
+/** Keeps preview links, and their tokens, out of logs even if an error quotes a message of ours. */
+const redactLinks = (text: string): string => text.replace(/https?:\/\/[^\s"']+/g, "[link]");
+
 function delay(ms: number): Promise<void> {
   if (ms <= 0) return Promise.resolve();
   return new Promise((resolve) => {
@@ -210,7 +213,7 @@ export class ExpoPushSink {
       try {
         await this.sendBatchWithRetry(deliveries.slice(start, start + MAX_BATCH));
       } catch (err) {
-        log.warn(`sending failed: ${errorMessage(err)}`);
+        log.warn(`sending failed: ${redactLinks(errorMessage(err))}`);
       }
     }
   }
@@ -298,6 +301,9 @@ export class ExpoPushSink {
   ): { mutableContent?: true; richContent?: { image: string }; ttl?: number } {
     // The iOS app fetches the image itself, so no link is put in its message.
     if (platform === "ios") return { mutableContent: true };
+    // Legacy Android only: builds without "android-native-fcm", whose messages `toMessage` does not
+    // draw. Once those have aged out, delete the rest of this method, the signer and the `ttl`.
+    // Keep `push-preview-token.ts` and its route, which Web Push is to use.
     const image = this.signPreviewUrl?.({ plugin, userId, preview });
     if (!image) return {};
     // Expo drops the push rather than deliver it after the link has expired.
@@ -391,7 +397,8 @@ export class ExpoPushSink {
         if (sentAt) unregisteredDated.push({ token: target.token, before: sentAt });
         else unregisteredImmediate.push(target.token);
       } else {
-        log.warn(`${summary} (${target.platform}): ${result.details?.error ?? result.message}`);
+        const reason = result.details?.error ?? redactLinks(result.message ?? "no reason given");
+        log.warn(`${summary} (${target.platform}): ${reason}`);
       }
     }
     let removed = 0;
