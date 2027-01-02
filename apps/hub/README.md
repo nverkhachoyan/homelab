@@ -141,7 +141,10 @@ due (15 minutes after sending, surviving restarts), deletes `DeviceNotRegistered
 other delivery refusals under `[expo-push]`. `InvalidCredentials` means that the Expo project has
 no valid push key for that platform: check it with `eas credentials`.
 
-- `POST /api/devices/push-token` takes `{ token, platform: "ios" | "android", deviceName? }`.
+- `POST /api/devices/push-token` takes `{ token, platform: "ios" | "android", deviceName? }` and
+  returns `{ ok: true, snapshotToken }`. The snapshot token is a per-device credential for preview
+  images only: it does not sign in to the API, only its hash is stored, and registering the device
+  again replaces it.
 - `DELETE /api/devices/push-token` takes `{ token }` or `?token=`, and removes only your own devices.
 
 ## Settings

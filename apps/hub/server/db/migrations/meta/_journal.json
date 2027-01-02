@@ -36,6 +36,13 @@
       "when": 1798787029722,
       "tag": "0004_handoff_code_challenge",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798868938018,
+      "tag": "0005_push_snapshot_token",
+      "breakpoints": true
     }
   ]
 }

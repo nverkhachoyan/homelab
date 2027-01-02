@@ -47,7 +47,15 @@ async function setup(t: TestContext, { withStore = true } = {}) {
     });
   const owners = async () =>
     (await pushTokens.listActiveRecipients()).map(({ token, userId }) => [token, userId]);
-  return { signIn, send, owners };
+  return { app, pushTokens, signIn, send, owners };
+}
+
+async function readSnapshotToken(response: Response): Promise<string> {
+  const body = (await response.json()) as { ok: boolean; snapshotToken: string };
+  assert.deepEqual(body, { ok: true, snapshotToken: body.snapshotToken });
+  assert.equal(typeof body.snapshotToken, "string");
+  assert.notEqual(body.snapshotToken, "");
+  return body.snapshotToken;
 }
 
 test("registering a device needs a user session and storage", async (t) => {
@@ -94,8 +102,7 @@ test("users remove only their own devices", async (t) => {
   const bob = await signIn("bob");
   const register = async (token: string) => {
     const body = { token, platform: "android", deviceName: "Pixel" };
-    const response = await send("POST", alice.bearer, body);
-    assert.deepEqual(await response.json(), { ok: true });
+    await readSnapshotToken(await send("POST", alice.bearer, body));
   };
   await register(TOKEN);
   await register("ExpoPushToken[tablet]");
@@ -108,4 +115,31 @@ test("users remove only their own devices", async (t) => {
   const query = `?token=${encodeURIComponent("ExpoPushToken[tablet]")}`;
   assert.equal((await send("DELETE", alice.bearer, undefined, query)).status, 200);
   assert.deepEqual(await owners(), []);
+});
+
+test("the snapshot token identifies the device but does not sign in", async (t) => {
+  const { app, pushTokens, send, signIn } = await setup(t);
+  const { bearer, userId } = await signIn("alice");
+  const body = { token: TOKEN, platform: "ios" };
+  const snapshotToken = await readSnapshotToken(await send("POST", bearer, body));
+
+  assert.deepEqual(await pushTokens.validateSnapshotToken(snapshotToken), {
+    userId,
+    role: "member",
+    groups: [],
+    platform: "ios",
+  });
+
+  const asBearer = { authorization: `Bearer ${snapshotToken}` };
+  const asCookie = { cookie: `hub_session=${snapshotToken}` };
+  for (const url of ["/api/status", "/api/plugins/example/snapshot"]) {
+    for (const headers of [asBearer, asCookie]) {
+      assert.equal((await app.request(url, { headers })).status, 401, url);
+    }
+  }
+  assert.equal((await send("POST", snapshotToken, body)).status, 401);
+  assert.equal(
+    (await app.request("/api/status", { headers: { authorization: `Bearer ${bearer}` } })).status,
+    200,
+  );
 });
