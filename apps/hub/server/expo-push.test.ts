@@ -2,10 +2,17 @@ import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import type { PendingPushTicket, PushTicketStore } from "./db/push-ticket-store.js";
 import type { PushRecipient, PushTokenStore } from "./db/push-token-store.js";
-import { EXPO_PUSH_TOKEN, ExpoPushSink, MobilePush, type PushContent } from "./expo-push.js";
+import {
+  EXPO_PUSH_TOKEN,
+  type ExpoPushOptions,
+  ExpoPushSink,
+  MobilePush,
+  type PushContent,
+} from "./expo-push.js";
 import { PermissionManager } from "./permissions.js";
 import { OTHER_PROBLEMS, PhoneAlerts } from "./phone-alerts.js";
 import { AlertWatcher } from "./push.js";
+import { derivePushPreviewKey, verifyPushPreviewToken } from "./push-preview-token.js";
 import type { HubAlert, MobilePushRequest, UserRole } from "./types.js";
 
 interface SentMessage {
@@ -14,6 +21,9 @@ interface SentMessage {
   body: string;
   priority: string;
   data: Record<string, string>;
+  mutableContent?: boolean;
+  richContent?: { image: string };
+  ttl?: number;
 }
 
 const REQUEST: PushContent = { title: "Hi", body: "There", data: { url: "/overview" } };
@@ -74,7 +84,10 @@ function createMemoryTicketStore(): PushTicketStore & { items: Map<string, Pendi
 function setup(
   recipients: PushRecipient[],
   reply?: (batch: SentMessage[], call: number) => unknown,
-  options: { now?: () => number; tickets?: PushTicketStore; maxSendRetries?: number } = {},
+  options: Pick<
+    ExpoPushOptions,
+    "now" | "tickets" | "maxSendRetries" | "publicUrl" | "pushPreviewKey"
+  > = {},
 ) {
   const calls: Array<{ url: string; init: RequestInit; messages: SentMessage[] }> = [];
   const removed: string[] = [];
@@ -100,9 +113,8 @@ function setup(
     sink: new ExpoPushSink(store, {
       fetchImpl,
       retryDelayMs: 0,
-      maxSendRetries: options.maxSendRetries ?? 0,
-      now: options.now,
-      tickets: options.tickets,
+      maxSendRetries: 0,
+      ...options,
     }),
   };
 }
@@ -407,4 +419,140 @@ test("retries transient Expo 5xx and 429 send failures without retrying 400 erro
   );
   await malformed.sink.send(REQUEST, () => true);
   assert.equal(malformedAttempts, 1);
+});
+
+const NOW = Date.parse("2026-12-30T12:00:00Z");
+const PREVIEW_KEY = derivePushPreviewKey("hub-secret");
+const PREVIEW = { eventId: "1.5-abc", camera: "porch", label: "person" };
+const LINKS = {
+  publicUrl: "https://hub.example.com",
+  pushPreviewKey: PREVIEW_KEY,
+  now: () => NOW,
+};
+
+async function sendFrigateAlert(
+  links: Pick<ExpoPushOptions, "publicUrl" | "pushPreviewKey" | "now">,
+  changes: Partial<MobilePushRequest> = {},
+) {
+  const everyone: PushRecipient[] = (["ios", "android"] as const).flatMap((platform) =>
+    ["alice", "bob"].map((name) => ({
+      token: `${platform}-${name}`,
+      userId: `user-${name}`,
+      role: "member" as const,
+      platform,
+    })),
+  );
+  const { sink, calls } = setup(everyone, undefined, links);
+  const permissions = new PermissionManager(["frigate"], []);
+  permissions.updateMemberPermissions({
+    ...permissions.getMemberPermissions(),
+    plugins: { frigate: "read" },
+  });
+  const mobile = new MobilePush({
+    sink,
+    permissions,
+    phoneAlerts: new PhoneAlerts(),
+    hubTitle: "Hub",
+  });
+  await mobile.pushToEligible(
+    "frigate",
+    push({ data: { url: "/frigate", ...PREVIEW }, preview: PREVIEW, ...changes }),
+  );
+  const sent = calls.flatMap(({ messages }) => messages);
+  assert.equal(sent.length, 4);
+  return {
+    ios: sent.filter(({ to }) => to.startsWith("ios-")),
+    android: sent.filter(({ to }) => to.startsWith("android-")),
+  };
+}
+
+const PLAIN_FIELDS = ["body", "channelId", "data", "priority", "sound", "title", "to"];
+const keys = (message: SentMessage) => Object.keys(message).sort();
+
+test("a preview push lets iOS fetch the image itself, with no link in its message", async () => {
+  const { ios } = await sendFrigateAlert(LINKS);
+  for (const message of ios) {
+    assert.deepEqual(keys(message), [...PLAIN_FIELDS, "mutableContent"].sort());
+    assert.equal(message.mutableContent, true);
+    assert.deepEqual(message.data, { url: "/frigate", ...PREVIEW, plugin: "frigate" });
+    assert.doesNotMatch(JSON.stringify(message), /https?:\/\//);
+  }
+});
+
+test("a preview push gives each Android recipient a link of their own", async () => {
+  const { android } = await sendFrigateAlert(LINKS);
+  const tokens = android.map((message) => {
+    assert.deepEqual(keys(message), [...PLAIN_FIELDS, "richContent", "ttl"].sort());
+    assert.equal(message.ttl, 600);
+    assert.deepEqual(message.data, { url: "/frigate", ...PREVIEW, plugin: "frigate" });
+    const url = new URL(message.richContent?.image ?? "");
+    assert.equal(url.origin, "https://hub.example.com");
+    assert.equal(url.pathname, "/api/push-preview/frigate/snapshot");
+    const token = url.searchParams.get("token") ?? "";
+    assert.deepEqual(verifyPushPreviewToken(token, PREVIEW_KEY, NOW), {
+      plugin: "frigate",
+      userId: message.to.replace("android-", "user-"),
+      ...PREVIEW,
+      exp: NOW + 600_000,
+    });
+    return token;
+  });
+  assert.equal(new Set(tokens).size, 2);
+});
+
+test("preview links keep the path of the hub's address, with single slashes", async () => {
+  for (const [publicUrl, prefix] of [
+    ["https://hub.example.com/", "https://hub.example.com/api/"],
+    ["https://example.com/hub", "https://example.com/hub/api/"],
+    ["http://example.com/hub/", "http://example.com/hub/api/"],
+  ]) {
+    const { android } = await sendFrigateAlert({ ...LINKS, publicUrl });
+    const image = android[0].richContent?.image ?? "";
+    assert.ok(image.startsWith(`${prefix}push-preview/frigate/snapshot?token=`), publicUrl);
+  }
+});
+
+test("without a usable address or key, Android pushes are text only", async () => {
+  for (const links of [
+    {},
+    { publicUrl: LINKS.publicUrl },
+    { pushPreviewKey: PREVIEW_KEY },
+    { ...LINKS, publicUrl: "/hub" },
+    { ...LINKS, publicUrl: "hub.example.com" },
+    { ...LINKS, publicUrl: "ftp://hub.example.com" },
+  ]) {
+    const { ios, android } = await sendFrigateAlert(links);
+    for (const message of android) assert.deepEqual(keys(message), PLAIN_FIELDS);
+    for (const message of ios) assert.equal(message.mutableContent, true);
+  }
+});
+
+test("a preview that cannot be signed still goes out as text", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const { ios, android } = await sendFrigateAlert(LINKS, { preview: { eventId: "" } });
+  for (const message of android) assert.deepEqual(keys(message), PLAIN_FIELDS);
+  for (const message of ios) assert.equal(message.mutableContent, true);
+  assert.equal(warn.mock.callCount(), 2);
+});
+
+test("pushes without a preview are the same on both platforms", async () => {
+  const plugin = await sendFrigateAlert(LINKS, { preview: undefined });
+  for (const message of [...plugin.ios, ...plugin.android]) {
+    assert.deepEqual(keys(message), PLAIN_FIELDS);
+  }
+
+  const { sink, calls } = setup(
+    [recipient("a", "admin"), { ...recipient("b", "admin"), platform: "android" }],
+    undefined,
+    LINKS,
+  );
+  const mobile = new MobilePush({
+    sink,
+    permissions: new PermissionManager([], []),
+    phoneAlerts: new PhoneAlerts(),
+    hubTitle: "Hub",
+  });
+  await mobile.pushAlertToAdmins({ plugin: "nut-ups", message: "On battery.", urgent: true });
+  assert.equal(calls[0].messages.length, 2);
+  for (const message of calls[0].messages) assert.deepEqual(keys(message), PLAIN_FIELDS);
 });

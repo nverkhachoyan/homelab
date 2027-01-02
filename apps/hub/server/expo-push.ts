@@ -6,7 +6,8 @@ import { errorMessage } from "./errors.js";
 import { createLogger } from "./logger.js";
 import type { PermissionManager } from "./permissions.js";
 import { OTHER_PROBLEMS, type PhoneAlerts, phoneAlertId, URGENT_PROBLEMS } from "./phone-alerts.js";
-import type { HubAlert, MobilePushRequest } from "./types.js";
+import { DEFAULT_PUSH_PREVIEW_TTL_MS, signPushPreviewToken } from "./push-preview-token.js";
+import type { HubAlert, MobilePushRequest, PushPreviewRef } from "./types.js";
 
 export const EXPO_PUSH_TOKEN = /^(?:Exponent|Expo)PushToken\[[^\s\]]+\]$/;
 
@@ -40,9 +41,10 @@ const expoErrorBodySchema = z.object({
 
 type PushResult = z.infer<typeof resultSchema>;
 export type PushContent = Omit<MobilePushRequest, "alert">;
-type Target = Pick<PushRecipient, "token" | "platform">;
+type Target = Pick<PushRecipient, "token" | "platform" | "userId">;
 interface FailedDelivery {
-  target: Target;
+  /** No user id, because persisted tickets do not keep one. */
+  target: Pick<PushRecipient, "token" | "platform">;
   result: PushResult;
   sentAt?: Date;
 }
@@ -75,6 +77,37 @@ function delay(ms: number): Promise<void> {
   });
 }
 
+export interface PushPreviewSignParams {
+  plugin: string;
+  userId: string;
+  preview: PushPreviewRef;
+}
+
+/** Makes a link to preview images, if the hub has a web address and a key to sign with. */
+function createPreviewUrlSigner(
+  publicUrl: string | undefined,
+  key: Buffer | undefined,
+  now: () => number,
+): ((params: PushPreviewSignParams) => string | undefined) | undefined {
+  if (!publicUrl || !key || !URL.canParse(publicUrl)) return undefined;
+  const base = new URL(publicUrl);
+  if (base.protocol !== "http:" && base.protocol !== "https:") return undefined;
+  // Without the slash, resolving against the base would drop the last part of its path.
+  if (!base.pathname.endsWith("/")) base.pathname += "/";
+  return ({ plugin, userId, preview }) => {
+    try {
+      const token = signPushPreviewToken({ ...preview, plugin, userId }, key, { nowMs: now() });
+      const url = new URL(`api/push-preview/${encodeURIComponent(plugin)}/snapshot`, base);
+      url.searchParams.set("token", token);
+      return url.toString();
+    } catch (err) {
+      // The push still goes out, as text only.
+      log.warn(`could not sign a preview link: ${errorMessage(err)}`);
+      return undefined;
+    }
+  };
+}
+
 export interface ExpoPushOptions {
   accessToken?: string;
   fetchImpl?: typeof fetch;
@@ -83,16 +116,27 @@ export interface ExpoPushOptions {
   receiptPollIntervalMs?: number;
   maxSendRetries?: number;
   retryDelayMs?: number;
+  /** The hub's web address, which preview links point at. */
+  publicUrl?: string;
+  /** Signs preview links. Without it or `publicUrl`, Android pushes carry no image. */
+  pushPreviewKey?: Buffer;
 }
 
 export class ExpoPushSink {
   private receiptTimer?: ReturnType<typeof setInterval>;
   private activeReceiptCheck?: Promise<void>;
+  private readonly signPreviewUrl: ReturnType<typeof createPreviewUrlSigner>;
 
   constructor(
     private readonly tokens: PushTokenStore,
     private readonly options: ExpoPushOptions = {},
-  ) {}
+  ) {
+    this.signPreviewUrl = createPreviewUrlSigner(
+      options.publicUrl,
+      options.pushPreviewKey,
+      this.now,
+    );
+  }
 
   private get now(): () => number {
     return this.options.now ?? Date.now;
@@ -217,19 +261,35 @@ export class ExpoPushSink {
     }
   }
 
+  /** What makes a phone show a preview image with the push. */
+  private previewFields(
+    { platform, userId }: Target,
+    plugin: string,
+    preview: PushPreviewRef,
+  ): { mutableContent?: true; richContent?: { image: string }; ttl?: number } {
+    // The iOS app fetches the image itself, so no link is put in its message.
+    if (platform === "ios") return { mutableContent: true };
+    const image = this.signPreviewUrl?.({ plugin, userId, preview });
+    if (!image) return {};
+    // Expo drops the push rather than deliver it after the link has expired.
+    return { richContent: { image }, ttl: Math.floor(DEFAULT_PUSH_PREVIEW_TTL_MS / 1000) };
+  }
+
   private async sendBatch(targets: Target[], request: PushContent): Promise<void> {
-    const { title, body, urgent, data } = request;
+    const { title, body, urgent, data, preview } = request;
+    const { plugin } = data;
     const { data: tickets } = ticketsSchema.parse(
       await this.post(
         "send",
-        targets.map(({ token }) => ({
-          to: token,
+        targets.map((target) => ({
+          to: target.token,
           title,
           body,
           data,
           sound: "default",
           priority: urgent ? "high" : "default",
           channelId: "default",
+          ...(preview && plugin ? this.previewFields(target, plugin, preview) : {}),
         })),
       ),
     );
