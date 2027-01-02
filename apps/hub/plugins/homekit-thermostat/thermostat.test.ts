@@ -89,7 +89,8 @@ test("sends changes and attributes them to the hub", async () => {
   const status = await thermostat.control({ mode: "cool", targetTempF: 75 });
   assert.equal(status.mode, "cool");
   assert.equal(status.targetTempF, 75);
-  const sources = thermostat.getHistory(10).map((event) => event.kind !== "action" && event.source);
+  const history = await thermostat.getHistoryAsync(10);
+  const sources = history.map((event) => event.kind !== "action" && event.source);
   assert.deepEqual(sources, ["hub", "hub"]);
   assert.equal(getConnections(), 1);
   thermostat.stop();

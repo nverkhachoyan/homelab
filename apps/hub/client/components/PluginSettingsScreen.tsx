@@ -15,9 +15,14 @@ import { useAdminOverview } from "../hooks/useAdmin";
 import { useAlertSettings } from "../hooks/useAlertSettings";
 import { useLayout } from "../hooks/useLayout";
 import { useSections } from "../hooks/useSections";
-import { ACCESS_OPTIONS, accessLevelLabel, resolveInheritedPluginLevel } from "../lib/admin";
+import {
+  ACCESS_OPTIONS,
+  accessLevelLabel,
+  hasPluginOverride,
+  resolveInheritedPluginLevel,
+} from "../lib/admin";
 import { findPluginLabel, findPluginSection, findPluginUi } from "../plugin";
-import { SECTIONS } from "../sections";
+import { sectionLabel } from "../sections";
 import { metrics, useTheme } from "../theme";
 import { Badge } from "./Badge";
 import { Boundary } from "./Boundary";
@@ -46,13 +51,12 @@ export function PluginSettingsScreen() {
 
   const ui = findPluginUi(id);
   const label = findPluginLabel(id);
-  const sectionLabel =
-    SECTIONS.find((section) => section.id === findPluginSection(id))?.label ?? "System";
+  const sectionName = sectionLabel(findPluginSection(id), "System");
   const detail = overview?.pluginDetails.find((plugin) => plugin.id === id);
 
   if (!overview) {
     return (
-      <SettingsPage title={label} subtitle={sectionLabel} backHref="/settings">
+      <SettingsPage title={label} subtitle={sectionName} backHref="/settings">
         <Card icon={ui?.icon ?? Sliders} title={label} error={error}>
           {error ? (
             <Button icon={RefreshCw} onPress={() => void load()}>
@@ -68,7 +72,7 @@ export function PluginSettingsScreen() {
 
   if (!detail) {
     return (
-      <SettingsPage title={label} subtitle={sectionLabel} backHref="/settings">
+      <SettingsPage title={label} subtitle={sectionName} backHref="/settings">
         <Card icon={TriangleAlert} title="Plugin not found" tone="warn">
           <Text color="muted" size={13}>
             This plugin is not currently loaded on the hub.
@@ -79,17 +83,11 @@ export function PluginSettingsScreen() {
   }
 
   const members = overview.users.filter((user) => user.role !== "admin");
-  const overriddenMembers = members.filter(
-    (user) =>
-      overview.userOverrides[user.id]?.plugins &&
-      id in (overview.userOverrides[user.id]?.plugins ?? {}),
+  const overriddenMembers = members.filter((user) =>
+    hasPluginOverride(overview.userOverrides[user.id], id),
   );
   const availableMembers = members.filter(
-    (user) =>
-      !(
-        overview.userOverrides[user.id]?.plugins &&
-        id in (overview.userOverrides[user.id]?.plugins ?? {})
-      ),
+    (user) => !hasPluginOverride(overview.userOverrides[user.id], id),
   );
   const pluginPhoneAlerts =
     alertSettings?.alerts.filter((alert) => alert.id.startsWith(`${id}/`)) ?? [];
@@ -106,7 +104,7 @@ export function PluginSettingsScreen() {
   return (
     <SettingsPage
       title={label}
-      subtitle={`${sectionLabel} · ${id}`}
+      subtitle={`${sectionName} · ${id}`}
       backHref="/settings"
       action={saving ? <Badge tone="muted">Saving…</Badge> : undefined}
     >
@@ -265,7 +263,7 @@ export function PluginSettingsScreen() {
                 )}
                 {hasSectionCards && (
                   <Switch
-                    label={`Show cards on ${sectionLabel}`}
+                    label={`Show cards on ${sectionName}`}
                     checked={detail.settings.showCards}
                     disabled={saving}
                     onChange={(showCards) => void savePluginSettings(id, { showCards })}

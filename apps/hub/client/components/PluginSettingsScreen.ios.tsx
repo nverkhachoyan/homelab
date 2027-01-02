@@ -20,9 +20,14 @@ import type { PluginAccessLevel } from "../../server/types.js";
 import { useAdminOverview } from "../hooks/useAdmin";
 import { useAlertSettings } from "../hooks/useAlertSettings";
 import { useSections } from "../hooks/useSections";
-import { ACCESS_OPTIONS, accessLevelLabel, resolveInheritedPluginLevel } from "../lib/admin";
+import {
+  ACCESS_OPTIONS,
+  accessLevelLabel,
+  hasPluginOverride,
+  resolveInheritedPluginLevel,
+} from "../lib/admin";
 import { findPluginLabel, findPluginSection, findPluginUi } from "../plugin";
-import { SECTIONS } from "../sections";
+import { sectionLabel } from "../sections";
 import { Boundary } from "./Boundary";
 import { CloseButton } from "./CloseButton.ios";
 
@@ -42,8 +47,7 @@ export function PluginSettingsScreen() {
 
   const ui = findPluginUi(id);
   const label = findPluginLabel(id);
-  const sectionLabel =
-    SECTIONS.find((section) => section.id === findPluginSection(id))?.label ?? "System";
+  const sectionName = sectionLabel(findPluginSection(id), "System");
   const detail = overview?.pluginDetails.find((plugin) => plugin.id === id);
   const PluginSpecificSettings = ui?.settings;
 
@@ -72,17 +76,11 @@ export function PluginSettingsScreen() {
     }
 
     const members = overview.users.filter((user) => user.role !== "admin");
-    const overriddenMembers = members.filter(
-      (user) =>
-        overview.userOverrides[user.id]?.plugins &&
-        id in (overview.userOverrides[user.id]?.plugins ?? {}),
+    const overriddenMembers = members.filter((user) =>
+      hasPluginOverride(overview.userOverrides[user.id], id),
     );
     const availableMembers = members.filter(
-      (user) =>
-        !(
-          overview.userOverrides[user.id]?.plugins &&
-          id in (overview.userOverrides[user.id]?.plugins ?? {})
-        ),
+      (user) => !hasPluginOverride(overview.userOverrides[user.id], id),
     );
     const pluginPhoneAlerts =
       alertSettings?.alerts.filter((alert) => alert.id.startsWith(`${id}/`)) ?? [];
@@ -209,7 +207,7 @@ export function PluginSettingsScreen() {
             )}
             {hasSectionCards && (
               <Toggle
-                label={`Show Cards on ${sectionLabel}`}
+                label={`Show Cards on ${sectionName}`}
                 isOn={detail.settings.showCards}
                 onIsOnChange={(showCards) => void savePluginSettings(id, { showCards })}
               />

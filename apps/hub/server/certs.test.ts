@@ -8,9 +8,9 @@ import os from "node:os";
 import path from "node:path";
 import { type TestContext, test } from "node:test";
 import {
-  checkPemCertificates,
   clearDeviceCaCache,
   createCertMonitor,
+  evaluateCertificates,
   parsePemCertificates,
   resolveDeviceCertsFile,
 } from "./certs.js";
@@ -52,21 +52,23 @@ test("parses multi-certificate PEM bundles and extracts CN", () => {
 });
 
 test("alerts when certificates are expiring within 30 days or already expired", () => {
+  const certs = parsePemCertificates(BUNDLE);
+
   // 45 days before router.lan expires -> no alerts
-  assert.deepEqual(checkPemCertificates(BUNDLE, { nowMs: Date.parse("2026-11-20T00:00:00Z") }), []);
+  assert.deepEqual(evaluateCertificates(certs, { nowMs: Date.parse("2026-11-20T00:00:00Z") }), []);
 
   // 15 days before router.lan expires -> warns for router.lan only
-  assert.deepEqual(checkPemCertificates(BUNDLE, { nowMs: Date.parse("2026-12-27T00:00:00Z") }), [
+  assert.deepEqual(evaluateCertificates(certs, { nowMs: Date.parse("2026-12-27T00:00:00Z") }), [
     "TLS certificate for router.lan expires in 15 days (2027-01-10).",
   ]);
 
   // 1 day before router.lan expires -> singular "day"
-  assert.deepEqual(checkPemCertificates(BUNDLE, { nowMs: Date.parse("2027-01-10T10:00:00Z") }), [
+  assert.deepEqual(evaluateCertificates(certs, { nowMs: Date.parse("2027-01-10T10:00:00Z") }), [
     "TLS certificate for router.lan expires in 1 day (2027-01-10).",
   ]);
 
   // After router.lan expires, backup.lan still valid
-  assert.deepEqual(checkPemCertificates(BUNDLE, { nowMs: Date.parse("2027-02-01T00:00:00Z") }), [
+  assert.deepEqual(evaluateCertificates(certs, { nowMs: Date.parse("2027-02-01T00:00:00Z") }), [
     "TLS certificate for router.lan expired on 2027-01-10.",
   ]);
 });

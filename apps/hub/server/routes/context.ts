@@ -41,15 +41,3 @@ export function requireScope(scope: AuthScope): MiddlewareHandler<AppEnv> {
     return next();
   };
 }
-
-export function requireUser(
-  message: string,
-  options: { requireSession?: boolean } = {},
-): MiddlewareHandler<AppEnv> {
-  return async (c, next) => {
-    if (!c.get("user") || (options.requireSession && !c.get("sessionId"))) {
-      return c.json({ error: message }, 400);
-    }
-    return next();
-  };
-}

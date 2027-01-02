@@ -108,6 +108,26 @@ function latestTimestamp(timestamps: ReadonlyArray<string | undefined>): string 
     .at(-1);
 }
 
+function describeArray(
+  id: SolarArrayStatus["id"],
+  name: string,
+  { reading, error, updatedAt }: { reading?: EnphaseReading; error?: string; updatedAt?: string },
+  todayKwh: number | null,
+): SolarArrayStatus {
+  return {
+    id,
+    name,
+    online: Boolean(reading) && !error,
+    error,
+    productionKw: reading?.productionKw ?? null,
+    todayKwh,
+    lifetimeKwh: reading?.lifetimeKwh ?? null,
+    panelCount: reading?.panelCount ?? 0,
+    activePanels: reading?.activePanels ?? 0,
+    updatedAt,
+  };
+}
+
 export interface SolarSettings {
   url: string;
   password: string;
@@ -184,77 +204,43 @@ export class SolarMonitor {
     return this.settings.houseMeterMode ?? "net-grid";
   }
 
+  /** Each array's own numbers. Enphase is only there when it is configured. */
+  private listArrays(today: string): SolarArrayStatus[] {
+    const sunpower = describeArray(
+      "sunpower",
+      "SunPower",
+      { reading: this.reading, error: this.error, updatedAt: this.updatedAt },
+      energyOn(this.history.days, today),
+    );
+    if (!this.settings.enphase) return [sunpower];
+    const enphase = describeArray(
+      "enphase",
+      "Enphase",
+      {
+        reading: this.enphaseReading,
+        error: this.enphaseError,
+        updatedAt: this.enphaseUpdatedAt,
+      },
+      energyOn(this.history.enphaseDays ?? [], today),
+    );
+    return [sunpower, enphase];
+  }
+
   getStatus(now: Date = new Date()): SolarStatus {
     const today = localDate(now);
-    const sunpowerToday = energyOn(this.history.days, today);
+    const arrays = this.listArrays(today);
+    const hasEnphase = Boolean(this.settings.enphase);
+    const errors = arrays.flatMap(({ name, error }) => (error ? [`${name}: ${error}`] : []));
     const todayConsumedKwh = energyOn(this.history.consumptionDays ?? [], today);
-
-    if (!this.settings.enphase) {
-      const productionKw = this.reading?.productionKw ?? null;
-      const { houseMeterKw, consumptionKw } = resolvePower(
-        productionKw,
-        this.reading?.houseMeterKw ?? null,
-        this.meterMode,
-      );
-      const todayNetGridKwh =
-        todayConsumedKwh !== null && sunpowerToday !== null
-          ? Number((todayConsumedKwh - sunpowerToday).toFixed(2))
-          : null;
-      return {
-        online: Boolean(this.reading) && !this.error,
-        error: this.error,
-        productionKw,
-        todayKwh: sunpowerToday,
-        lifetimeKwh: this.reading?.lifetimeKwh ?? null,
-        houseMeterKw,
-        consumptionKw,
-        todayConsumedKwh,
-        todayNetGridKwh,
-        panelCount: this.reading?.panelCount ?? 0,
-        activePanels: this.reading?.activePanels ?? 0,
-        updatedAt: this.updatedAt,
-      };
-    }
-
-    const enphaseToday = energyOn(this.history.enphaseDays ?? [], today);
-    const sunpowerArray: SolarArrayStatus = {
-      id: "sunpower",
-      name: "SunPower",
-      online: Boolean(this.reading) && !this.error,
-      error: this.error,
-      productionKw: this.reading?.productionKw ?? null,
-      todayKwh: sunpowerToday,
-      lifetimeKwh: this.reading?.lifetimeKwh ?? null,
-      panelCount: this.reading?.panelCount ?? 0,
-      activePanels: this.reading?.activePanels ?? 0,
-      updatedAt: this.updatedAt,
-    };
-    const enphaseArray: SolarArrayStatus = {
-      id: "enphase",
-      name: "Enphase",
-      online: Boolean(this.enphaseReading) && !this.enphaseError,
-      error: this.enphaseError,
-      productionKw: this.enphaseReading?.productionKw ?? null,
-      todayKwh: enphaseToday,
-      lifetimeKwh: this.enphaseReading?.lifetimeKwh ?? null,
-      panelCount: this.enphaseReading?.panelCount ?? 0,
-      activePanels: this.enphaseReading?.activePanels ?? 0,
-      updatedAt: this.enphaseUpdatedAt,
-    };
-    const arrays = [sunpowerArray, enphaseArray];
-    const errors = [
-      this.error ? `SunPower: ${this.error}` : null,
-      this.enphaseError ? `Enphase: ${this.enphaseError}` : null,
-    ].filter((value): value is string => value !== null);
-
+    const todayKwh = arrays.every((array) => array.todayKwh !== null)
+      ? sumNullable(arrays.map((array) => array.todayKwh))
+      : null;
     const productionKw = sumNullable(arrays.map((array) => array.productionKw));
     const { houseMeterKw, consumptionKw } = resolvePower(
       productionKw,
       this.reading?.houseMeterKw ?? null,
       this.meterMode,
     );
-    const todayKwh =
-      sunpowerToday !== null && enphaseToday !== null ? sunpowerToday + enphaseToday : null;
     const todayNetGridKwh =
       todayConsumedKwh !== null && todayKwh !== null
         ? Number((todayConsumedKwh - todayKwh).toFixed(2))
@@ -262,7 +248,7 @@ export class SolarMonitor {
 
     return {
       online: arrays.some((array) => array.online),
-      error: errors.length > 0 ? errors.join(" · ") : undefined,
+      error: hasEnphase ? errors.join(" · ") || undefined : this.error,
       productionKw,
       todayKwh,
       lifetimeKwh: sumNullable(arrays.map((array) => array.lifetimeKwh)),
@@ -272,7 +258,7 @@ export class SolarMonitor {
       todayNetGridKwh,
       panelCount: arrays.reduce((sum, array) => sum + array.panelCount, 0),
       activePanels: arrays.reduce((sum, array) => sum + array.activePanels, 0),
-      arrays,
+      ...(hasEnphase ? { arrays } : {}),
       updatedAt: latestTimestamp(arrays.map((array) => array.updatedAt)),
     };
   }
@@ -289,20 +275,7 @@ export class SolarMonitor {
       if (tokenAlert) alerts.push(tokenAlert);
     }
 
-    const status = this.getStatus(new Date(nowMs));
-    const arrays = status.arrays ?? [
-      {
-        id: "sunpower" as const,
-        name: "SunPower",
-        online: status.online,
-        productionKw: status.productionKw,
-        todayKwh: status.todayKwh,
-        lifetimeKwh: status.lifetimeKwh,
-        panelCount: status.panelCount,
-        activePanels: status.activePanels,
-      },
-    ];
-
+    const arrays = this.listArrays(localDate(new Date(nowMs)));
     const onlineArrays = arrays.filter((array) => array.online && array.productionKw !== null);
     if (onlineArrays.length >= 2) {
       const strongest = onlineArrays.reduce((best, item) =>

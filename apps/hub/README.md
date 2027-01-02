@@ -18,6 +18,8 @@ It is meant for people who are happy to edit a config file and a bit of TypeScri
 
 ## Run it
 
+This needs Node 24 and pnpm.
+
 ```sh
 pnpm install
 cp hub.example.yaml hub.yaml          # then edit it
@@ -33,7 +35,7 @@ The hub needs PostgreSQL, which holds everything it remembers. It creates its ow
 
 ```sh
 docker build -t homelab-hub .
-docker run -p 8080:8080 --env-file secrets.env \
+docker run -p 8080:8080 --env-file .env \
   -v ./hub.yaml:/etc/hub/hub.yaml:ro homelab-hub
 ```
 
@@ -45,9 +47,11 @@ one of:
   `users` and sliding `sessions` tables (`HttpOnly; SameSite=Lax` cookie for web, with `Origin` /
   `Sec-Fetch-Site` CSRF protection). For a native mobile (Expo) client, pass
   `?redirectUri=hub://auth/callback` to `/api/auth/login` and exchange the returned single-use
-  handoff code at `POST /api/auth/exchange` for a long-lived `Bearer` session token. A failed sign-in
-  returns to the same URL with `?authError=<code>`. The allowed URL schemes are
-  `oidc.mobileRedirectSchemes` (default `[hub]`); add `exp` on a development hub to use Expo Go.
+  handoff code at `POST /api/auth/exchange` for a long-lived `Bearer` session token. Add a PKCE
+  `codeChallenge` (S256) to the login request, as the app does, and the exchange also needs the
+  matching `codeVerifier`. A failed sign-in returns to the same URL with `?authError=<code>`. The
+  allowed URL schemes are `oidc.mobileRedirectSchemes` (default `[hub]`); add `exp` on a development
+  hub to use Expo Go.
   Auth rate limiting defaults to `trustProxy: none` (socket peer IP only). Set `trustProxy: forwarded`
   behind a reverse proxy that strips untrusted `X-Forwarded-For` headers (with optional
   `trustedProxyCidrs` to skip trusted upstream proxy hops and ignore headers from untrusted peers),
@@ -161,7 +165,7 @@ no valid push key for that platform: check it with `eas credentials`.
 | `homekit-thermostat` | A HomeKit thermostat on your network | Fahrenheit only. [Pairing](plugins/homekit-thermostat/README.md) |
 | `kubernetes` | In-cluster Kubernetes (`k3s`) nodes, pods, and disk space | Uses a read-only ServiceAccount |
 | `matter` | Matter lights and blinds, through a Matter server | [Adding devices](plugins/matter/README.md) |
-| `media` | Jellyfin, Real-Debrid, and optionally Jellyseerr / Radarr / Sonarr / Decypharr | |
+| `media` | Jellyfin, and optionally Real-Debrid / Jellyseerr / Radarr / Sonarr / Decypharr | |
 | `notion-tasks` | A Notion tasks database | Expects the property names in `tasks.ts` |
 | `nut-ups` | A NUT `upsd` UPS server over TCP | Announces power loss and low battery |
 | `proxmox-backup` | Proxmox Backup Server | A read-only token is enough |
@@ -317,17 +321,21 @@ keeps those from being shown twice. Pass a function defined outside the componen
 | `settings` | Your validated settings |
 | `every(ms, task)` | Run a task now and then repeatedly. Failures are logged, and runs never overlap |
 | `store(name)` | Keep JSON in PostgreSQL, in the `kv_store` row `<id>-<name>` |
+| `db` | The Drizzle database, for plugins with tables of their own in `server/db/schema.ts` |
 | `mqtt` | `subscribe` and `publish` |
 | `events` | Send events to, and receive them from, other plugins. The list is in `server/events.ts` |
 | `notify(...)` | Speak through whichever plugin provides a speaker |
 | `pushToEligible(...)` | Push to the phones of users who may view the plugin and want this `alert`, one of its `phoneAlerts` |
+| `recordActivity(...)` | Add an entry to the activity list, unless activity is turned off for the plugin |
+| `invalidate()` | Tell open pages to load the plugin's data again |
 | `log` | Log lines prefixed with the plugin's id |
 
 ### What `setup` can return
 
 All of these are optional: `routes` (served under `/api/plugins/<id>/`), `alerts` (what is wrong, as text
 or as `{ message, urgent, quiet, since }`, where a `quiet` one is only kept in the activity list, and `since`
-tells apart two times that the same thing went wrong), `phoneAlerts` (what people can turn off), `pill` (a status on
+tells apart two times that the same thing went wrong), `phoneAlerts` (what people can turn off),
+`announces` (true if the plugin speaks through `notify`, so that admins can mute it), `pill` (a status on
 the System page, and in the header when it is a problem), `speaker`, `tools` (for AI agents, served at
 `/mcp`), `stop`, `readOnlyPosts` and `viewerPosts`. Requests other than `GET` need control of the plugin, except `POST`
 to a path that matches one of `readOnlyPosts`, such as `/^\/search$/`.

@@ -2,6 +2,7 @@ node_modules/
 dist/
 *.tsbuildinfo
 hub.yaml
+pairing.json
 .expo/
 expo-env.d.ts
 client/ios/

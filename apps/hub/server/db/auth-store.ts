@@ -15,6 +15,7 @@ import {
   or,
   sql,
 } from "drizzle-orm";
+import { timingSafeEqualString } from "../auth.js";
 import { errorMessage } from "../errors.js";
 import { isUuid } from "../id.js";
 import { createLogger } from "../logger.js";
@@ -508,9 +509,7 @@ export class PostgresAuthStore implements AuthStore {
         return null;
       }
       const computed = crypto.createHash("sha256").update(codeVerifier).digest("base64url");
-      const digestA = crypto.createHash("sha256").update(computed).digest();
-      const digestB = crypto.createHash("sha256").update(consumed.codeChallenge).digest();
-      if (!crypto.timingSafeEqual(digestA, digestB)) return null;
+      if (!timingSafeEqualString(computed, consumed.codeChallenge)) return null;
     } else if (codeVerifier !== undefined) {
       return null;
     }

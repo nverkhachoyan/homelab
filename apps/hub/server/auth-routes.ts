@@ -1,11 +1,12 @@
 import crypto from "node:crypto";
-import net from "node:net";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { z } from "zod";
 import {
   type AuthResult,
+  applyRefreshedCookie,
   checkCookieCsrf,
+  formatCookie,
   formatSessionCookie,
   isSecureOrigin,
   oidcTxCookieName,
@@ -15,12 +16,18 @@ import {
   sessionTtlMs,
   timingSafeEqualString,
 } from "./auth.js";
-import { type OidcConfig, parseCidrEntry, type TrustProxyMode } from "./config.js";
+import type { OidcConfig, TrustProxyMode } from "./config.js";
 import type { AuthStore } from "./db/auth-store.js";
 import { errorMessage } from "./errors.js";
 import { readBody, upstream } from "./http.js";
 import { createLogger } from "./logger.js";
 import { createOidcClient, createPkcePair, type OidcClient } from "./oidc.js";
+import {
+  createRateLimiter,
+  createTrustedProxyMatcher,
+  type RateLimitConfig,
+  resolveClientIp,
+} from "./rate-limit.js";
 import type { AuthMeResponse } from "./types.js";
 
 const log = createLogger("auth");
@@ -28,7 +35,6 @@ const TX_HKDF_INFO = "homelab-hub:oidc-tx-cookie:v1";
 const TX_TTL_SECONDS = 600;
 const HANDOFF_TTL_MS = 60_000;
 const DEFAULT_RATE_LIMIT = { max: 30, windowMs: 60_000 };
-const MAX_RATE_LIMIT_BUCKETS = 5_000;
 const MAX_REDIRECT_URI_LENGTH = 512;
 const PKCE_CHALLENGE_RE = /^[A-Za-z0-9_-]{43}$/;
 const EXPO_GO_SCHEMES = new Set(["exp", "exps"]);
@@ -72,10 +78,7 @@ const exchangeSchema = z.object({
   deviceName: z.string().trim().min(1).max(120).optional(),
 });
 
-export interface AuthRateLimitConfig {
-  max: number;
-  windowMs: number;
-}
+export type AuthRateLimitConfig = RateLimitConfig;
 
 export interface AuthRoutesOptions {
   oidc?: OidcConfig;
@@ -132,121 +135,6 @@ function verifyTransaction(
   } catch {
     return null;
   }
-}
-
-function createRateLimiter(config: AuthRateLimitConfig, now: () => number) {
-  const buckets = new Map<string, { count: number; resetAt: number }>();
-  let lastSweepAt = 0;
-
-  return function allow(key: string): { allowed: boolean; retryAfterSec?: number } {
-    const nowMs = now();
-    if (buckets.size > 1_000 && nowMs - lastSweepAt >= config.windowMs) {
-      lastSweepAt = nowMs;
-      for (const [k, entry] of buckets) {
-        if (entry.resetAt <= nowMs) buckets.delete(k);
-      }
-    }
-    const existing = buckets.get(key);
-    if (!existing || existing.resetAt <= nowMs) {
-      if (!existing && buckets.size >= MAX_RATE_LIMIT_BUCKETS) {
-        const oldest = buckets.keys().next().value;
-        if (oldest !== undefined) buckets.delete(oldest);
-      }
-      buckets.set(key, { count: 1, resetAt: nowMs + config.windowMs });
-      return { allowed: true };
-    }
-    if (existing.count >= config.max) {
-      return {
-        allowed: false,
-        retryAfterSec: Math.max(1, Math.ceil((existing.resetAt - nowMs) / 1000)),
-      };
-    }
-    existing.count += 1;
-    return { allowed: true };
-  };
-}
-
-function normalizeIp(raw: string | undefined): string | undefined {
-  if (!raw) return undefined;
-  const trimmed = raw.trim();
-  if (!trimmed) return undefined;
-  const mappedV4 = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(trimmed);
-  if (mappedV4 && net.isIP(mappedV4[1]) === 4) return mappedV4[1];
-  const version = net.isIP(trimmed);
-  if (version === 4) return trimmed;
-  if (version === 6) return trimmed.toLowerCase();
-  return undefined;
-}
-
-function createTrustedProxyMatcher(cidrs: readonly string[]): ((ip: string) => boolean) | null {
-  if (!cidrs.length) return null;
-  const blockList = new net.BlockList();
-  for (const cidr of cidrs) {
-    const parsed = parseCidrEntry(cidr);
-    if (!parsed) throw new Error(`Invalid trustedProxyCidrs entry: ${cidr}`);
-    if (parsed.prefix === undefined) {
-      blockList.addAddress(parsed.address, parsed.family);
-    } else {
-      blockList.addSubnet(parsed.address, parsed.prefix, parsed.family);
-    }
-  }
-  return (ip: string) => {
-    const version = net.isIP(ip);
-    if (version === 0) return false;
-    return blockList.check(ip, version === 4 ? "ipv4" : "ipv6");
-  };
-}
-
-function extractForwardedIp(
-  headerValue: string | undefined,
-  isTrustedProxy: ((ip: string) => boolean) | null,
-): string | undefined {
-  if (!headerValue) return undefined;
-  const parts = headerValue
-    .split(",")
-    .map((part) => part.trim())
-    .filter(Boolean);
-  if (!parts.length) return undefined;
-
-  let lastTrusted: string | undefined;
-  for (let i = parts.length - 1; i >= 0; i -= 1) {
-    const ip = normalizeIp(parts[i]);
-    if (!ip) return undefined;
-    if (isTrustedProxy?.(ip)) {
-      lastTrusted = ip;
-      continue;
-    }
-    return ip;
-  }
-  return lastTrusted;
-}
-
-function resolveClientIp(
-  c: Context,
-  trustProxy: TrustProxyMode,
-  isTrustedProxy: ((ip: string) => boolean) | null,
-): string {
-  const incoming = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)
-    ?.incoming;
-  const peerIp = normalizeIp(incoming?.socket?.remoteAddress);
-
-  if (trustProxy === "none") {
-    return peerIp ?? "local";
-  }
-
-  // When trustedProxyCidrs is configured on a real Node socket, only trust
-  // forwarding headers if the direct TCP peer is itself a trusted proxy.
-  if (isTrustedProxy && incoming !== undefined && (!peerIp || !isTrustedProxy(peerIp))) {
-    return peerIp ?? "local";
-  }
-
-  if (trustProxy === "cloudflare") {
-    const cfIp = normalizeIp(c.req.header("cf-connecting-ip"));
-    if (cfIp) return cfIp;
-  }
-
-  const forwarded = extractForwardedIp(c.req.header("x-forwarded-for"), isTrustedProxy);
-  return forwarded ?? peerIp ?? "local";
 }
 
 function clientKey(
@@ -341,22 +229,6 @@ export function describeDevice(userAgent: string | null): string {
   return os ? `${browser} on ${os}` : browser;
 }
 
-function formatCookie(
-  name: string,
-  value: string,
-  options: { maxAge: number; path: string; secure: boolean },
-): string {
-  const parts = [
-    `${name}=${value}`,
-    `Path=${options.path}`,
-    `Max-Age=${options.maxAge}`,
-    "HttpOnly",
-    "SameSite=Lax",
-  ];
-  if (options.secure) parts.push("Secure");
-  return parts.join("; ");
-}
-
 function clearSessionCookie(c: Context, secure: boolean): void {
   c.header("Set-Cookie", formatSessionCookie("", 0, secure));
 }
@@ -409,19 +281,9 @@ export function createAuthRoutes({
     c.header("Vary", "Cookie, Authorization");
   });
 
-  const applyRefreshedCookie = (c: Context, auth: AuthResult) => {
-    if (auth.ok && auth.refreshedCookie) {
-      c.header(
-        "Set-Cookie",
-        formatSessionCookie(auth.refreshedCookie.token, auth.refreshedCookie.maxAgeSeconds, secure),
-        { append: true },
-      );
-    }
-  };
-
   app.get("/me", async (c) => {
     const auth = await authenticate(c.req.raw.headers);
-    applyRefreshedCookie(c, auth);
+    applyRefreshedCookie(c, auth, secure);
     const body: AuthMeResponse = auth.ok
       ? {
           authenticated: true,
@@ -479,11 +341,7 @@ export function createAuthRoutes({
 
     c.header(
       "Set-Cookie",
-      formatCookie(txCookieName, signTransaction(tx, txKey), {
-        maxAge: TX_TTL_SECONDS,
-        path: "/",
-        secure,
-      }),
+      formatCookie(txCookieName, signTransaction(tx, txKey), TX_TTL_SECONDS, secure),
     );
     return c.redirect(authUrl, 302);
   });
@@ -495,12 +353,7 @@ export function createAuthRoutes({
     const limited = checkRateLimit(c, "callback");
     if (limited) return limited;
 
-    const clearTx = formatCookie(txCookieName, "", {
-      maxAge: 0,
-      path: "/",
-      secure,
-    });
-    c.header("Set-Cookie", clearTx, { append: true });
+    c.header("Set-Cookie", formatCookie(txCookieName, "", 0, secure), { append: true });
 
     const cookies = parseCookieHeader(c.req.header("cookie"));
     const tx = verifyTransaction(cookies.get(txCookieName), txKey, now());
@@ -622,7 +475,7 @@ export function createAuthRoutes({
   app.get("/sessions", async (c) => {
     const auth = await authenticate(c.req.raw.headers);
     if (!auth.ok) return c.json({ error: "unauthorized" }, 401);
-    applyRefreshedCookie(c, auth);
+    applyRefreshedCookie(c, auth, secure);
     if (!authStore || !auth.user) return c.json({ sessions: [] });
     const sessions = await authStore.listUserSessions(auth.user.id, auth.sessionId);
     return c.json({ sessions });
@@ -639,7 +492,7 @@ export function createAuthRoutes({
     const revoked = await authStore.revokeSessionById(id, auth.user.id);
     if (!revoked) return c.json({ error: "not found" }, 404);
     if (id === auth.sessionId) clearSessionCookie(c, secure);
-    else applyRefreshedCookie(c, auth);
+    else applyRefreshedCookie(c, auth, secure);
     return c.json({ ok: true });
   });
 

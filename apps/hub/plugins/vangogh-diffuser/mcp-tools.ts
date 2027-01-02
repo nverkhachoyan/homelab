@@ -5,7 +5,7 @@ import type { ScentAutomation } from "./scent-automation.js";
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export function createDiffuserTools(
-  diffuser: Pick<Diffuser, "getStatus" | "sendCommand"> & { getWarnings?: () => string[] },
+  diffuser: Pick<Diffuser, "getStatus" | "sendCommand" | "getWarnings">,
   automation: Pick<ScentAutomation, "get">,
 ): McpTool[] {
   return [
@@ -19,7 +19,7 @@ export function createDiffuserTools(
         return JSON.stringify({
           diffuser: diffuser.getStatus(),
           automation: automation.get(),
-          warnings: diffuser.getWarnings?.() ?? [],
+          warnings: diffuser.getWarnings(),
         });
       },
     }),

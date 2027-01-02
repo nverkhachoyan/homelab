@@ -20,6 +20,7 @@ const buildTypedValue = require("node-ble/src/buildTypedValue") as (
 ) => unknown;
 
 const ATTEMPT_TIMEOUT_MS = 40_000;
+const MAX_ATTEMPTS = 3;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
@@ -33,7 +34,7 @@ function withTimeout<T>(work: Promise<T>, ms: number, label: string): Promise<T>
   return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
 }
 
-type ExchangeFn = (payload: Buffer, expectNotify?: boolean) => Promise<VangoghState>;
+type ExchangeFn = (payload: Buffer, expectNotify: boolean) => Promise<VangoghState>;
 
 export class VangoghBleClient {
   private destroyFn?: () => void;
@@ -103,17 +104,17 @@ export class VangoghBleClient {
     this.destroyFn = undefined;
   }
 
-  private async withRetries<T>(label: string, fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
+  private async withRetries<T>(label: string, fn: () => Promise<T>): Promise<T> {
     let lastErr: unknown;
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       try {
         return await withTimeout(fn(), ATTEMPT_TIMEOUT_MS, label);
       } catch (err) {
         lastErr = err;
         this.destroy();
         const msg = err instanceof Error ? err.message : String(err);
-        console.warn(`[ble] ${label} attempt ${attempt}/${maxAttempts} failed: ${msg}`);
-        if (attempt < maxAttempts) {
+        console.warn(`[ble] ${label} attempt ${attempt}/${MAX_ATTEMPTS} failed: ${msg}`);
+        if (attempt < MAX_ATTEMPTS) {
           await sleep(1500 * attempt);
         }
       }
@@ -179,7 +180,7 @@ export class VangoghBleClient {
       await notifyChar.startNotifications();
       await sleep(150);
 
-      const exchange: ExchangeFn = async (payload, expectNotify = true) => {
+      const exchange: ExchangeFn = async (payload, expectNotify) => {
         const chunks: Buffer[] = [];
         let resolveDone!: () => void;
         let rejectDone!: (err: Error) => void;

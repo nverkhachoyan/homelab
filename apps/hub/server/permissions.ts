@@ -58,18 +58,7 @@ export const policyV2Schema = z.object({
   userOverrides: z.record(z.string().min(1), userPermissionOverridesSchema).default({}),
 });
 
-export function defaultPluginAccess(_pluginId: string): PluginAccessLevel {
-  return "none";
-}
-
-export function buildDefaultPermissions(
-  pluginIds: readonly string[],
-  links: readonly HubLink[],
-): MemberPermissions {
-  return buildMinimalPermissions(pluginIds, links);
-}
-
-export function buildMinimalPermissions(
+function buildMinimalPermissions(
   pluginIds: readonly string[],
   links: readonly HubLink[],
 ): MemberPermissions {
@@ -110,9 +99,8 @@ export class PermissionManager {
     this.ensureDefaultRole();
   }
 
-  private setNormalizedRole(role: AccessRole, defaults: MemberPermissions): void {
-    const base =
-      role.id === DEFAULT_ROLE_ID ? defaults : buildMinimalPermissions(this.pluginIds, this.links);
+  private setNormalizedRole(role: AccessRole): void {
+    const base = buildMinimalPermissions(this.pluginIds, this.links);
     this.roles.set(role.id, {
       ...role,
       permissions: {
@@ -129,7 +117,7 @@ export class PermissionManager {
         id: DEFAULT_ROLE_ID,
         name: "Default",
         source: "builtin",
-        permissions: buildDefaultPermissions(this.pluginIds, this.links),
+        permissions: buildMinimalPermissions(this.pluginIds, this.links),
       });
     }
   }
@@ -140,15 +128,16 @@ export class PermissionManager {
       this.db.select().from(accessRoles),
       this.db.select().from(userPermissionOverrides),
     ]);
-    const defaults = buildDefaultPermissions(this.pluginIds, this.links);
     this.roles = new Map();
     for (const row of roleRows) {
       const parsed = memberPermissionsSchema.safeParse(row.permissions);
       if (!parsed.success) continue;
-      this.setNormalizedRole(
-        { id: row.id, name: row.name, source: row.source, permissions: parsed.data },
-        defaults,
-      );
+      this.setNormalizedRole({
+        id: row.id,
+        name: row.name,
+        source: row.source,
+        permissions: parsed.data,
+      });
     }
     this.ensureDefaultRole();
 
@@ -165,14 +154,10 @@ export class PermissionManager {
     await this.writes.flush();
   }
 
-  private normalizePermissions(
-    permissions: MemberPermissions,
-    fallback: "default" | "minimal",
-  ): MemberPermissions {
+  private normalizePermissions(permissions: MemberPermissions): MemberPermissions {
     const plugins: Record<string, PluginAccessLevel> = {};
     for (const id of this.pluginIds) {
-      plugins[id] =
-        permissions.plugins[id] ?? (fallback === "default" ? defaultPluginAccess(id) : "none");
+      plugins[id] = permissions.plugins[id] ?? "none";
     }
     return {
       plugins,
@@ -184,13 +169,7 @@ export class PermissionManager {
   }
 
   private snapshotRole(role: AccessRole): AccessRole {
-    return {
-      ...role,
-      permissions: this.normalizePermissions(
-        role.permissions,
-        role.id === DEFAULT_ROLE_ID ? "default" : "minimal",
-      ),
-    };
+    return { ...role, permissions: this.normalizePermissions(role.permissions) };
   }
 
   private persistChanges(changes: {
@@ -264,8 +243,7 @@ export class PermissionManager {
   getMemberPermissions(): MemberPermissions {
     const role = this.roles.get(DEFAULT_ROLE_ID);
     return this.normalizePermissions(
-      role?.permissions ?? buildDefaultPermissions(this.pluginIds, this.links),
-      "default",
+      role?.permissions ?? buildMinimalPermissions(this.pluginIds, this.links),
     );
   }
 
@@ -318,7 +296,7 @@ export class PermissionManager {
   }
 
   /** Registers newly seen Pocket ID groups and updates their friendly names. */
-  syncOidcGroups(groups: readonly OidcGroupInfo[]): boolean {
+  syncOidcGroups(groups: readonly OidcGroupInfo[]): void {
     const changedRoles: AccessRole[] = [];
     for (const raw of groups) {
       const id = raw.name.trim();
@@ -344,9 +322,7 @@ export class PermissionManager {
     }
     if (changedRoles.length > 0) {
       this.persistChanges({ upsertedRoles: changedRoles });
-      return true;
     }
-    return false;
   }
 
   getUserOverrides(): Record<string, UserPermissionOverrides> {
@@ -428,8 +404,10 @@ export class PermissionManager {
     return hasScope(principal.scopes, "admin");
   }
 
-  private isMember(principal: Principal): boolean {
-    return !this.isAdmin(principal) && principal.user?.role === "member";
+  /** A member's effective permissions. Admins and API tokens have none, so their scopes decide. */
+  private memberPermissions(principal: Principal): MemberPermissions | undefined {
+    if (this.isAdmin(principal) || principal.user?.role !== "member") return undefined;
+    return this.resolveForMember(principal.user);
   }
 
   /** Resolves effective permissions for a non-admin user: Pocket ID group union + user overrides. */
@@ -468,9 +446,8 @@ export class PermissionManager {
 
   pluginAccess(principal: Principal, pluginId: string): PluginAccessLevel {
     if (this.isAdmin(principal)) return "control";
-    if (this.isMember(principal) && principal.user) {
-      return this.resolveForMember(principal.user).plugins[pluginId] ?? "none";
-    }
+    const member = this.memberPermissions(principal);
+    if (member) return member.plugins[pluginId] ?? "none";
     if (TOKEN_RESTRICTED_PLUGINS.has(pluginId)) return "none";
     if (hasScope(principal.scopes, "control")) return "control";
     if (hasScope(principal.scopes, "read")) return "read";
@@ -485,31 +462,25 @@ export class PermissionManager {
 
   canViewSystem(principal: Principal): boolean {
     if (this.isAdmin(principal)) return true;
-    if (this.isMember(principal) && principal.user) {
-      return this.resolveForMember(principal.user).showSystemSection;
-    }
-    return hasScope(principal.scopes, "read");
+    return (
+      this.memberPermissions(principal)?.showSystemSection ?? hasScope(principal.scopes, "read")
+    );
   }
 
   canViewActivity(principal: Principal): boolean {
     if (this.isAdmin(principal)) return true;
-    if (this.isMember(principal) && principal.user) {
-      return this.resolveForMember(principal.user).showActivity;
-    }
-    return hasScope(principal.scopes, "read");
+    return this.memberPermissions(principal)?.showActivity ?? hasScope(principal.scopes, "read");
   }
 
   canSpeak(principal: Principal): boolean {
     if (this.isAdmin(principal)) return true;
-    if (this.isMember(principal) && principal.user) {
-      return this.resolveForMember(principal.user).allowSpeech;
-    }
-    return hasScope(principal.scopes, "notify");
+    return this.memberPermissions(principal)?.allowSpeech ?? hasScope(principal.scopes, "notify");
   }
 
   filterLinks(principal: Principal, links: readonly HubLink[] = this.links): HubLink[] {
-    if (!this.isMember(principal) || !principal.user) return [...links];
-    const hidden = new Set(this.resolveForMember(principal.user).hiddenLinks);
+    const member = this.memberPermissions(principal);
+    if (!member) return [...links];
+    const hidden = new Set(member.hiddenLinks);
     return links.filter((link) => !hidden.has(link.url));
   }
 

@@ -146,7 +146,7 @@ export interface AdminOverviewResponse {
   permissions: MemberPermissions;
   roles: AccessRole[];
   userOverrides: Record<string, UserPermissionOverrides>;
-  /** Legacy plugin ID list kept for older mobile builds. */
+  /** The ID of every configured plugin. The settings pages list them in this order. */
   plugins: string[];
   pluginDetails: AdminPluginSummary[];
   links: HubLink[];
@@ -219,7 +219,7 @@ export interface NotificationLogEntry {
   device: string;
   message: string;
   urgent: boolean;
-  /** Nothing is skipped any more, but older entries say so. */
+  /** `skipped` when the plugin's voice is muted, and in some older entries. */
   status: "sent" | "skipped" | "error";
   reason?: string;
   source: string;

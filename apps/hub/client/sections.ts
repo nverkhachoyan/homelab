@@ -30,6 +30,10 @@ export const SECTIONS: Section[] = [
   { id: "settings", label: "Settings", icon: Settings, desktopOnlyTab: true },
 ];
 
+export function sectionLabel(id: SectionId, fallback: string = id): string {
+  return SECTIONS.find((section) => section.id === id)?.label ?? fallback;
+}
+
 type TabId = Exclude<SectionId, "media" | "settings">;
 export type SectionHref = `/${TabId}` | "/overview/media" | "/settings";
 

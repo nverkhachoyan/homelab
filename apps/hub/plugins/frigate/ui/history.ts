@@ -97,13 +97,6 @@ export function filterEvents(events: FeedEvent[], { kind, person }: HistoryFilte
   );
 }
 
-export function eventsOfDay(events: FeedEvent[], { start, end }: Day): FeedEvent[] {
-  return events.filter(({ startTime }) => {
-    const time = Date.parse(startTime);
-    return time >= start && time < end;
-  });
-}
-
 /** The people Frigate recognized, those seen most first. */
 export function knownPeople(events: FeedEvent[]): string[] {
   const counts = new Map<string, number>();

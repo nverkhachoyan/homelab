@@ -1,4 +1,15 @@
 **/node_modules
 **/dist
 hub.yaml
+**/pairing.json
+**/.env
+**/.env.*
+!**/.env.example
 **/.expo
+**/.esphome
+**/.venv
+**/__pycache__
+**/*.tsbuildinfo
+client/ios
+client/android
+client/google-services.json

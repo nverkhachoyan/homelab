@@ -1,7 +1,6 @@
 import { Link } from "expo-router";
 import { ChevronRight, Settings, Waypoints } from "lucide-react-native";
 import { Pressable, StyleSheet, View } from "react-native";
-import type { Tone } from "../../server/types.js";
 import { useHover } from "../hooks/useHover";
 import { useHub } from "../hooks/useHub";
 import { formatUptime } from "../lib/format";
@@ -10,12 +9,8 @@ import { metrics, useTheme } from "../theme";
 import { Card } from "./Card";
 import { Icon } from "./Icon";
 import { List, ListRow } from "./List";
+import { StatusDot } from "./StatusDot";
 import { Text } from "./Text";
-
-function StatusDot({ tone }: { tone: Tone }) {
-  const { colors } = useTheme();
-  return <View aria-hidden style={[styles.dot, { backgroundColor: colors[tone] }]} />;
-}
 
 export function ConnectionsCard() {
   const { plugins, mqttConnected, uptimeSeconds, userEmail } = useHub();
@@ -73,7 +68,6 @@ export function SettingsShortcutCard() {
 }
 
 const styles = StyleSheet.create({
-  dot: { width: 8, height: 8, borderRadius: 999 },
   shortcut: {
     flexDirection: "row",
     alignItems: "center",

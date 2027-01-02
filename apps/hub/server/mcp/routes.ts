@@ -50,19 +50,19 @@ export function createMcpRoutes(tools: McpTool[], options: McpRoutesOptions = {}
   app.post("/mcp", async (c) => {
     const context = resolveContext?.(c);
     const payload: unknown = await c.req.json().catch(() => undefined);
+    const cost =
+      Array.isArray(payload) && payload.length > 0 && payload.length <= MAX_BATCH_SIZE
+        ? payload.length
+        : 1;
+    const limited = rateLimit?.(c, cost);
+    if (limited) return limited;
     if (Array.isArray(payload)) {
       if (payload.length === 0) {
-        const limited = rateLimit?.(c, 1);
-        if (limited) return limited;
         return c.json({ error: "batch must not be empty" }, 400);
       }
       if (payload.length > MAX_BATCH_SIZE) {
-        const limited = rateLimit?.(c, 1);
-        if (limited) return limited;
         return c.json({ error: `batch exceeds maximum size of ${MAX_BATCH_SIZE}` }, 400);
       }
-      const limited = rateLimit?.(c, payload.length);
-      if (limited) return limited;
       const responses: unknown[] = [];
       for (const item of payload) {
         if (!isRecord(item)) {
@@ -78,8 +78,6 @@ export function createMcpRoutes(tools: McpTool[], options: McpRoutesOptions = {}
       }
       return responses.length > 0 ? c.json(responses) : c.body(null, 202);
     }
-    const limited = rateLimit?.(c, 1);
-    if (limited) return limited;
     if (!isRecord(payload)) {
       return c.json({ error: "body must be JSON" }, 400);
     }

@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { AccessRole } from "../../server/types.js";
+import type { AccessRole, AdminUserSummary } from "../../server/types.js";
 import {
   groupPlugins,
+  hasAnyOverride,
+  hasPluginOverride,
+  membersOfRole,
   presetPermissions,
   resolveInheritedPluginLevel,
   summarizePluginRow,
   summarizeRole,
+  withPluginChoice,
 } from "../lib/admin.ts";
 import { initialsFor } from "../lib/format.ts";
 import type { SectionId } from "../sections";
@@ -99,6 +103,51 @@ test("resolves inherited plugin level across Pocket ID groups and summarizes row
     { u1: { plugins: { frigate: "control" } } },
   );
   assert.equal(summary, "Default: View · 1 override · off Overview, voice muted");
+});
+
+test("roles apply to the members in their group, and the default one to the rest", () => {
+  const role = (id: string, source: AccessRole["source"]): AccessRole => ({
+    id,
+    name: id,
+    source,
+    permissions: presetPermissions("none", plugins, links),
+  });
+  const user = (id: string, groups: string[], isAdmin = false): AdminUserSummary => ({
+    id,
+    name: id,
+    role: isAdmin ? "admin" : "member",
+    groups,
+    disabledAt: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    activeSessionCount: 0,
+    lastSeenAt: null,
+  });
+  const fallback = role("default", "builtin");
+  const guests = role("guests", "oidc");
+  const overview = {
+    roles: [fallback, guests],
+    users: [
+      user("admin", ["guests"], true),
+      user("guest", ["guests"]),
+      user("unknown-group", ["others"]),
+      user("no-group", []),
+    ],
+  };
+  const ids = (target: AccessRole) => membersOfRole(target, overview).map(({ id }) => id);
+  assert.deepEqual(ids(guests), ["guest"]);
+  assert.deepEqual(ids(fallback), ["unknown-group", "no-group"]);
+});
+
+test("choosing the role again removes a plugin's override and keeps the others", () => {
+  const before = { plugins: { matter: "none", frigate: "read" }, showActivity: true } as const;
+  const after = withPluginChoice(before, "matter", "inherit");
+  assert.deepEqual(after, { plugins: { frigate: "read" }, showActivity: true });
+  assert.equal(hasPluginOverride(before, "matter"), true);
+  assert.equal(hasPluginOverride(after, "matter"), false);
+  assert.equal(hasPluginOverride(undefined, "matter"), false);
+
+  assert.equal(hasAnyOverride({ plugins: {}, hiddenLinks: [] }), false);
+  assert.equal(hasAnyOverride({ allowSpeech: false }), true);
 });
 
 test("initials come from the first and last name", () => {

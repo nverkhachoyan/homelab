@@ -1,10 +1,9 @@
 import { Hono } from "hono";
-import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import type { PushTokenStore } from "../db/push-token-store.js";
 import { EXPO_PUSH_TOKEN } from "../expo-push.js";
-import { readBody } from "../http.js";
-import { type AppEnv, getRequiredUser, requireUser } from "./context.js";
+import { readBody, readQuery } from "../http.js";
+import { type AppEnv, getRequiredUser } from "./context.js";
 
 const SESSION_REQUIRED_ERROR = "push notifications need a signed-in user session";
 
@@ -22,11 +21,8 @@ export interface DeviceRoutesOptions {
 
 export function createDeviceRoutes({ pushTokens }: DeviceRoutesOptions) {
   const app = new Hono<AppEnv>();
-  const requireSignedInSession = requireUser(SESSION_REQUIRED_ERROR, {
-    requireSession: true,
-  });
 
-  app.post("/devices/push-token", requireSignedInSession, async (c) => {
+  app.post("/devices/push-token", async (c) => {
     const user = getRequiredUser(c, SESSION_REQUIRED_ERROR);
     const sessionId = c.get("sessionId");
     if (!pushTokens || !sessionId) {
@@ -37,22 +33,15 @@ export function createDeviceRoutes({ pushTokens }: DeviceRoutesOptions) {
     return c.json({ ok: true });
   });
 
-  app.delete("/devices/push-token", requireSignedInSession, async (c) => {
+  app.delete("/devices/push-token", async (c) => {
     const user = getRequiredUser(c, SESSION_REQUIRED_ERROR);
-    if (!pushTokens) {
+    if (!pushTokens || !c.get("sessionId")) {
       return c.json({ error: SESSION_REQUIRED_ERROR }, 400);
     }
-    const queryToken = c.req.query("token");
-    let token: string;
-    if (queryToken !== undefined) {
-      const parsed = deletePushTokenSchema.safeParse({ token: queryToken });
-      if (!parsed.success) {
-        throw new HTTPException(400, { message: z.prettifyError(parsed.error) });
-      }
-      token = parsed.data.token;
-    } else {
-      token = (await readBody(c, deletePushTokenSchema)).token;
-    }
+    const { token } =
+      c.req.query("token") !== undefined
+        ? readQuery(c, deletePushTokenSchema)
+        : await readBody(c, deletePushTokenSchema);
     await pushTokens.deleteToken(token, user.id);
     return c.json({ ok: true });
   });

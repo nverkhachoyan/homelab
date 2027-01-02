@@ -3,8 +3,8 @@ import { StyleSheet, useWindowDimensions } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 
-export const MAX_ZOOM = 5;
-export const DOUBLE_TAP_ZOOM = 2.5;
+const MAX_ZOOM = 5;
+const DOUBLE_TAP_ZOOM = 2.5;
 
 export interface ZoomableProps {
   onTap(): void;

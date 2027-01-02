@@ -24,7 +24,7 @@ import {
 } from "../lib/admin";
 import { confirmDestructive } from "../lib/confirm.ios";
 import { findPluginLabel, findPluginSection } from "../plugin";
-import { SECTIONS } from "../sections";
+import { sectionLabel } from "../sections";
 import { CloseButton } from "./CloseButton.ios";
 
 const secondary = foregroundStyle({ type: "hierarchical", style: "secondary" });
@@ -119,11 +119,7 @@ export function RoleSettingsScreen() {
         </Section>
 
         {groupPlugins(plugins, findPluginSection).map(({ section, ids }) => (
-          <Section
-            key={section}
-            title={SECTIONS.find(({ id }) => id === section)?.label ?? section}
-            modifiers={[disabled(saving)]}
-          >
+          <Section key={section} title={sectionLabel(section)} modifiers={[disabled(saving)]}>
             {ids.map((id) => (
               <Picker<PluginAccessLevel>
                 key={id}

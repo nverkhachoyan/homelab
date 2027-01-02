@@ -27,7 +27,6 @@ export interface EnphaseInverterReading {
   serialNumber?: string;
   lastReportDate?: number;
   lastReportWatts?: number;
-  maxReportWatts?: number;
 }
 
 export interface EnphaseReading {
@@ -120,14 +119,10 @@ export function enphaseTokenExpirationMs(token: string): number | null {
   }
 }
 
-export function enphaseTokenAlert(
-  token: string,
-  options: { warnDays?: number; nowMs?: number } = {},
-): string | null {
+export function enphaseTokenAlert(token: string, options: { nowMs?: number } = {}): string | null {
   const expiresAtMs = enphaseTokenExpirationMs(token);
   if (expiresAtMs === null) return null;
 
-  const warnDays = options.warnDays ?? DEFAULT_TOKEN_WARN_DAYS;
   const nowMs = options.nowMs ?? Date.now();
   const date = new Date(expiresAtMs).toISOString().slice(0, 10);
   const remainingMs = expiresAtMs - nowMs;
@@ -135,7 +130,7 @@ export function enphaseTokenAlert(
   if (remainingMs <= 0) {
     return `Enphase IQ Gateway token expired on ${date}.`;
   }
-  if (remainingMs <= warnDays * DAY_MS) {
+  if (remainingMs <= DEFAULT_TOKEN_WARN_DAYS * DAY_MS) {
     const days = Math.ceil(remainingMs / DAY_MS);
     return `Enphase IQ Gateway token expires in ${days} ${days === 1 ? "day" : "days"} (${date}).`;
   }

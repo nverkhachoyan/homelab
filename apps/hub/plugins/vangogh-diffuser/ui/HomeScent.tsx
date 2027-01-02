@@ -1,6 +1,6 @@
 import { Wind } from "lucide-react-native";
 import { Button, formatCountdown, formatSeconds, formatWhen, HomeCard } from "../../../client/sdk";
-import { describeOil } from "./describe";
+import { describeMode, describeOil } from "./describe";
 import { useDiffuser } from "./useDiffuser";
 
 export function HomeScent() {
@@ -22,7 +22,7 @@ export function HomeScent() {
     );
   }
   const isSpraying = sprayLeftMs !== null;
-  const value = isSpraying ? "Spraying" : mode === "on" ? "On" : mode === "auto" ? "Auto" : "Off";
+  const value = describeMode(mode, isSpraying);
   const detailProps = isSpraying
     ? { detail: `${formatCountdown(sprayLeftMs)} left` }
     : warnings.length > 0

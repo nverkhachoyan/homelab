@@ -12,7 +12,6 @@ export type HubDb = PgDatabase<PgQueryResultHKT, typeof schema>;
 
 export interface HubDbClient {
   db: NodePgDatabase<typeof schema>;
-  pool: pg.Pool;
   close(): Promise<void>;
 }
 
@@ -32,7 +31,6 @@ export function createDbClient(connectionString: string): HubDbClient {
   const db = drizzle(pool, { schema });
   return {
     db,
-    pool,
     async close() {
       await pool.end();
     },

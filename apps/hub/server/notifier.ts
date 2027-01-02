@@ -64,7 +64,6 @@ export class Notifier {
     this.onRecord = options.onRecord;
   }
 
-  /** Preloads the latest notification entries from Postgres. */
   async load(): Promise<void> {
     if (!this.db) return;
     const rows = await this.db

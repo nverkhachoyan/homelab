@@ -1,8 +1,6 @@
 import { type CSSProperties, createElement, useEffect, useRef } from "react";
 import type { PictureProps, RtcEngine } from "./rtc";
 
-export type { PictureProps, RtcEngine };
-
 export class MicrophoneDenied extends Error {}
 
 const FILL: CSSProperties = {

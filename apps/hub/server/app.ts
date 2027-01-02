@@ -11,10 +11,9 @@ import type { ActivityLog } from "./activity.js";
 import { createAdminRoutes } from "./admin-routes.js";
 import { AlertDismissals } from "./alert-dismissals.js";
 import {
+  applyRefreshedCookie,
   checkCookieCsrf,
   createAuthenticator,
-  formatSessionCookie,
-  hasScope,
   isSecureOrigin,
   parseBearerToken,
   timingSafeEqualString,
@@ -42,13 +41,11 @@ import {
   type RateLimitConfig,
 } from "./rate-limit.js";
 import { canViewNotifications, createActivityRoutes } from "./routes/activity.js";
-import { createAlertsRoutes, listPhoneAlerts } from "./routes/alerts.js";
+import { createAlertsRoutes } from "./routes/alerts.js";
 import { type AppEnv, getPrincipal, requireScope } from "./routes/context.js";
 import { createDeviceRoutes } from "./routes/devices.js";
-import { collectHubAlerts, createStatusRoutes, describePlugins } from "./routes/status.js";
+import { createStatusRoutes, describePlugins } from "./routes/status.js";
 import type { HubAlert, NotifyMode } from "./types.js";
-
-export { collectHubAlerts, listPhoneAlerts };
 
 const log = createLogger("http");
 
@@ -412,17 +409,7 @@ export function createApp({
       c.set("tokenLabel", resolveTokenLabel(c.req.raw.headers, config));
     }
     c.set("sessionId", auth.sessionId);
-    if (auth.refreshedCookie) {
-      c.header(
-        "Set-Cookie",
-        formatSessionCookie(
-          auth.refreshedCookie.token,
-          auth.refreshedCookie.maxAgeSeconds,
-          isSecureOrigin(config.oidc),
-        ),
-        { append: true },
-      );
-    }
+    applyRefreshedCookie(c, auth, isSecureOrigin(config.oidc));
     return next();
   };
 
@@ -454,11 +441,7 @@ export function createApp({
     const { method } = c.req;
     const required: AuthScope =
       SAFE_METHODS.has(method) || isPostTo("readOnlyPosts", c.req) ? "read" : "control";
-    if (!hasScope(c.get("scopes"), required)) {
-      c.set("rejectReason", `insufficient scope (${required})`);
-      return c.json({ error: "forbidden" }, 403);
-    }
-    return next();
+    return requireScope(required)(c, next);
   });
 
   app.route(
@@ -544,9 +527,7 @@ export function createApp({
   app.use("/mcp", requireScope("mcp"));
   const speechTools = notifier.speaker ? createSpeechTools(notifier) : [];
   const activityTools = activity ? createActivityTools(activity, perms, pluginIds) : [];
-  const pluginTools = host.plugins.flatMap(({ id, parts }) =>
-    (parts.tools ?? []).map((tool) => (tool.pluginId ? tool : { ...tool, pluginId: id })),
-  );
+  const pluginTools = host.plugins.flatMap(({ parts }) => parts.tools ?? []);
   app.route(
     "/",
     createMcpRoutes([...speechTools, ...activityTools, ...pluginTools], {

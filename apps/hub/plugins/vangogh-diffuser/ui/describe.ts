@@ -1,4 +1,10 @@
 import type { DiffuserGrade, DiffuserOverview, DiffuserStatus } from "../types.js";
+import type { ScentUiMode } from "./useDiffuser";
+
+export function describeMode(mode: ScentUiMode, isSpraying: boolean): string {
+  if (isSpraying) return "Spraying";
+  return mode === "on" ? "On" : mode === "auto" ? "Auto" : "Off";
+}
 
 export function describeOil({ oilPercent, isLowOnOil }: DiffuserStatus): {
   detail?: string;

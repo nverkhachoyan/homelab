@@ -10,15 +10,25 @@ import {
   UserX,
 } from "lucide-react-native";
 import { Linking, StyleSheet, View } from "react-native";
-import type { PluginAccessLevel, UserPermissionOverrides } from "../../server/types.js";
+import type { UserPermissionOverrides } from "../../server/types.js";
 import { useAdminOverview, useUserActions } from "../hooks/useAdmin";
 import { useHub } from "../hooks/useHub";
 import { useLayout } from "../hooks/useLayout";
 import { useSections } from "../hooks/useSections";
-import { accessLevelLabel, groupPlugins, resolveInheritedPluginLevel } from "../lib/admin";
+import {
+  accessLevelLabel,
+  type BoolOverrideChoice,
+  fromBoolChoice,
+  groupPlugins,
+  hasAnyOverride,
+  type PluginOverrideChoice,
+  resolveInheritedPluginLevel,
+  toBoolChoice,
+  withPluginChoice,
+} from "../lib/admin";
 import { errorMessage, formatTimeAgo } from "../lib/format";
 import { findPluginLabel, findPluginSection } from "../plugin";
-import { SECTIONS } from "../sections";
+import { sectionLabel } from "../sections";
 import { metrics, useTheme } from "../theme";
 import { Badge } from "./Badge";
 import { Button } from "./Button";
@@ -28,9 +38,6 @@ import { SettingsPage } from "./SettingsLayout";
 import { CardSkeleton } from "./Skeleton";
 import { Text } from "./Text";
 import { useToast } from "./Toast";
-
-type PluginOverrideChoice = "inherit" | PluginAccessLevel;
-type BoolOverrideChoice = "inherit" | "on" | "off";
 
 const PLUGIN_CHOICES: ReadonlyArray<{ value: PluginOverrideChoice; label: string }> = [
   { value: "inherit", label: "Role" },
@@ -44,16 +51,6 @@ const BOOL_CHOICES: ReadonlyArray<{ value: BoolOverrideChoice; label: string }> 
   { value: "on", label: "On" },
   { value: "off", label: "Off" },
 ];
-
-function toBoolChoice(value: boolean | undefined): BoolOverrideChoice {
-  if (value === undefined) return "inherit";
-  return value ? "on" : "off";
-}
-
-function fromBoolChoice(choice: BoolOverrideChoice): boolean | undefined {
-  if (choice === "inherit") return undefined;
-  return choice === "on";
-}
 
 export function UserSettingsScreen() {
   const { id: rawId } = useLocalSearchParams<{ id: string }>();
@@ -103,21 +100,11 @@ export function UserSettingsScreen() {
   const isDisabled = Boolean(user.disabledAt);
   const busy = busyId === user.id;
   const overrides: UserPermissionOverrides = overview.userOverrides[user.id] ?? {};
-  const hasAnyOverride =
-    Object.keys(overrides.plugins ?? {}).length > 0 ||
-    overrides.showSystemSection !== undefined ||
-    overrides.showActivity !== undefined ||
-    overrides.allowSpeech !== undefined;
-
   const updateOverrides = (next: UserPermissionOverrides, message?: string) =>
     void saveUserOverrides(user.id, next, message);
 
-  const setPluginChoice = (pluginId: string, choice: PluginOverrideChoice) => {
-    const plugins = { ...overrides.plugins };
-    if (choice === "inherit") delete plugins[pluginId];
-    else plugins[pluginId] = choice;
-    updateOverrides({ ...overrides, plugins });
-  };
+  const setPluginChoice = (pluginId: string, choice: PluginOverrideChoice) =>
+    updateOverrides(withPluginChoice(overrides, pluginId, choice));
 
   const openIssuer = (url: string) => {
     Linking.openURL(url).catch((err: unknown) =>
@@ -230,7 +217,7 @@ export function UserSettingsScreen() {
             title="Plugin Overrides"
             action={
               !isUserAdmin &&
-              hasAnyOverride && (
+              hasAnyOverride(overrides) && (
                 <Button
                   size="sm"
                   disabled={saving}
@@ -255,7 +242,7 @@ export function UserSettingsScreen() {
                 {groupPlugins(overview.plugins, findPluginSection).map(({ section, ids }) => (
                   <View key={section} style={styles.group}>
                     <Text color="muted" size={11.5} weight="500">
-                      {SECTIONS.find(({ id }) => id === section)?.label ?? section}
+                      {sectionLabel(section)}
                     </Text>
                     {ids.map((pluginId) => {
                       const label = findPluginLabel(pluginId);

@@ -16,7 +16,8 @@ hub  →  MQTT  →  bridge (Raspberry Pi)  →  WiFi  →  relay (ESP32 near th
 
 - There is no other check, so anyone holding an unlocked device that is signed in with
   control access can unlock.
-- Access is set on the Admin page, for all members at once.
+- Access is set on the Settings page, by role (a Pocket ID group, or the default one), and can be
+  overridden for one person.
 - Every lock and unlock is recorded in the activity list, and so is a command that may have worked, a low
   battery and a bridge that is offline. None of it is sent to phones or shown as a dashboard alert.
 - AI agents and voice assistants have no access.

@@ -41,7 +41,10 @@ const eventSchema = z.object({
   has_snapshot: z.boolean().nullish(),
 });
 
-function parseAnswer<Schema extends z.ZodType>(schema: Schema, answer: unknown): z.output<Schema> {
+export function parseAnswer<Schema extends z.ZodType>(
+  schema: Schema,
+  answer: unknown,
+): z.output<Schema> {
   const { success, data } = schema.safeParse(answer);
   if (!success) throw new HttpError(502, { message: "Frigate sent an invalid answer" });
   return data;

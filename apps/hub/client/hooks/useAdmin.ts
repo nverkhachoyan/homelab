@@ -61,9 +61,6 @@ export function useAdminOverview(enabled = true) {
     }
   };
 
-  const savePermissions = (next: MemberPermissions, message = "Permissions saved") =>
-    saveRole("default", next, message);
-
   const saveRole = (roleId: string, next: MemberPermissions, message = "Role saved") =>
     runMutation(
       (current) => ({
@@ -214,7 +211,6 @@ export function useAdminOverview(enabled = true) {
     saving,
     syncing,
     load,
-    savePermissions,
     saveRole,
     deleteRole,
     savePluginSettings,

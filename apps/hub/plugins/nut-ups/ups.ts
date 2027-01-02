@@ -17,6 +17,18 @@ export type UpsReading = Pick<
   | "model"
 >;
 
+const EMPTY_READING: UpsReading = {
+  statusTokens: [],
+  onBattery: false,
+  lowBattery: false,
+  replaceBattery: false,
+  batteryPercent: null,
+  loadPercent: null,
+  runtimeSeconds: null,
+  inputVoltage: null,
+  model: null,
+};
+
 export interface UpsMonitorOptions {
   name: string;
   log: Logger;
@@ -65,15 +77,7 @@ export class UpsMonitor {
       name: this.options.name,
       online: Boolean(this.reading) && !this.error,
       error: this.error,
-      statusTokens: this.reading?.statusTokens ?? [],
-      onBattery: this.reading?.onBattery ?? false,
-      lowBattery: this.reading?.lowBattery ?? false,
-      replaceBattery: this.reading?.replaceBattery ?? false,
-      batteryPercent: this.reading?.batteryPercent ?? null,
-      loadPercent: this.reading?.loadPercent ?? null,
-      runtimeSeconds: this.reading?.runtimeSeconds ?? null,
-      inputVoltage: this.reading?.inputVoltage ?? null,
-      model: this.reading?.model ?? null,
+      ...(this.reading ?? EMPTY_READING),
       updatedAt: this.updatedAt,
     };
   }

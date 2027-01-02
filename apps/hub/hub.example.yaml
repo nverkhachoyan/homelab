@@ -2,7 +2,7 @@
 title: Homelab Hub
 port: 8080
 # Single full-access token, or use `tokens:` below to grant narrower scopes
-# (`notify`, `mcp`, `read`, `admin`).
+# (`notify`, `mcp`, `read`, `control`, `admin`).
 apiToken: ${HUB_API_TOKEN}
 # tokens:
 #   notify:
@@ -12,7 +12,7 @@ apiToken: ${HUB_API_TOKEN}
 links:
   - { label: Jellyfin, url: https://jellyfin.example.com }
 
-# Needed by the frigate and vangogh-diffuser plugins.
+# Needed by the frigate, gate-lock and vangogh-diffuser plugins.
 mqtt:
   url: mqtt://localhost:1883
   # Optional; defaults to "homelab-hub" (or "homelab-hub-dev-<host>" with DEV_BYPASS_AUTH=true).
@@ -55,6 +55,8 @@ database:
 #   publicUrl: https://hub.example.com
 #   adminGroup: admin
 #   sessionTtlDays: 60
+#   # The longest a session can last, however often it is used. Defaults to twice sessionTtlDays.
+#   maxSessionTtlDays: 120
 #   # Optional: sync Pocket ID groups and memberships via its REST API.
 #   apiUrl: http://pocket-id.auth.svc.cluster.local:1411
 #   apiKey: ${POCKET_ID_API_KEY}
@@ -68,6 +70,9 @@ plugins:
     jellyfin:
       url: http://localhost:8096
       apiKey: ${JELLYFIN_API_KEY}
+    # Optional: warn before a Real-Debrid subscription ends. Defaults to 7 days ahead.
+    # realDebridToken: ${REALDEBRID_API_TOKEN}
+    # realDebridWarnDays: 14
     # Optional pipeline integrations:
     # jellyseerr:
     #   url: http://jellyseerr-service.media.svc.cluster.local:5055
@@ -79,18 +84,18 @@ plugins:
     #   url: http://sonarr-service.media.svc.cluster.local:8989
     #   apiKey: ${SONARR_API_KEY}
     # decypharr:
-    #   url: http://decypharr-service.media.svc.cluster.local:8282
+    #   url: http://decypharr.media.svc.cluster.local:8282
     #   mountPath: /mnt/debrid/rd
   # Optional: NUT UPS monitoring (upsd TCP port 3493).
   # nut-ups:
-  #   name: Zeus UPS
+  #   name: Main UPS
   #   host: 192.168.1.11
   #   upsName: cyberpower
 
   # Optional: Proxmox VE cluster health (read-only PVEAuditor API token).
   # proxmox-ve:
   #   url: https://192.168.1.11:8006
-  #   certificateName: zeus.lan
+  #   certificateName: pve.lan
   #   tokenId: hub@pve!readonly
   #   tokenSecret: ${PVE_API_TOKEN}
 
@@ -102,4 +107,4 @@ plugins:
     # username: hub
     # password: ${FRIGATE_PASSWORD}
     # The name on a certificate pinned in HUB_DEVICE_CERTS_FILE, if it differs from the url's host.
-    # certificateName: frigate.lan
+    # certificateName: frigate
