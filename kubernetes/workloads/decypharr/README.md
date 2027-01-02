@@ -14,10 +14,11 @@ Real-Debrid library. Jellyfin follows the symlinks and streams on demand.
 | `/mnt/longhorn/media` (k3s node, mounted at `/data`) | Local symlink tree (`/data/data/debrid/<category>/` and `/data/data/media/*-debrid`) on the 100 GB data disk |
 | `/mnt/longhorn/decypharr-cache` (k3s node) | Streaming read cache, 40 GB cap, on the 100 GB data disk |
 
-Consumers (Jellyfin, Sonarr, Radarr) mount the host directory `/mnt/debrid`
-read-only with `mountPropagation: HostToContainer`, at the same path, so symlink
-targets resolve everywhere. Binding the parent instead of the FUSE mount means a
-remount after a Decypharr restart shows up in consumers without restarting them.
+Consumers (Jellyfin, Sonarr, Radarr, and `homelab-hub`) mount the host directory
+`/mnt/debrid` read-only with `mountPropagation: HostToContainer`, at the same
+path, so symlink targets resolve everywhere. Binding the parent instead of the
+FUSE mount means a remount after a Decypharr restart shows up in consumers
+without restarting them.
 
 ## Configuration
 
@@ -33,8 +34,9 @@ remount after a Decypharr restart shows up in consumers without restarting them.
   ```
 
 - The public Hearsay network is disabled (`participate`/`publish` off): it would
-  publish torrent hashes and relay data from the home IP, outside the VPN.
-- Decypharr runs without the VPN on purpose; Real-Debrid expects a stable IP.
+  publish torrent hashes and relay data directly from the home IP.
+- Decypharr connects directly from the home IP on purpose; Real-Debrid expects a
+  stable IP.
 - Only cached torrents are accepted (`download_uncached: false`), so Sonarr and
   Radarr move on to another release instead of waiting.
 

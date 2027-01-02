@@ -16,7 +16,6 @@ fi
 
 echo "[1/6] Applying namespaces"
 kubectl apply -f "${REPO_ROOT}/kubernetes/platform/namespaces.yaml"
-kubectl apply -f "${REPO_ROOT}/kubernetes/workloads/namespace.yaml"
 
 echo "[2/6] Applying MetalLB"
 kubectl apply -k "${REPO_ROOT}/kubernetes/platform/metallb/install"
@@ -29,7 +28,7 @@ kubectl -n metallb-system rollout status deployment/controller --timeout=300s
 kubectl -n metallb-system rollout status daemonset/speaker --timeout=300s
 kubectl apply -f "${REPO_ROOT}/kubernetes/platform/metallb/config.yaml"
 
-echo "[3/6] Applying Traefik and Cloudflared"
+echo "[3/6] Applying Traefik, Cloudflared, and Intel GPU plugin"
 "${SCRIPT_DIR}/render-traefik.sh" | kubectl apply -f -
 kubectl apply -k "${REPO_ROOT}/kubernetes/platform/cloudflared"
 kubectl apply -k "${REPO_ROOT}/kubernetes/platform/intel-gpu-plugin"

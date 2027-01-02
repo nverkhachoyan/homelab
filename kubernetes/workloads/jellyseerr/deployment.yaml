@@ -23,7 +23,7 @@ spec:
         runAsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
-        fsGroup: 1000 # Forces the mounted volume to be owned by group 1000
+        fsGroup: 1000
         fsGroupChangePolicy: "OnRootMismatch"
       nodeSelector:
         kubernetes.io/hostname: k3s-server-01

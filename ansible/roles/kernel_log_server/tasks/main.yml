@@ -8,8 +8,8 @@
   notify: Restart the kernel log server
 
 - name: Install its service
-  ansible.builtin.template:
-    src: kernel-log-server.service.j2
+  ansible.builtin.copy:
+    src: kernel-log-server.service
     dest: /etc/systemd/system/kernel-log-server.service
     owner: root
     group: root
