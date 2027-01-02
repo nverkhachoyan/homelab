@@ -92,6 +92,31 @@ export class FrigateClient {
     }
   }
 
+  /** The whole body, or null if it is longer than `maxBytes`. */
+  async getBytes(target: string, maxBytes: number, signal?: AbortSignal): Promise<Buffer | null> {
+    const response = await this.open(target, { signal });
+    if (Number(response.headers["content-length"]) > maxBytes) {
+      response.destroy();
+      return null;
+    }
+    const timer = setTimeout(() => response.destroy(new TimeoutError()), this.timeoutMs);
+    try {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      // Leaving the loop early destroys the response, so no more of it is downloaded.
+      for await (const chunk of response as AsyncIterable<Buffer>) {
+        size += chunk.length;
+        if (size > maxBytes) return null;
+        chunks.push(chunk);
+      }
+      return Buffer.concat(chunks, size);
+    } catch (err) {
+      throw gatewayError(err);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async getJson(target: string, signal?: AbortSignal): Promise<unknown> {
     const body = await this.getText(target, { signal });
     try {

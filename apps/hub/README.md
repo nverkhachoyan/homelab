@@ -146,6 +146,14 @@ no valid push key for that platform: check it with `eas credentials`.
   images only: it does not sign in to the API, only its hash is stored, and registering the device
   again replaces it.
 - `DELETE /api/devices/push-token` takes `{ token }` or `?token=`, and removes only your own devices.
+- `GET /api/push-preview/<plugin>/snapshot` returns the picture for a notification, as a JPEG. It needs
+  no session, but either a snapshot token as `Authorization: Bearer` (with `eventId`, `camera` and
+  `label` in the query), or a short-lived signed link as `?token=` (which needs `oidc:`). Either way the
+  user must still be active and allowed to view the plugin.
+
+The push about a person waits up to 2 seconds for Frigate to have a picture. Doorbell pushes do not
+wait. The picture is the event's snapshot, or else the camera's current one, or else the last one
+received over MQTT.
 
 ## Settings
 
@@ -338,7 +346,8 @@ keeps those from being shown twice. Pass a function defined outside the componen
 All of these are optional: `routes` (served under `/api/plugins/<id>/`), `alerts` (what is wrong, as text
 or as `{ message, urgent, quiet, since }`, where a `quiet` one is only kept in the activity list, and `since`
 tells apart two times that the same thing went wrong), `phoneAlerts` (what people can turn off),
-`announces` (true if the plugin speaks through `notify`, so that admins can mute it), `pill` (a status on
+`announces` (true if the plugin speaks through `notify`, so that admins can mute it), `pushPreview` (the
+picture for a push's `preview`), `pill` (a status on
 the System page, and in the header when it is a problem), `speaker`, `tools` (for AI agents, served at
 `/mcp`), `stop`, `readOnlyPosts` and `viewerPosts`. Requests other than `GET` need control of the plugin, except `POST`
 to a path that matches one of `readOnlyPosts`, such as `/^\/search$/`.

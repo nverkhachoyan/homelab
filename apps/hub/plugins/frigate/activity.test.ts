@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  type ActivityInput,
   type MobilePushRequest,
   type MqttMessage,
   type NotifyRequest,
@@ -78,48 +79,128 @@ test("keeps the latest JPEG for each camera and label", () => {
   assert.equal(frigate.getSnapshotImage("doorbell", "car"), undefined);
 });
 
-test("pushes doorbell rings as urgent and people as normal", async () => {
+function setupPushes(options: Partial<FrigateOptions> = {}) {
   const pushed: MobilePushRequest[] = [];
-  const { receive } = setup({
+  const recorded: ActivityInput[] = [];
+  const feed = setup({
     pushToEligible: async (request) => void pushed.push(request),
-    snapshotUrl: ({ id }) => `/snapshots/${id}`,
+    recordActivity: (entry) => void recorded.push(entry),
+    ...options,
   });
   const event = (after: Record<string, unknown>, type = "new") =>
-    receive("frigate/events", Buffer.from(JSON.stringify({ type, after })));
-  event({ id: "1", camera: "doorbell", label: "doorbell" });
-  event({ id: "2", camera: "porch", label: "person" });
-  event({ id: "2", camera: "porch", label: "person" }, "update");
-  event({ id: "3", camera: "porch", label: "person", sub_label: ["Alice", 0.9] });
+    feed.receive("frigate/events", Buffer.from(JSON.stringify({ type, after })));
+  return { ...feed, pushed, recorded, event };
+}
+
+const push = (camera: string, label: string, eventId: string) => ({
+  data: { url: "/cameras", camera, label, eventId },
+  preview: { eventId, camera, label },
+});
+
+const person = (id: string) => ({ id, camera: "porch", label: "person" });
+
+test("pushes doorbell rings at once as urgent, and pictured people as normal", () => {
+  const { pushed, event } = setupPushes();
+  event({ id: "1", camera: "doorbell", label: "doorbell", has_snapshot: false });
+  event({ ...person("2"), has_snapshot: true });
+  event({ ...person("2"), has_snapshot: true }, "update");
+  event({ ...person("3"), has_snapshot: true, sub_label: ["Alice", 0.9] });
   event({ id: "4", camera: "porch", label: "car" });
 
-  const data = (camera: string, label: string, eventId: string) => ({
-    url: "/cameras",
-    camera,
-    label,
-    eventId,
-    snapshotUrl: `/snapshots/${eventId}`,
-  });
   assert.deepEqual(pushed, [
     {
       alert: "doorbell",
       title: "Front Door",
       body: "Ding",
       urgent: true,
-      data: data("doorbell", "doorbell", "1"),
+      ...push("doorbell", "doorbell", "1"),
     },
     {
       alert: "people",
       title: "Person detected",
       body: "Seen on porch",
-      data: data("porch", "person", "2"),
+      ...push("porch", "person", "2"),
     },
     {
       alert: "people",
       title: "Person (Alice)",
       body: "Seen on porch",
-      data: data("porch", "person", "3"),
+      ...push("porch", "person", "3"),
     },
   ]);
+});
+
+test("holds a person's push until there is a picture, then sends it once", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { frigate, pushed, recorded, event } = setupPushes();
+  event(person("1"));
+  assert.equal(pushed.length, 0);
+  assert.equal(recorded.length, 1);
+  assert.equal(frigate.getActivity().events.length, 1);
+
+  event({ ...person("1"), has_snapshot: false, sub_label: "Alice" }, "update");
+  event({ ...person("other"), has_snapshot: true }, "update");
+  assert.equal(pushed.length, 0);
+
+  event({ ...person("1"), has_snapshot: true }, "update");
+  assert.deepEqual(
+    pushed.map(({ title }) => title),
+    ["Person (Alice)"],
+  );
+
+  event({ ...person("1"), has_snapshot: true }, "update");
+  event(person("1"), "end");
+  t.mock.timers.tick(60_000);
+  assert.equal(pushed.length, 1);
+  assert.equal(recorded.length, 1);
+  assert.equal(frigate.getActivity().events.length, 1);
+});
+
+test("sends a person's push without a picture when the event ends or the wait is over", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { pushed, event } = setupPushes();
+  event(person("1"));
+  event({ ...person("1"), sub_label: ["Bob", 0.8] }, "end");
+  assert.deepEqual(
+    pushed.map(({ title }) => title),
+    ["Person (Bob)"],
+  );
+
+  event(person("2"));
+  t.mock.timers.tick(1_999);
+  assert.equal(pushed.length, 1);
+  t.mock.timers.tick(1);
+  assert.equal(pushed.length, 2);
+  event({ ...person("2"), has_snapshot: true }, "update");
+  event(person("2"), "end");
+  assert.equal(pushed.length, 2);
+});
+
+test("stop drops the pushes still being held", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { frigate, pushed, event } = setupPushes({ personSnapshotWaitMs: 25 });
+  event(person("1"));
+  event(person("2"));
+  frigate.stop();
+  t.mock.timers.tick(60_000);
+  event({ ...person("1"), has_snapshot: true }, "update");
+  event(person("2"), "end");
+  assert.equal(pushed.length, 0);
+});
+
+test("falls back to the newest snapshot of the same camera", () => {
+  const { frigate, receive } = setup();
+  const image = (byte: number) => Buffer.from([0xff, 0xd8, byte]);
+  receive("frigate/porch/person/snapshot", image(1));
+  receive("frigate/porch/car/snapshot", image(2));
+  receive("frigate/garage/dog/snapshot", image(3));
+
+  assert.deepEqual(frigate.getFallbackSnapshotImage("porch", "person"), image(1));
+  assert.deepEqual(frigate.getFallbackSnapshotImage("porch", "cat"), image(2));
+  assert.deepEqual(frigate.getFallbackSnapshotImage("porch"), image(2));
+  receive("frigate/porch/person/snapshot", image(4));
+  assert.deepEqual(frigate.getFallbackSnapshotImage("porch", "cat"), image(4));
+  assert.equal(frigate.getFallbackSnapshotImage("attic", "person"), undefined);
 });
 
 test("a failing push does not keep the doorbell from being announced", async () => {
