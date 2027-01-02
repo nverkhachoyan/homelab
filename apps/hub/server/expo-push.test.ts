@@ -860,3 +860,110 @@ test("batches, receipts and cleanup work across every kind of device", async (t)
   await sink.processDueReceipts();
   assert.deepEqual(removed, ["t0", "t1", "t2", "t3", "t4", "t5"]);
 });
+
+const MIXED_DEVICES: PushRecipient[] = [
+  device("ios", "ios", ["actions-v1"]),
+  device("native", "android", ["actions-v1", "android-native-fcm"]),
+  device("legacy", "android", ["actions-v1"]),
+  device("oldest", "android"),
+];
+
+const mixedRouting = (sink: ExpoPushSink) =>
+  new MobilePush({
+    sink,
+    permissions: new PermissionManager(["frigate"], []),
+    phoneAlerts: new PhoneAlerts(),
+    hubTitle: "Hub",
+  });
+
+const pictured = (changes: Partial<MobilePushRequest> = {}) =>
+  push({ data: { url: "/cameras", ...PREVIEW }, preview: PREVIEW, ...changes });
+
+test("no push to iOS or a native Android app ever holds a link or an expiry", async () => {
+  const { sink, calls } = setup(MIXED_DEVICES, undefined, LINKS);
+  const mobile = mixedRouting(sink);
+  await mobile.pushToEligible("frigate", pictured());
+  await mobile.pushToEligible("frigate", pictured({ alert: "doorbell", urgent: true }));
+  await mobile.pushAlertToAdmins({ plugin: "nut-ups", message: "On battery.", urgent: true });
+  const sent = calls.flatMap(({ messages }) => messages);
+
+  const current = sent.filter(({ to }) => to === "ios" || to === "native");
+  assert.equal(current.length, 6);
+  for (const message of current) {
+    assert.doesNotMatch(JSON.stringify(message), /https?:\/\/|richContent|ttl|\?token=/);
+  }
+  // The older builds still get their links, so the check above is not passing for want of any.
+  assert.deepEqual(
+    sent.filter(({ richContent }) => richContent).map(({ to }) => to),
+    ["legacy", "oldest", "legacy", "oldest"],
+  );
+});
+
+test("preview links and their key stay out of the logs when a push fails", async (t) => {
+  const lines: string[] = [];
+  for (const level of ["debug", "log", "warn", "error"] as const) {
+    t.mock.method(console, level, (line: unknown) => void lines.push(String(line)));
+  }
+  const level = process.env.LOG_LEVEL;
+  process.env.LOG_LEVEL = "debug";
+  t.after(() => {
+    if (level === undefined) delete process.env.LOG_LEVEL;
+    else process.env.LOG_LEVEL = level;
+  });
+
+  // The worst that Expo or the network could do: quote everything it was sent back at the hub.
+  const links: string[] = [];
+  const quote = (messages: SentMessage[]) => {
+    links.push(...messages.flatMap(({ richContent }) => richContent?.image ?? []));
+    return JSON.stringify(messages);
+  };
+  const failures: Array<(messages: SentMessage[]) => unknown> = [
+    (messages) => {
+      throw new Error(`connection reset while sending ${quote(messages)}`);
+    },
+    (messages) => Response.json({ errors: [{ message: quote(messages) }] }, { status: 500 }),
+    (messages) => new Response(quote(messages), { status: 200 }),
+    (messages) => new Response(`no: ${links[0] ?? quote(messages)}`, { status: 200 }),
+    (messages) => ({
+      data: messages.map(() => ({ status: "error", message: quote(messages) })),
+    }),
+  ];
+  for (const failure of failures) {
+    const { sink } = setup(MIXED_DEVICES, failure, LINKS);
+    await mixedRouting(sink).pushToEligible("frigate", pictured());
+  }
+
+  let nowMs = NOW;
+  const tickets = createMemoryTicketStore();
+  const { sink } = setup(
+    MIXED_DEVICES,
+    (messages, call) => {
+      if (call === 1) {
+        quote(messages);
+        return { data: messages.map(({ to }) => ({ status: "ok", id: to })) };
+      }
+      const failed = { status: "error", message: `could not fetch ${links.at(-1)}` };
+      return { data: { legacy: failed } };
+    },
+    { ...LINKS, now: () => nowMs, tickets },
+  );
+  const mobile = mixedRouting(sink);
+  await mobile.pushToEligible("frigate", pictured());
+  nowMs += 15 * 60_000;
+  await sink.processDueReceipts();
+  // And a link that cannot be signed.
+  await mobile.pushToEligible("frigate", pictured({ preview: { eventId: "" } }));
+
+  assert.ok(links.length > 0);
+  const logged = lines.join("\n");
+  for (const part of ["sending failed", "rejected a message", "not delivered", "could not sign"]) {
+    assert.ok(logged.includes(part), part);
+  }
+  assert.doesNotMatch(logged, /https?:\/\/|\?token=/);
+  const secrets = [
+    "hub-secret",
+    ...(["hex", "base64", "base64url"] as const).map((form) => PREVIEW_KEY.toString(form)),
+    ...links.map((link) => new URL(link).searchParams.get("token") ?? link),
+  ];
+  for (const secret of secrets) assert.ok(!logged.includes(secret), "a secret was logged");
+});

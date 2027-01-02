@@ -160,17 +160,26 @@ that push off your phones. The dashboard and Alexa announcements are not affecte
 - `GET /api/alert-settings` has `snoozedUntil` on an alert that is snoozed as a whole, and lists every
   running snooze in `snoozes`.
 
-On iPhone, a long press on a notification, or opening one on Android, offers **Watch Live** or
-**View Event**, **Snooze 15m**, **Dismiss** for problems, and **Unlock Gate** on a ring for those who
-may control the gate. Unlock Gate asks for the phone to be unlocked, opens the app, and unlocks only
-after you confirm there. Snooze and Dismiss leave the app closed: `client/modules/hub-notifications`
-sends them from native code with the notification credential, as JavaScript may not be running, or
-iOS may suspend the app before it gets a request out.
+Phone alerts shows each running snooze under its alert, with an **Unsnooze** button.
+
+A long press on a notification on iPhone, or expanding one on Android, offers these buttons:
+
+| Notification | Buttons |
+|---|---|
+| Doorbell rings | **Watch Live**, **Snooze 15m**, and **Unlock Gate** for those who may control the gate |
+| A person is seen | **View Event**, **Snooze 15m** |
+| Problems (admins) | **Dismiss** |
+
+Unlock Gate asks for the phone to be unlocked, opens the app, and unlocks only after you confirm
+there. Snooze and Dismiss leave the app closed: `client/modules/hub-notifications` sends them from
+native code with the notification credential, as JavaScript may not be running, or iOS may suspend
+the app before it gets a request out.
 
 They are sent through Expo's push service. Set `EXPO_ACCESS_TOKEN` if the Expo project requires
 one. Signing out, revoking a session or disabling a user stops them for that device.
 
-Preview images keep picture links away from the push services:
+With a current build, Expo sees no images: no picture, link or token is in a push, and the phone
+fetches the picture from the hub itself.
 
 - **iOS:** Expo and APNs see only notification text, camera names and event IDs — never an image
   URL or token. Push payloads set `mutableContent: true`, and the on-device Notification Service
@@ -181,8 +190,11 @@ Preview images keep picture links away from the push services:
   `previewPath`. The app's own `FirebaseMessagingService` (`client/modules/hub-notifications`) draws
   the notification, also while the app is closed, and fetches the JPEG from the hub with the same
   credential, which it keeps encrypted under an Android Keystore key.
-- **Older Android builds:** the hub attaches a 10-minute recipient-scoped HMAC-signed preview URL in
-  `richContent.image` (served with `Cache-Control: no-store` and paired with Expo push `ttl: 600`).
+- **Older Android builds**, without `android-native-fcm`, are the exception: the hub attaches a
+  10-minute recipient-scoped HMAC-signed preview URL in `richContent.image` (served with
+  `Cache-Control: no-store` and paired with Expo push `ttl: 600`). Once no such build is left, delete
+  that branch of `previewFields` and its signer in `server/expo-push.ts`. The signed tokens
+  themselves stay, for Web Push.
 
 Both ways of asking for a picture enforce live user status and plugin read permissions, and preview
 tokens are kept out of request and error logs.
@@ -198,8 +210,9 @@ no valid push key for that platform: check it with `eas credentials`.
   (`android-native-fcm`, `actions-v1`), and each registration replaces the last.
 - The snapshot token is a per-device credential for a notification: it fetches preview images, and
   as `Authorization: Bearer` it may `POST /api/alerts/snooze` and `POST /api/alerts/dismiss` for its
-  user. It does not sign in to anything else. Only its hash is stored, registering the device again
-  replaces it, and it stops working with its session or when its user is disabled.
+  user. It does not sign in to anything else, so it never reaches the gate lock or the rest of the
+  API. Only its hash is stored, registering the device again replaces it, and it stops working with
+  its session or when its user is disabled.
 - `DELETE /api/devices/push-token` takes `{ token }` or `?token=`, and removes only your own devices.
 - `GET /api/push-preview/<plugin>/snapshot` returns the picture for a notification, as a JPEG. It needs
   no session, but either a snapshot token as `Authorization: Bearer` (with `eventId`, `camera` and
