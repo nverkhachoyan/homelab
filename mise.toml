@@ -1,0 +1,4 @@
+[tools]
+kubectl = "1.34"
+kubeconform = "latest"
+opentofu = "1.13.11"

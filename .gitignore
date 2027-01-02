@@ -1,5 +1,7 @@
 .direnv
 .DS_Store
+mise.local.toml
+mise.local.lock
 .env
 .env.*
 !.envrc
