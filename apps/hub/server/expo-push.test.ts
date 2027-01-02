@@ -33,6 +33,7 @@ const recipient = (token: string, role: UserRole = "member"): PushRecipient => (
   userId: `user-${token}`,
   role,
   platform: "ios",
+  capabilities: [],
 });
 
 function createMemoryTicketStore(): PushTicketStore & { items: Map<string, PendingPushTicket> } {
@@ -440,6 +441,7 @@ async function sendFrigateAlert(
       userId: `user-${name}`,
       role: "member" as const,
       platform,
+      capabilities: [],
     })),
   );
   const { sink, calls } = setup(everyone, undefined, links);

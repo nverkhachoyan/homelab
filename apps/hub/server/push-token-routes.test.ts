@@ -88,12 +88,32 @@ test("registration rejects malformed devices", async (t) => {
     { token: "ExponentPushToken[]", platform: "ios" },
     { token: "ExponentPushToken[a b]", platform: "ios" },
     { token: TOKEN, platform: "ios", deviceName: 5 },
+    { token: TOKEN, platform: "ios", capabilities: "actions-v1" },
+    { token: TOKEN, platform: "ios", capabilities: ["actions-v2"] },
+    { token: TOKEN, platform: "ios", capabilities: ["actions-v1", 5] },
+    { token: TOKEN, platform: "ios", capabilities: Array(17).fill("actions-v1") },
   ]) {
     assert.equal((await send("POST", bearer, body)).status, 400, JSON.stringify(body));
   }
   assert.equal((await send("DELETE", bearer, {})).status, 400);
   assert.equal((await send("DELETE", bearer, { token: TOKEN }, "?token=")).status, 400);
   assert.deepEqual(await owners(), []);
+});
+
+test("a device says what its build can do, or nothing", async (t) => {
+  const { pushTokens, send, signIn } = await setup(t);
+  const { bearer } = await signIn("alice");
+  const register = async (extra: object) => {
+    const body = { token: TOKEN, platform: "android", ...extra };
+    await readSnapshotToken(await send("POST", bearer, body));
+    return (await pushTokens.listActiveRecipients())[0].capabilities;
+  };
+  assert.deepEqual(await register({ capabilities: ["android-native-fcm", "actions-v1"] }), [
+    "actions-v1",
+    "android-native-fcm",
+  ]);
+  assert.deepEqual(await register({}), []);
+  assert.deepEqual(await register({ capabilities: [] }), []);
 });
 
 test("users remove only their own devices", async (t) => {

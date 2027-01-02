@@ -22,9 +22,19 @@ export interface PhoneAlert {
   detail: string;
 }
 
+/** A snooze that has not run out yet. Without a scope it covers the whole alert. */
+export interface ActiveAlertSnooze {
+  alertId: string;
+  scope?: string;
+  snoozedUntil: string;
+}
+
 /** One person's choices. */
 export interface AlertSettings {
-  alerts: (PhoneAlert & { enabled: boolean })[];
+  /** `snoozedUntil` is set while the whole alert is snoozed. */
+  alerts: (PhoneAlert & { enabled: boolean; snoozedUntil?: string })[];
+  /** Includes the snoozes of single cameras. Left out when there are none. */
+  snoozes?: ActiveAlertSnooze[];
 }
 
 export type Tone = "ok" | "warn" | "err" | "muted";

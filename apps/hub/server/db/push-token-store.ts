@@ -6,12 +6,23 @@ import { devicePushTokens, sessions, users } from "./schema.js";
 
 export type PushPlatform = "ios" | "android";
 
+/** What an app build can do with a push. A build that says nothing gets the plain kind. */
+export const PUSH_CAPABILITIES = ["android-native-fcm", "actions-v1"] as const;
+export type PushCapability = (typeof PUSH_CAPABILITIES)[number];
+
+/** Sorted and without repeats. Drops names this hub does not know, as after a rollback. */
+function normalizeCapabilities(values: readonly string[] = []): PushCapability[] {
+  return PUSH_CAPABILITIES.filter((capability) => values.includes(capability)).sort();
+}
+
 export interface UpsertPushTokenInput {
   token: string;
   userId: string;
   sessionId: string;
   platform: PushPlatform;
   deviceName?: string;
+  /** Replaces what the device said before, so leaving it out clears them. */
+  capabilities?: readonly PushCapability[];
 }
 
 export interface UpsertPushTokenResult {
@@ -32,6 +43,7 @@ export interface PushRecipient {
   role: UserRole;
   groups?: string[];
   platform: PushPlatform;
+  capabilities: PushCapability[];
 }
 
 export interface PushTokenStore {
@@ -61,6 +73,7 @@ export class PostgresPushTokenStore implements PushTokenStore {
         platform: input.platform,
         deviceName: input.deviceName ?? null,
         snapshotTokenHash: hashSecretToken(snapshotToken),
+        pushCapabilities: normalizeCapabilities(input.capabilities),
         createdAt: nowDate,
         updatedAt: nowDate,
       })
@@ -72,6 +85,7 @@ export class PostgresPushTokenStore implements PushTokenStore {
           platform: sql`excluded.platform`,
           deviceName: sql`excluded.device_name`,
           snapshotTokenHash: sql`excluded.snapshot_token_hash`,
+          pushCapabilities: sql`excluded.push_capabilities`,
           updatedAt: nowDate,
         },
       });
@@ -143,6 +157,7 @@ export class PostgresPushTokenStore implements PushTokenStore {
         role: users.role,
         oidcGroups: users.oidcGroups,
         platform: devicePushTokens.platform,
+        pushCapabilities: devicePushTokens.pushCapabilities,
       })
       .from(devicePushTokens)
       .innerJoin(users, eq(users.id, devicePushTokens.userId))
@@ -150,12 +165,13 @@ export class PostgresPushTokenStore implements PushTokenStore {
       .where(and(isNull(users.disabledAt), gt(sessions.expiresAt, new Date(this.now()))))
       .orderBy(asc(devicePushTokens.createdAt));
 
-    return rows.map(({ token, userId, role, oidcGroups, platform }) => ({
+    return rows.map(({ token, userId, role, oidcGroups, platform, pushCapabilities }) => ({
       token,
       userId,
       role,
       groups: Array.isArray(oidcGroups) ? oidcGroups : [],
       platform,
+      capabilities: normalizeCapabilities(pushCapabilities),
     }));
   }
 }

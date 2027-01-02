@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { Hono, type MiddlewareHandler } from "hono";
+import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { secureHeaders } from "hono/secure-headers";
 import { streamSSE } from "hono/streaming";
@@ -10,6 +10,7 @@ import { z } from "zod";
 import type { ActivityLog } from "./activity.js";
 import { createAdminRoutes } from "./admin-routes.js";
 import { AlertDismissals } from "./alert-dismissals.js";
+import { AlertSnoozes } from "./alert-snoozes.js";
 import {
   applyRefreshedCookie,
   checkCookieCsrf,
@@ -60,6 +61,15 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const PROBE_PATHS = new Set(["/healthz", "/readyz"]);
 const INLINE_SCRIPT_RE = /<script(?![^>]*\bsrc\s*=)[^>]*>([\s\S]*?)<\/script>/gi;
 
+/**
+ * All that a notification's buttons may post with the device's credential. It is read from a locked
+ * phone, so think twice before adding to this: nothing here may open, unlock or configure anything.
+ */
+const PUSH_CREDENTIAL_ACTION_PATHS = new Set(["/api/alerts/snooze", "/api/alerts/dismiss"]);
+
+const isPushCredentialAction = ({ method, path: requestPath }: { method: string; path: string }) =>
+  method === "POST" && PUSH_CREDENTIAL_ACTION_PATHS.has(requestPath);
+
 export function collectInlineScriptHashes(html: string): string[] {
   const hashes: string[] = [];
   for (const match of html.matchAll(INLINE_SCRIPT_RE)) {
@@ -98,6 +108,7 @@ interface AppOptions {
   now?(): number;
   phoneAlerts?: PhoneAlerts;
   dismissals?: AlertDismissals;
+  alertSnoozes?: AlertSnoozes;
   isMqttConnected(): boolean | null;
   isShuttingDown?(): boolean;
   checkReady?(): Promise<boolean>;
@@ -282,6 +293,7 @@ export function createApp({
   now,
   phoneAlerts = new PhoneAlerts(),
   dismissals = new AlertDismissals(),
+  alertSnoozes = new AlertSnoozes(),
   isMqttConnected,
   isShuttingDown,
   checkReady,
@@ -409,9 +421,24 @@ export function createApp({
     }),
   );
 
+  /** Lets a device act on its own notification without a session, and do nothing else. */
+  const signInNotificationAction = async (c: Context<AppEnv>): Promise<boolean> => {
+    if (!isPushCredentialAction(c.req)) return false;
+    const bearer = parseBearerToken(c.req.header("authorization"));
+    const device = bearer ? await pushTokens?.validateSnapshotToken(bearer) : null;
+    if (!device) return false;
+    const { userId, role, groups } = device;
+    c.set("user", { id: userId, name: "", role, groups });
+    // No scopes, so that every scope check fails. The two routes look at the user's own instead.
+    c.set("scopes", []);
+    c.set("authMethod", "push-credential");
+    return true;
+  };
+
   const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
     const auth = await authenticate(c.req.raw.headers);
     if (!auth.ok) {
+      if (await signInNotificationAction(c)) return next();
       c.set("rejectReason", "unauthenticated");
       return c.json({ error: "unauthorized" }, 401);
     }
@@ -463,6 +490,7 @@ export function createApp({
     });
 
   app.use("/api/*", async (c, next) => {
+    if (c.get("authMethod") === "push-credential" && isPushCredentialAction(c.req)) return next();
     const { method } = c.req;
     const required: AuthScope =
       SAFE_METHODS.has(method) || isPostTo("readOnlyPosts", c.req) ? "read" : "control";
@@ -492,6 +520,7 @@ export function createApp({
       pluginSettings: settingsMgr,
       phoneAlerts,
       dismissals,
+      alertSnoozes,
       events,
       systemAlerts,
     }),

@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import type { PushTokenStore } from "../db/push-token-store.js";
+import { PUSH_CAPABILITIES, type PushTokenStore } from "../db/push-token-store.js";
 import { EXPO_PUSH_TOKEN } from "../expo-push.js";
 import { readBody, readQuery } from "../http.js";
 import { type AppEnv, getRequiredUser } from "./context.js";
@@ -11,6 +11,7 @@ const pushTokenSchema = z.object({
   token: z.string().max(256).regex(EXPO_PUSH_TOKEN, "not an Expo push token"),
   platform: z.enum(["ios", "android"]),
   deviceName: z.string().trim().min(1).max(120).optional(),
+  capabilities: z.array(z.enum(PUSH_CAPABILITIES)).max(16).optional(),
 });
 
 const deletePushTokenSchema = z.object({ token: z.string().min(1).max(256) });
