@@ -14,6 +14,11 @@ import {
   resolveNotificationAction,
 } from "../lib/push";
 import {
+  addAndroidNotificationActionListener,
+  consumePendingAndroidAction,
+  isAndroidNativeFcmAvailable,
+} from "../modules/hub-notifications";
+import {
   clearPushPreviewCredential,
   getConnection,
   loadSession,
@@ -113,6 +118,19 @@ function handleResponse(response: NotificationsModule.NotificationResponse): voi
 // On load, as the touch that started the app arrives before anything has mounted.
 if (isSupported) loadNotifications().addNotificationResponseReceivedListener(handleResponse);
 
+// Notifications that the app drew itself report their touches here instead. Listening first, and
+// then asking for the touch that came earlier, hears each of them once.
+if (isAndroidNativeFcmAvailable()) {
+  addAndroidNotificationActionListener(({ actionIdentifier, data }) =>
+    handleNotificationAction(actionIdentifier, data),
+  );
+  consumePendingAndroidAction()
+    .then((action) => {
+      if (action) handleNotificationAction(action.actionIdentifier, action.data);
+    })
+    .catch((err: unknown) => console.warn("could not read the opened notification", err));
+}
+
 /** The buttons under a notification, by the `categoryId` of the push. */
 async function registerCategories(): Promise<void> {
   const Notifications = loadNotifications();
@@ -175,14 +193,20 @@ async function register(isCurrent: () => boolean): Promise<void> {
   if (!isCurrent()) return;
   registeredToken = token;
   const session = getConnection().token;
+  // Tells the hub to send Android nothing but data, for the app to draw.
+  const drawsItsOwn = isAndroidNativeFcmAvailable();
   const { snapshotToken } = await devicesApi.registerPushToken(
     token,
     platform,
     Constants.deviceName?.trim().slice(0, 120),
-    platform === "ios" ? ["actions-v1"] : undefined,
+    platform === "ios"
+      ? ["actions-v1"]
+      : drawsItsOwn
+        ? ["android-native-fcm", "actions-v1"]
+        : undefined,
   );
   // The answer to a session that has since ended or moved to another hub is not kept.
-  if (platform === "ios" && snapshotToken && getConnection().token === session) {
+  if (snapshotToken && getConnection().token === session) {
     await savePushPreviewCredential(snapshotToken);
   }
 }
@@ -213,7 +237,9 @@ export function usePushNotifications(): void {
       }),
     });
 
-    registering = registerCategories()
+    // Where the app draws the notifications, it draws their buttons too.
+    const categories = isAndroidNativeFcmAvailable() ? Promise.resolve() : registerCategories();
+    registering = categories
       .catch((err: unknown) => console.warn("could not set up the notification buttons", err))
       .then(() => register(() => current))
       .catch((err: unknown) => {

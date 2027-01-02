@@ -9,6 +9,11 @@ import {
   PUSH_PREVIEW_KEYCHAIN_SERVICE,
   serializePushPreviewCredential,
 } from "../lib/push";
+import {
+  clearAndroidNotificationConfig,
+  isAndroidNativeFcmAvailable,
+  setAndroidNotificationConfig,
+} from "../modules/hub-notifications";
 
 const HUB_URL_KEY = "hub-url";
 const TOKEN_KEY = "hub-session";
@@ -72,6 +77,16 @@ function sharedKeychain(): SecureStore.SecureStoreOptions | null {
 }
 
 export async function savePushPreviewCredential(snapshotToken: string): Promise<void> {
+  if (isAndroidNativeFcmAvailable()) {
+    const address = normalizeHubUrl(hubUrl);
+    if (!address || !snapshotToken) return;
+    try {
+      await setAndroidNotificationConfig(address, snapshotToken);
+    } catch (err) {
+      console.warn("could not save the notification picture credential", err);
+    }
+    return;
+  }
   if (Platform.OS !== "ios") return;
   const keychain = sharedKeychain();
   if (!keychain) {
@@ -92,6 +107,14 @@ export async function savePushPreviewCredential(snapshotToken: string): Promise<
 }
 
 export async function clearPushPreviewCredential(): Promise<void> {
+  if (isAndroidNativeFcmAvailable()) {
+    try {
+      await clearAndroidNotificationConfig();
+    } catch (err) {
+      console.warn("could not remove the notification picture credential", err);
+    }
+    return;
+  }
   if (Platform.OS !== "ios") return;
   const keychain = sharedKeychain();
   if (!keychain) return;

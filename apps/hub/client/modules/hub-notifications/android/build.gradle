@@ -1,0 +1,34 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'me.nverk'
+version = '1.0.0'
+
+android {
+  namespace "me.nverk.hubnotifications"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+  buildFeatures {
+    buildConfig true
+  }
+}
+
+// `expo-notifications` is linked as the prebuilt library it ships, and is a Gradle project only
+// when Expo is told to build it from source.
+def expoNotifications = findProject(':expo-notifications') ?: {
+  def publication = gradle.expoGradle.config.allProjects
+    .find { it.name == 'expo-notifications' }
+    .publication
+  "${publication.groupId}:${publication.artifactId}:${publication.version}"
+}()
+
+dependencies {
+  implementation expoNotifications
+  implementation 'androidx.core:core-ktx:1.17.0'
+  // `expo-notifications` keeps this to itself, so it does not come with the line above.
+  implementation 'com.google.firebase:firebase-messaging:25.0.1'
+}
