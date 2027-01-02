@@ -9,6 +9,7 @@ import { PostgresPushTokenStore } from "./db/push-token-store.js";
 import { users } from "./db/schema.js";
 import { openTestDb } from "./db/test-db.js";
 import { EventBus } from "./events.js";
+import { ExpoPushSink, type PushContent } from "./expo-push.js";
 import { Notifier } from "./notifier.js";
 import { PermissionManager } from "./permissions.js";
 import type { PluginParts } from "./plugin.js";
@@ -161,6 +162,40 @@ test("derives the key for signed links from the OIDC client secret", async (t) =
   const { userId } = await signIn("alice");
   await assertImage(await byLink(sign(userId, {}, derivePushPreviewKey("hub-secret"))));
   assert.equal((await byLink(sign(userId))).status, 401);
+});
+
+test("serves the link that an Android push carries", async (t) => {
+  const { app, clock, refs, signIn } = await setup(t, { defaultKey: true });
+  const { userId } = await signIn("alice");
+  let image = "";
+  const sink = new ExpoPushSink(
+    {
+      listActiveRecipients: async () => [
+        { token: "t", userId, role: "member", groups: [], platform: "android" },
+      ],
+      deleteTokens: async () => 0,
+    } as unknown as PostgresPushTokenStore,
+    {
+      publicUrl: "https://hub.example.com",
+      pushPreviewKey: derivePushPreviewKey("hub-secret"),
+      now: () => clock.ms,
+      fetchImpl: async (_input, init) => {
+        image = JSON.parse(String(init?.body))[0].richContent.image;
+        return Response.json({ data: [{ status: "ok" }] });
+      },
+    },
+  );
+  const request: PushContent = {
+    title: "Person",
+    body: "Porch",
+    data: { url: "/frigate", plugin: "frigate" },
+    preview: { eventId: "1.5-abc", camera: "porch" },
+  };
+  await sink.send(request, () => true);
+
+  const { pathname, search } = new URL(image);
+  await assertImage(await app.request(`${pathname}${search}`));
+  assert.deepEqual(refs, [{ eventId: "1.5-abc", camera: "porch", label: undefined }]);
 });
 
 test("refuses signed links when there is no key", async (t) => {

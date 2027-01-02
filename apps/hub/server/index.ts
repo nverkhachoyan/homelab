@@ -27,6 +27,7 @@ import { PluginHost } from "./plugin-host.js";
 import { PluginSettingsManager } from "./plugin-settings.js";
 import { syncPocketId } from "./pocket-id.js";
 import { AlertWatcher } from "./push.js";
+import { derivePushPreviewKey } from "./push-preview-token.js";
 import { collectHubAlerts } from "./routes/status.js";
 import { createShutdownHandler } from "./shutdown.js";
 import type { Store } from "./store.js";
@@ -158,9 +159,13 @@ async function main() {
 
   const pushTokens = new PostgresPushTokenStore(db);
   const pushTicketStore = new PostgresPushTicketStore(db);
+  // One key both signs the preview links in pushes and verifies them.
+  const pushPreviewKey = config.oidc ? derivePushPreviewKey(config.oidc.clientSecret) : undefined;
   const expoPushSink = new ExpoPushSink(pushTokens, {
     accessToken: process.env.EXPO_ACCESS_TOKEN,
     tickets: pushTicketStore,
+    publicUrl: config.oidc?.publicUrl,
+    pushPreviewKey,
   });
   const mobilePush = new MobilePush({
     sink: expoPushSink,
@@ -201,6 +206,7 @@ async function main() {
     pluginSettings,
     syncPocketIdGroups,
     pushTokens,
+    pushPreviewKey,
     phoneAlerts,
     dismissals,
     isMqttConnected: () => mqtt?.connected ?? null,
