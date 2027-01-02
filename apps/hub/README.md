@@ -160,27 +160,32 @@ that push off your phones. The dashboard and Alexa announcements are not affecte
 - `GET /api/alert-settings` has `snoozedUntil` on an alert that is snoozed as a whole, and lists every
   running snooze in `snoozes`.
 
-On iPhone, a long press on a notification offers **Watch Live** or **View Event**, **Snooze 15m**,
-**Dismiss** for problems, and **Unlock Gate** on a ring for those who may control the gate. Unlock Gate
-asks for Face ID or the passcode, opens the app, and unlocks only after you confirm there. Snooze and
-Dismiss leave the app closed: `client/modules/hub-notifications` sends them from Swift with the
-notification credential, as iOS may suspend the app before JavaScript gets a request out.
+On iPhone, a long press on a notification, or opening one on Android, offers **Watch Live** or
+**View Event**, **Snooze 15m**, **Dismiss** for problems, and **Unlock Gate** on a ring for those who
+may control the gate. Unlock Gate asks for the phone to be unlocked, opens the app, and unlocks only
+after you confirm there. Snooze and Dismiss leave the app closed: `client/modules/hub-notifications`
+sends them from native code with the notification credential, as JavaScript may not be running, or
+iOS may suspend the app before it gets a request out.
 
 They are sent through Expo's push service. Set `EXPO_ACCESS_TOKEN` if the Expo project requires
 one. Signing out, revoking a session or disabling a user stops them for that device.
 
-Preview images use a hybrid Phase 1 privacy model:
+Preview images keep picture links away from the push services:
 
 - **iOS:** Expo and APNs see only notification text, camera names and event IDs — never an image
   URL or token. Push payloads set `mutableContent: true`, and the on-device Notification Service
   Extension (`me.nverk.hub.notifications`) reads the snapshot-only per-device credential from the
   shared Keychain Access Group (`AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`) and fetches the JPEG
   directly from the hub (`GET /api/push-preview/<plugin>/snapshot`).
-- **Android (Phase 1):** Until Phase 2 moves Android to a native `FirebaseMessagingService`, the
-  hub attaches a 10-minute recipient-scoped HMAC-signed preview URL in `richContent.image` (served
-  with `Cache-Control: no-store` and paired with Expo push `ttl: 600`) so FCM renders
-  `BigPictureStyle` without native Android code. Both auth paths enforce live user status and
-  plugin read permissions, and preview tokens are kept out of request and error logs.
+- **Android:** a build that registers `android-native-fcm` gets nothing but data, with a relative
+  `previewPath`. The app's own `FirebaseMessagingService` (`client/modules/hub-notifications`) draws
+  the notification, also while the app is closed, and fetches the JPEG from the hub with the same
+  credential, which it keeps encrypted under an Android Keystore key.
+- **Older Android builds:** the hub attaches a 10-minute recipient-scoped HMAC-signed preview URL in
+  `richContent.image` (served with `Cache-Control: no-store` and paired with Expo push `ttl: 600`).
+
+Both ways of asking for a picture enforce live user status and plugin read permissions, and preview
+tokens are kept out of request and error logs.
 
 The hub persists accepted Expo push tickets in PostgreSQL, checks delivery receipts once they are
 due (15 minutes after sending, surviving restarts), deletes `DeviceNotRegistered` tokens, and logs
