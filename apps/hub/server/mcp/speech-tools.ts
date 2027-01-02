@@ -21,7 +21,7 @@ function createSpeechTool(mode: NotifyMode, notifier: Notifier): McpTool {
       urgent: z
         .boolean()
         .default(false)
-        .describe("Also push it to the user's phone. Use only when it can't wait."),
+        .describe("Mark the announcement as urgent in the notification log."),
     }),
     async run({ message, urgent }) {
       await notifier.send({ mode, message, urgent, source: "mcp" });

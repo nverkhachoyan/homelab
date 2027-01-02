@@ -172,7 +172,7 @@ no valid push key for that platform: check it with `eas credentials`.
 | `proxmox-ve` | A Proxmox VE cluster | Read-only `PVEAuditor` token |
 | `sunpower` | SunPower PVS6 solar monitor (plus optional Enphase IQ Gateway) | |
 | `unifi` | A UniFi router | Read-only |
-| `vangogh-diffuser` | A Vangogh Bluetooth scent diffuser | Needs the program in `bridge/` near the diffuser |
+| `vangogh-diffuser` | A Vangogh Bluetooth scent diffuser | Needs the program in `bridge/` near the diffuser. [Setup](plugins/vangogh-diffuser/README.md) |
 
 `sunpower`, `unifi`, `proxmox-backup`, `proxmox-ve`, and `frigate` with an `https` url use HTTPS with self-signed certificates.
 Save the certificates in one PEM file and set `HUB_DEVICE_CERTS_FILE` to its path.

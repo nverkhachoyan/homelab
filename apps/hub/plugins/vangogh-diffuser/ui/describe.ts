@@ -62,7 +62,7 @@ export function describeAutomation(automation: DiffuserOverview["automation"]): 
 export function describeDeviceSettings(diffuser: DiffuserStatus): string {
   const parts: string[] = [];
   if (diffuser.deviceMode === "24h") {
-    parts.push(diffuser.grade ? `Grade ${diffuser.grade}` : "24-hour");
+    if (diffuser.grade) parts.push(`Grade ${diffuser.grade}`);
     parts.push("24-hour");
   } else if (diffuser.deviceMode === "schedule") {
     const active = diffuser.schedules.filter((slot) => slot.enabled).length;

@@ -67,8 +67,17 @@ function setup(options: MatterClientOptions = {}) {
   return { client, sockets, updates, connect };
 }
 
-test("subscribes on connecting and passes on the current state of the nodes", () => {
+async function waitFor(predicate: () => boolean, timeoutMs = 500): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() >= deadline) return;
+    await delay(5);
+  }
+}
+
+test("subscribes on connecting and passes on the current state of the nodes", (t) => {
   const { client, updates, connect } = setup();
+  t.after(() => client.close());
   client.start();
   assert.equal(client.isListening(), false);
   const node = { node_id: 1, available: true, attributes: { "1/6/0": true } };
@@ -79,8 +88,9 @@ test("subscribes on connecting and passes on the current state of the nodes", ()
   client.close();
 });
 
-test("passes on pushed events and ignores the server info", () => {
+test("passes on pushed events and ignores the server info", (t) => {
   const { client, updates, connect } = setup();
+  t.after(() => client.close());
   client.start();
   const socket = connect();
   socket.receive({ schema_version: 11 });
@@ -93,8 +103,9 @@ test("passes on pushed events and ignores the server info", () => {
   client.close();
 });
 
-test("shares one connection and matches answers to requests", async () => {
+test("shares one connection and matches answers to requests", async (t) => {
   const { client, sockets, connect } = setup();
+  t.after(() => client.close());
   const first = client.read(1, ["1/6/0"]);
   const second = client.invoke({ nodeId: 2, endpoint: 1, cluster: 6, name: "On" });
   const socket = connect();
@@ -108,8 +119,9 @@ test("shares one connection and matches answers to requests", async () => {
   client.close();
 });
 
-test("fails only the request the server rejected", async () => {
+test("fails only the request the server rejected", async (t) => {
   const { client, connect } = setup();
+  t.after(() => client.close());
   client.start();
   const socket = connect();
   const bad = client.read(1, ["1/6/0"]);
@@ -121,31 +133,32 @@ test("fails only the request the server rejected", async () => {
   client.close();
 });
 
-test("reconnects and subscribes again after losing the connection", async () => {
+test("reconnects and subscribes again after losing the connection", async (t) => {
   const { client, sockets, connect } = setup();
+  t.after(() => client.close());
   client.start();
   const socket = connect();
   const read = client.read(1, ["1/6/0"]);
   socket.emit("close");
   await assert.rejects(read, /closed the connection/);
   assert.equal(client.isListening(), false);
-  await delay(20);
+  await waitFor(() => sockets.length >= 2);
   assert.equal(sockets.length, 2);
   assert.equal(connect().sent[0].command, "start_listening");
   assert.equal(client.isListening(), true);
-  client.close();
 });
 
-test("gives up on a connection that does not answer", async () => {
+test("gives up on a connection that does not answer", async (t) => {
   const { client, sockets } = setup({ requestTimeoutMs: 5, reconnectMinMs: 1 });
+  t.after(() => client.close());
   client.start();
-  await delay(30);
+  await waitFor(() => sockets.length > 1 && sockets[0].closed);
   assert.ok(sockets.length > 1 && sockets[0].closed);
-  client.close();
 });
 
-test("stays closed", async () => {
+test("stays closed", async (t) => {
   const { client, sockets, connect } = setup();
+  t.after(() => client.close());
   client.start();
   const socket = connect();
   const read = client.read(1, ["1/6/0"]);
@@ -158,8 +171,9 @@ test("stays closed", async () => {
   assert.equal(sockets.length, 1);
 });
 
-test("cancels a pending reconnect on closing", async () => {
+test("cancels a pending reconnect on closing", async (t) => {
   const { client, sockets } = setup();
+  t.after(() => client.close());
   client.start();
   sockets[0].emit("error");
   client.close();
@@ -167,52 +181,53 @@ test("cancels a pending reconnect on closing", async () => {
   assert.equal(sockets.length, 1);
 });
 
-test("drops a silently dead connection when the heartbeat goes unanswered", async () => {
+test("drops a silently dead connection when the heartbeat goes unanswered", async (t) => {
   const { client, sockets, connect } = setup({
     heartbeatIntervalMs: 10,
     heartbeatTimeoutMs: 10,
     reconnectMinMs: 5,
   });
+  t.after(() => client.close());
   client.start();
   assert.equal(client.isConnecting(), true);
   const first = connect();
   assert.deepEqual([client.isConnecting(), client.isListening()], [false, true]);
 
-  await delay(40);
+  await waitFor(() => first.closed && sockets.length > 1);
   assert.ok(first.sent.some(({ command }) => command === "server_info"));
   assert.equal(first.closed, true);
   assert.ok(sockets.length > 1);
-  client.close();
 });
 
-test("keeps the connection alive when heartbeats are answered", async () => {
+test("keeps the connection alive when heartbeats are answered", async (t) => {
   const { client, sockets, connect } = setup({
     heartbeatIntervalMs: 10,
-    heartbeatTimeoutMs: 25,
+    heartbeatTimeoutMs: 50,
   });
+  t.after(() => client.close());
   client.start();
   const socket = connect();
-  await delay(15);
+  await waitFor(() => socket.sent.some(({ command }) => command === "server_info"));
   const ping = socket.sent.findIndex(({ command }) => command === "server_info");
   assert.ok(ping > 0);
   socket.answer(ping, { schema_version: 11 });
-  await delay(15);
+  await delay(25);
   assert.deepEqual([socket.closed, sockets.length, client.isListening()], [false, 1, true]);
-  client.close();
 });
 
-test("remembers since when the server has been lost", async () => {
+test("remembers since when the server has been lost", async (t) => {
   let time = 100;
   const { client, sockets, connect } = setup({ now: () => time });
+  t.after(() => client.close());
   client.start();
   connect();
   assert.equal(client.getDisconnectedSince(), null);
   sockets[0].emit("close");
   time = 200;
-  await delay(20);
+  await waitFor(() => sockets.length >= 2);
   sockets[1].emit("error");
   assert.equal(client.getDisconnectedSince(), 100);
-  await delay(30);
+  await waitFor(() => sockets.length >= 3);
   connect();
   assert.equal(client.getDisconnectedSince(), null);
   sockets[sockets.length - 1].emit("close");
