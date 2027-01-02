@@ -13,6 +13,7 @@ import type {
   NotifyResponse,
   PluginAccessLevel,
   PluginSettings,
+  PushCapability,
   UserPermissionOverrides,
 } from "../server/types.js";
 import { getConnection } from "./auth/session";
@@ -112,12 +113,28 @@ export const alertsApi = {
     request<AlertSettings>("PATCH", "/api/alert-settings", { body: choices }),
   dismiss: (id: string) =>
     request<{ ok: boolean }>("POST", "/api/alerts/dismiss", { body: { id } }),
+  /** Keeps the pushes of one alert, or of one scope of it such as a camera, away for a while. */
+  snooze: (alertId: string, options: { durationMinutes?: number; scope?: string } = {}) =>
+    request<{ ok: boolean; alertId: string; scope: string; snoozedUntil: string }>(
+      "POST",
+      "/api/alerts/snooze",
+      { body: { alertId, ...options } },
+    ),
+  unsnooze: (alertId: string, scope?: string) =>
+    request<{ ok: boolean }>("DELETE", "/api/alerts/snooze", {
+      body: { alertId, ...(scope ? { scope } : {}) },
+    }),
 };
 
 export const devicesApi = {
-  registerPushToken: (token: string, platform: "ios" | "android", deviceName?: string) =>
+  registerPushToken: (
+    token: string,
+    platform: "ios" | "android",
+    deviceName?: string,
+    capabilities?: PushCapability[],
+  ) =>
     request<{ ok: boolean; snapshotToken?: string }>("POST", "/api/devices/push-token", {
-      body: { token, platform, deviceName: deviceName || undefined },
+      body: { token, platform, deviceName: deviceName || undefined, capabilities },
       timeoutMs: PUSH_TOKEN_TIMEOUT_MS,
     }),
   unregisterPushToken: (token: string) =>

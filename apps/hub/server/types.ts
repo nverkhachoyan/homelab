@@ -192,6 +192,9 @@ export interface NotifyResponse {
   status: "sent" | "skipped";
 }
 
+/** What an installed app can do with a push, as it tells the hub when it registers. */
+export type PushCapability = "android-native-fcm" | "actions-v1";
+
 /** What a push's preview image shows, for the plugin to look up again when it is fetched. */
 export interface PushPreviewRef {
   eventId?: string;

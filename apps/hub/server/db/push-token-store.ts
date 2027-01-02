@@ -1,5 +1,5 @@
 import { and, asc, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
-import type { UserRole } from "../types.js";
+import type { PushCapability, UserRole } from "../types.js";
 import { generateSecretToken, hashSecretToken } from "./auth-store.js";
 import type { HubDb } from "./client.js";
 import { devicePushTokens, sessions, users } from "./schema.js";
@@ -7,8 +7,11 @@ import { devicePushTokens, sessions, users } from "./schema.js";
 export type PushPlatform = "ios" | "android";
 
 /** What an app build can do with a push. A build that says nothing gets the plain kind. */
-export const PUSH_CAPABILITIES = ["android-native-fcm", "actions-v1"] as const;
-export type PushCapability = (typeof PUSH_CAPABILITIES)[number];
+export const PUSH_CAPABILITIES = [
+  "android-native-fcm",
+  "actions-v1",
+] as const satisfies readonly PushCapability[];
+export type { PushCapability };
 
 /** Sorted and without repeats. Drops names this hub does not know, as after a rollback. */
 function normalizeCapabilities(values: readonly string[] = []): PushCapability[] {

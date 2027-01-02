@@ -160,6 +160,12 @@ that push off your phones. The dashboard and Alexa announcements are not affecte
 - `GET /api/alert-settings` has `snoozedUntil` on an alert that is snoozed as a whole, and lists every
   running snooze in `snoozes`.
 
+On iPhone, a long press on a notification offers **Watch Live** or **View Event**, **Snooze 15m**,
+**Dismiss** for problems, and **Unlock Gate** on a ring for those who may control the gate. Unlock Gate
+asks for Face ID or the passcode, opens the app, and unlocks only after you confirm there. Snooze and
+Dismiss leave the app closed: `client/modules/hub-notifications` sends them from Swift with the
+notification credential, as iOS may suspend the app before JavaScript gets a request out.
+
 They are sent through Expo's push service. Set `EXPO_ACCESS_TOKEN` if the Expo project requires
 one. Signing out, revoking a session or disabling a user stops them for that device.
 

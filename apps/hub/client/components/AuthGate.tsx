@@ -5,6 +5,7 @@ import { usePushNotifications } from "../auth/push";
 import { HubStatusProvider } from "../hooks/useHubStatus";
 import { RefreshProvider } from "../hooks/usePolling";
 import { useTheme } from "../theme";
+import { GateUnlockModal } from "./GateUnlockModal";
 import { LoginScreen } from "./LoginScreen";
 
 function PushNotifications() {
@@ -34,7 +35,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
   return (
     <RefreshProvider>
       <PushNotifications />
-      <HubStatusProvider>{children}</HubStatusProvider>
+      <HubStatusProvider>
+        {children}
+        <GateUnlockModal />
+      </HubStatusProvider>
     </RefreshProvider>
   );
 }
