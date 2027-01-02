@@ -93,8 +93,8 @@ restarts the hub on changes (with auth disabled and a dev-safe MQTT `clientId`, 
 
 ## Mobile app
 
-The app in `client/` is built with [EAS](https://docs.expo.dev/build/introduction/). Run these in
-`client/`:
+The app in `client/` is built with [EAS](https://docs.expo.dev/build/introduction/) or locally with
+Xcode. Run these in `client/`:
 
 ```sh
 pnpm dlx eas-cli login
@@ -104,6 +104,23 @@ pnpm dlx eas-cli build --profile production --platform ios --auto-submit   # Tes
 ```
 
 `production` raises the build number by itself.
+
+iOS builds include a Notification Service Extension (`HubNotificationService`, bundle ID
+`me.nverk.hub.notifications`) configured via `@bacons/apple-targets` so preview pictures can be
+fetched on-device. Both the main app (`me.nverk.hub`) and the extension share the Keychain Access
+Group `<APPLE_TEAM_ID>.me.nverk.hub.push-preview`, while `$(AppIdentifierPrefix)me.nverk.hub` stays
+first on the main app so `hub-session` remains isolated from the extension. Never commit a Team ID
+to git:
+
+- **Local Xcode:** export `APPLE_TEAM_ID=<your-team-id>` before running
+  `pnpm --filter hub-client exec expo prebuild --platform ios --clean`, Metro, and device builds
+  (`xcodebuild ... -allowProvisioningUpdates` or `pnpm --filter hub-client ios --device`) so Xcode
+  signs both `me.nverk.hub` and `me.nverk.hub.notifications` and embeds `pushPreviewKeychainGroup`.
+  Without `APPLE_TEAM_ID`, notification pictures are silently disabled.
+- **EAS Build:** set `APPLE_TEAM_ID` as an EAS environment variable for `development`, `preview`,
+  and `production` builds. `app.config.ts` declares the extension under
+  `extra.eas.build.experimental.ios.appExtensions`; run `eas credentials -p ios` to register or sync
+  the `me.nverk.hub.notifications` App ID and provisioning profile.
 
 Android can receive notifications only with two files from the Firebase project, both kept out of git:
 
@@ -132,9 +149,21 @@ Everyone gets all of these until they turn some off under Phone alerts in the ac
 `GET` and `PATCH /api/alert-settings`. The gate lock sends nothing: what happens to it is only in the activity list.
 For silence at night, use the phone's own Focus or Do Not Disturb.
 
-They are sent through Expo's push service. Expo sees their text, camera names and
-event ids, but no images. Set `EXPO_ACCESS_TOKEN` if the Expo project requires one. Signing out,
-revoking a session or disabling a user stops them for that device.
+They are sent through Expo's push service. Set `EXPO_ACCESS_TOKEN` if the Expo project requires
+one. Signing out, revoking a session or disabling a user stops them for that device.
+
+Preview images use a hybrid Phase 1 privacy model:
+
+- **iOS:** Expo and APNs see only notification text, camera names and event IDs — never an image
+  URL or token. Push payloads set `mutableContent: true`, and the on-device Notification Service
+  Extension (`me.nverk.hub.notifications`) reads the snapshot-only per-device credential from the
+  shared Keychain Access Group (`AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`) and fetches the JPEG
+  directly from the hub (`GET /api/push-preview/<plugin>/snapshot`).
+- **Android (Phase 1):** Until Phase 2 moves Android to a native `FirebaseMessagingService`, the
+  hub attaches a 10-minute recipient-scoped HMAC-signed preview URL in `richContent.image` (served
+  with `Cache-Control: no-store` and paired with Expo push `ttl: 600`) so FCM renders
+  `BigPictureStyle` without native Android code. Both auth paths enforce live user status and
+  plugin read permissions, and preview tokens are kept out of request and error logs.
 
 The hub persists accepted Expo push tickets in PostgreSQL, checks delivery receipts once they are
 due (15 minutes after sending, surviving restarts), deletes `DeviceNotRegistered` tokens, and logs
