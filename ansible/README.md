@@ -31,9 +31,8 @@ Playbooks that need credentials read them from `ansible/.env` (see
 Pins the MAC addresses of the other nodes and the router on each node. Without
 it, any device on the LAN that announces a node's IP takes over that node's
 traffic for about 9 seconds, long enough for the node to drop out of the
-cluster. An unidentified Tuya device (`d8:c8:0c:15:6b:71`) did this to zeus
-several times a day: whenever it joins the Wi-Fi it claims 192.168.1.80, zeus's
-IP until 2026-12-24.
+cluster. An unidentified Tuya device did this to zeus several times a day:
+whenever it joins the Wi-Fi it claims 192.168.1.80, zeus's IP until 2026-12-24.
 
 - Persistent: `/etc/network/if-up.d/pinned-neighbors` runs whenever `vmbr0`
   comes up.
@@ -311,7 +310,7 @@ family members' own Tailscale accounts, so `tailscale-ports.nft` allows only
 ports 8971 and 8555 on that interface; SSH works from the LAN only. Signing in
 is manual after a rebuild: run
 `sudo tailscale up --accept-dns=false --hostname=frigate` on the VM, disable key
-expiry in the admin console, and update `frigate_tailscale_ip` if it changed.
+expiry in the admin console, and update `FRIGATE_TAILSCALE_IP` in `ansible/.env` if it changed.
 
 The web UI's self-signed certificate lives in `/opt/frigate/certs`. Phone apps
 remember it, so replacing it means reconnecting every phone.
@@ -324,12 +323,12 @@ an existing install.
 
 Runs the attic diffuser's Bluetooth to MQTT bridge (`apps/hub/plugins/vangogh-diffuser/bridge`)
 as a systemd service. It has its own playbook, so `site.yml` doesn't start it.
-Needs `pnpm` locally and `MQTT_BLE_BRIDGE_PASSWORD` from `ansible/.env`.
+Needs `pnpm` locally plus `DIFFUSER_MAC` and `MQTT_BLE_BRIDGE_PASSWORD` from `ansible/.env`.
 
 Check that the node can hear the diffuser before moving the bridge there:
 
 ```sh
-ssh root@192.168.1.13 'bluetoothctl --timeout 20 scan le | grep E0:24:01:B3:70:12'
+ssh root@192.168.1.13 "bluetoothctl --timeout 20 scan le | grep -i '${DIFFUSER_MAC}'"
 ```
 
 Then stop the current bridge and deploy:

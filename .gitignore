@@ -4,8 +4,6 @@
 .env.*
 !.envrc
 !.env.example
-**/secrets_cmd.sh
-test_dns_per_node.sh
 **/charts/
 
 # OpenTofu / Terraform local state and secrets

@@ -21,9 +21,9 @@ locals {
         { bridge = "vmbr0", mac_address = "BC:24:11:BD:43:33", model = "virtio" },
       ]
       initialization = {
-        dns          = { domain = "alligator-rainbow.ts.net", servers = ["1.1.1.1", "1.0.0.1"] }
+        dns          = { domain = var.k3s_dns_domain, servers = ["1.1.1.1", "1.0.0.1"] }
         ipv4         = { address = "192.168.1.21/24", gateway = "192.168.1.1" }
-        user_account = { username = "nverk", keys = [var.default_ssh_public_key] }
+        user_account = { username = "nverk", keys = var.default_ssh_public_key != null ? [var.default_ssh_public_key] : [] }
       }
       operating_system = { type = "l26" }
 

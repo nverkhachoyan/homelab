@@ -31,7 +31,7 @@ locals {
       ]
       initialization = {
         ipv4         = { address = "dhcp" }
-        user_account = { username = "nverk", keys = [var.default_ssh_public_key] }
+        user_account = { username = "nverk", keys = var.default_ssh_public_key != null ? [var.default_ssh_public_key] : [] }
       }
       operating_system = { type = "l26" }
 

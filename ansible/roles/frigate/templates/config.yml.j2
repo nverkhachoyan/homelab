@@ -61,7 +61,9 @@ go2rtc:
   webrtc:
     candidates:
       - {{ ansible_host }}:8555
+{% if frigate_tailscale_ip %}
       - {{ frigate_tailscale_ip }}:8555
+{% endif %}
       - stun:8555
 
 cameras:
