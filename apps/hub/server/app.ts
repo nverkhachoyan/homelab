@@ -35,6 +35,7 @@ import { PermissionManager, type Principal } from "./permissions.js";
 import { PhoneAlerts } from "./phone-alerts.js";
 import type { PluginHost } from "./plugin-host.js";
 import { PluginSettingsManager } from "./plugin-settings.js";
+import { derivePushPreviewKey } from "./push-preview-token.js";
 import {
   createCallerRateLimiter,
   createCallerRateLimitMiddleware,
@@ -44,6 +45,7 @@ import { canViewNotifications, createActivityRoutes } from "./routes/activity.js
 import { createAlertsRoutes } from "./routes/alerts.js";
 import { type AppEnv, getPrincipal, requireScope } from "./routes/context.js";
 import { createDeviceRoutes } from "./routes/devices.js";
+import { createPushPreviewRoutes } from "./routes/push-preview.js";
 import { createStatusRoutes, describePlugins } from "./routes/status.js";
 import type { HubAlert, NotifyMode } from "./types.js";
 
@@ -90,6 +92,10 @@ interface AppOptions {
   pluginSettings?: PluginSettingsManager;
   syncPocketIdGroups?: () => Promise<void>;
   pushTokens?: PushTokenStore;
+  /** Signs and verifies preview image links. Derived from the OIDC client secret by default. */
+  pushPreviewKey?: Buffer;
+  pushPreviewRateLimit?: RateLimitConfig;
+  now?(): number;
   phoneAlerts?: PhoneAlerts;
   dismissals?: AlertDismissals;
   isMqttConnected(): boolean | null;
@@ -271,6 +277,9 @@ export function createApp({
   pluginSettings,
   syncPocketIdGroups,
   pushTokens,
+  pushPreviewKey = config.oidc ? derivePushPreviewKey(config.oidc.clientSecret) : undefined,
+  pushPreviewRateLimit,
+  now,
   phoneAlerts = new PhoneAlerts(),
   dismissals = new AlertDismissals(),
   isMqttConnected,
@@ -381,6 +390,22 @@ export function createApp({
       rateLimit: authRateLimit,
       trustProxy: config.trustProxy,
       trustedProxyCidrs: config.trustedProxyCidrs,
+    }),
+  );
+
+  // Fetched by code that holds no session, so it has credentials of its own and stays before auth.
+  app.route(
+    "/api/push-preview",
+    createPushPreviewRoutes({
+      host,
+      perms,
+      authStore,
+      pushTokens,
+      pushPreviewKey,
+      rateLimit: pushPreviewRateLimit,
+      trustProxy: config.trustProxy,
+      trustedProxyCidrs: config.trustedProxyCidrs,
+      now,
     }),
   );
 

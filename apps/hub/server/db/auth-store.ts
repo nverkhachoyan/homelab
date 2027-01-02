@@ -93,6 +93,8 @@ export interface AuthStore {
   listUserSessions(userId: string, currentSessionId?: string): Promise<AuthSessionSummary[]>;
   listUsers(): Promise<AdminUserSummary[]>;
   userExists(userId: string): Promise<boolean>;
+  /** The user as they are now, or null if they are disabled or gone. */
+  getActiveUser(userId: string): Promise<AuthUser | null>;
   setUserDisabled(userId: string, disabled: boolean): Promise<boolean>;
   syncUserGroupsByOidcSub(
     memberships: ReadonlyMap<string, { groups?: string[]; role?: UserRole; disabled?: boolean }>,
@@ -334,6 +336,16 @@ export class PostgresAuthStore implements AuthStore {
       .where(eq(users.id, userId))
       .limit(1);
     return Boolean(row);
+  }
+
+  async getActiveUser(userId: string): Promise<AuthUser | null> {
+    if (!isUuid(userId)) return null;
+    const [row] = await this.db
+      .select()
+      .from(users)
+      .where(and(eq(users.id, userId), isNull(users.disabledAt)))
+      .limit(1);
+    return row ? toAuthUser(row) : null;
   }
 
   async syncUserGroupsByOidcSub(

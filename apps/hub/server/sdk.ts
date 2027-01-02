@@ -18,6 +18,8 @@ export type {
   MobilePushRequest,
   NotifyMode,
   NotifyRequest,
+  PushPreviewImage,
+  PushPreviewRef,
   StatusPill,
 } from "./types.js";
 export { WriteQueue } from "./write-queue.js";

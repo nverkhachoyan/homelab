@@ -14,8 +14,9 @@ import type { MqttClient, MqttMessage } from "./mqtt.js";
 import { Notifier } from "./notifier.js";
 import { PermissionManager } from "./permissions.js";
 import { type HostServices, PluginHost } from "./plugin-host.js";
+import { derivePushPreviewKey, signPushPreviewToken } from "./push-preview-token.js";
 import { createMemoryStore } from "./store.js";
-import type { MobilePushRequest } from "./types.js";
+import type { MobilePushRequest, PushPreviewRef } from "./types.js";
 
 interface FrigateCameras {
   cameras: { online: boolean | null }[];
@@ -31,6 +32,7 @@ const BASE = "/api/plugins/frigate";
 const EVENT_ID = "1766800000.123456-abc123";
 const CLIP = Buffer.from("0123456789");
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0x00]);
+const PREVIEW_KEY = derivePushPreviewKey("preview-test-secret");
 
 const PROXY_PATHS = [
   "events",
@@ -121,6 +123,7 @@ async function startHub(
     events,
     authStore,
     permissions,
+    pushPreviewKey: PREVIEW_KEY,
     isMqttConnected: () => null,
     webDir: "/nonexistent",
   });
@@ -129,7 +132,7 @@ async function startHub(
       ...init,
       headers: { authorization: "Bearer secret", ...init.headers },
     });
-  return { app, authStore, permissions, request, receive: handlers };
+  return { app, host, authStore, permissions, request, receive: handlers };
 }
 
 test("the proxy routes need a session and access to the plugin", async (t) => {
@@ -910,30 +913,155 @@ test("rejects bad WebRTC offers before they reach Frigate", async (t) => {
   assert.equal(response.status, 503);
 });
 
-test("Frigate events reach the phones of users who may see the cameras", async () => {
+test("Frigate events reach the phones of users who may see the cameras", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const pushed: Array<[string, MobilePushRequest]> = [];
-  const { receive } = await startHub(
+  const { host, receive } = await startHub(
     { doorbell: { camera: "doorbell", label: "doorbell" }, url: "http://127.0.0.1:1" },
     async (pluginId, request) => void pushed.push([pluginId, request]),
   );
-  const after = { id: EVENT_ID, camera: "porch", label: "person" };
-  const payload = Buffer.from(JSON.stringify({ type: "new", after }));
-  receive[0]({ topic: "frigate/events", payload, retained: false });
-  assert.deepEqual(pushed, [
-    [
-      "frigate",
-      {
-        alert: "people",
-        title: "Person detected",
-        body: "Seen on porch",
-        data: {
-          url: "/cameras",
-          camera: "porch",
-          label: "person",
-          eventId: EVENT_ID,
-          snapshotUrl: `${BASE}/events/${EVENT_ID}/snapshot`,
-        },
-      },
-    ],
-  ]);
+  const send = (type: string, after: Record<string, unknown>) => {
+    const payload = Buffer.from(JSON.stringify({ type, after }));
+    receive[0]({ topic: "frigate/events", payload, retained: false });
+  };
+  const porch = { camera: "porch", label: "person" };
+  const expected = (eventId: string) => [
+    "frigate",
+    {
+      alert: "people",
+      title: "Person detected",
+      body: "Seen on porch",
+      data: { url: "/cameras", camera: "porch", label: "person", eventId },
+      preview: { eventId, camera: "porch", label: "person" },
+    },
+  ];
+
+  send("new", { ...porch, id: EVENT_ID, has_snapshot: true });
+  assert.deepEqual(pushed, [expected(EVENT_ID)]);
+
+  send("new", { ...porch, id: "later" });
+  assert.equal(pushed.length, 1);
+  send("update", { ...porch, id: "later", has_snapshot: true });
+  assert.deepEqual(pushed[1], expected("later"));
+
+  send("new", { ...porch, id: "never" });
+  await host.stop();
+  t.mock.timers.tick(60_000);
+  assert.equal(pushed.length, 2);
+});
+
+/** A hub, and a way to ask it for preview images the way a signed link in a push does. */
+async function startPreviews(settings: Record<string, unknown> = {}) {
+  const hub = await startHub(settings);
+  const user = await hub.authStore.upsertUserFromOidc({
+    sub: "previewer",
+    name: "Previewer",
+    role: "admin",
+  });
+  const preview = async (ref: PushPreviewRef) => {
+    const token = signPushPreviewToken({ plugin: "frigate", userId: user.id, ...ref }, PREVIEW_KEY);
+    const response = await hub.app.request(`/api/push-preview/frigate/snapshot?token=${token}`);
+    const image = response.status === 200 ? Buffer.from(await response.arrayBuffer()) : null;
+    return { status: response.status, image };
+  };
+  const snapshot = (camera: string, label: string, payload: Buffer) =>
+    hub.receive[1]({ topic: `frigate/${camera}/${label}/snapshot`, payload, retained: false });
+  return { preview, snapshot };
+}
+
+const REF = { eventId: EVENT_ID, camera: "porch", label: "person" };
+const LARGE = "height=720&quality=80";
+const SMALL = "height=480&quality=70";
+const EVENT_LARGE = `GET /api/events/${EVENT_ID}/snapshot.jpg?${LARGE}`;
+const EVENT_SMALL = `GET /api/events/${EVENT_ID}/snapshot.jpg?${SMALL}`;
+const LATEST_LARGE = `GET /api/porch/latest.jpg?${LARGE}`;
+const LATEST_SMALL = `GET /api/porch/latest.jpg?${SMALL}`;
+
+const jpegOf = (length: number, fill = 1) => {
+  const image = Buffer.alloc(length, fill);
+  JPEG.copy(image);
+  return image;
+};
+const OVERSIZED = jpegOf(1_000_001);
+
+test("previews show the event's own snapshot", async (t) => {
+  const largest = jpegOf(1_000_000);
+  const frigate = await startFrigate(t, (_req, res) => res.end(largest));
+  const { preview } = await startPreviews({ url: frigate.url });
+  const { status, image } = await preview(REF);
+  assert.equal(status, 200);
+  // Not deepEqual: Node takes minutes to describe how buffers this large differ.
+  assert.ok(image?.equals(largest));
+  assert.deepEqual(frigate.paths(), [EVENT_LARGE]);
+});
+
+test("previews ask for a smaller picture when one is too large", async (t) => {
+  /** Without a length up front, the size is only known once too much has arrived. */
+  let chunked = false;
+  const frigate = await startFrigate(t, (req, res) => {
+    if (req.url?.includes(SMALL)) {
+      res.end(JPEG);
+      return;
+    }
+    if (chunked) res.write(OVERSIZED.subarray(0, 10));
+    res.end(chunked ? OVERSIZED.subarray(10) : OVERSIZED);
+  });
+  const { preview } = await startPreviews({ url: frigate.url });
+  for (chunked of [false, true]) {
+    const { status, image } = await preview(REF);
+    assert.equal(status, 200);
+    assert.ok(image?.equals(JPEG));
+  }
+  assert.deepEqual(frigate.paths(), [EVENT_LARGE, EVENT_SMALL, EVENT_LARGE, EVENT_SMALL]);
+});
+
+test("previews refuse pictures that stay too large, from anywhere", async (t) => {
+  const frigate = await startFrigate(t, (_req, res) => res.end(OVERSIZED));
+  const { preview, snapshot } = await startPreviews({ url: frigate.url });
+  snapshot("porch", "person", OVERSIZED);
+  assert.equal((await preview(REF)).status, 404);
+  assert.deepEqual(frigate.paths(), [EVENT_LARGE, EVENT_SMALL, LATEST_LARGE, LATEST_SMALL]);
+});
+
+test("previews fall back to what the camera sees now", async (t) => {
+  let event = "missing";
+  const frigate = await startFrigate(t, (req, res) => {
+    if (!req.url?.startsWith("/api/events/")) res.end(JPEG);
+    else if (event === "missing") res.writeHead(404).end();
+    else if (event === "not a JPEG") res.end("<html>");
+    else {
+      res.writeHead(200, { "Content-Length": 100 });
+      res.write(JPEG, () => res.destroy());
+    }
+  });
+  const { preview } = await startPreviews({ url: frigate.url });
+  for (event of ["missing", "not a JPEG", "cut off"]) {
+    assert.deepEqual(await preview(REF), { status: 200, image: JPEG }, event);
+    assert.deepEqual(frigate.paths().splice(-2), [EVENT_LARGE, LATEST_LARGE], event);
+  }
+});
+
+test("previews only ask Frigate for well-formed events and cameras", async (t) => {
+  const frigate = await startFrigate(t, (_req, res) => res.end(JPEG));
+  const { preview } = await startPreviews({ url: frigate.url });
+  assert.equal((await preview({ eventId: "a/../config", camera: "porch" })).status, 200);
+  assert.equal((await preview({ eventId: "a..b", camera: "../config" })).status, 404);
+  assert.equal((await preview({})).status, 404);
+  assert.deepEqual(frigate.paths(), [LATEST_LARGE]);
+});
+
+test("previews fall back to MQTT snapshots when Frigate cannot be asked", async (t) => {
+  const failing = await startFrigate(t, (_req, res) => res.writeHead(500).end());
+  for (const settings of [{ url: failing.url }, { url: "http://127.0.0.1:1" }, {}]) {
+    const { preview, snapshot } = await startPreviews(settings);
+    assert.equal((await preview(REF)).status, 404);
+    snapshot("porch", "car", jpegOf(10, 2));
+    assert.deepEqual(await preview(REF), { status: 200, image: jpegOf(10, 2) });
+    snapshot("porch", "person", jpegOf(10, 3));
+    snapshot("porch", "dog", jpegOf(10, 4));
+    assert.deepEqual(await preview(REF), { status: 200, image: jpegOf(10, 3) });
+    assert.equal((await preview({ ...REF, camera: "garage" })).status, 404);
+    snapshot("garage", "person", Buffer.from("<html>"));
+    assert.equal((await preview({ ...REF, camera: "garage" })).status, 404);
+  }
 });

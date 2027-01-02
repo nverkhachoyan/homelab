@@ -612,3 +612,31 @@ test("Pocket ID payload missing both userGroups and groups preserves roles, grou
   // Explicit empty array still revokes sessions for the non-admin user.
   assert.equal(await store.validateSession(removedSess.token, { kind: "bearer" }), null);
 });
+
+test("getActiveUser returns users who are neither disabled nor deleted", async (t) => {
+  const { db } = await openTestDb(t);
+  const store = new PostgresAuthStore(db);
+  const { id } = await store.upsertUserFromOidc({
+    sub: "active",
+    email: "active@example.com",
+    name: "Active",
+    role: "member",
+    groups: ["family"],
+  });
+
+  assert.deepEqual(await store.getActiveUser(id), {
+    id,
+    email: "active@example.com",
+    name: "Active",
+    role: "member",
+    groups: ["family"],
+  });
+  await store.setUserDisabled(id, true);
+  assert.equal(await store.getActiveUser(id), null);
+  await store.setUserDisabled(id, false);
+  assert.equal((await store.getActiveUser(id))?.id, id);
+  await db.delete(users).where(eq(users.id, id));
+  assert.equal(await store.getActiveUser(id), null);
+  assert.equal(await store.getActiveUser(crypto.randomUUID()), null);
+  assert.equal(await store.getActiveUser("not-a-uuid"), null);
+});

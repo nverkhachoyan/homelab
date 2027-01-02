@@ -182,6 +182,18 @@ export interface NotifyResponse {
   status: "sent" | "skipped";
 }
 
+/** What a push's preview image shows, for the plugin to look up again when it is fetched. */
+export interface PushPreviewRef {
+  eventId?: string;
+  camera?: string;
+  label?: string;
+}
+
+export interface PushPreviewImage {
+  body: Uint8Array;
+  contentType: "image/jpeg";
+}
+
 export interface MobilePushRequest {
   /** The id of one of the plugin's `phoneAlerts`, by which people turn it off. */
   alert: string;
@@ -191,6 +203,8 @@ export interface MobilePushRequest {
   urgent?: boolean;
   /** `url` is the app page that a tap opens. */
   data: { url: string } & Record<string, string>;
+  /** Names the image to show with the push. The plugin serves it through `pushPreview`. */
+  preview?: PushPreviewRef;
 }
 
 export type ActivityCategory = "home" | "security" | "system" | "notify";

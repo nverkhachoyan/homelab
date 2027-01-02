@@ -14,6 +14,8 @@ import type {
   NotifyRequest,
   NotifyResponse,
   PhoneAlert,
+  PushPreviewImage,
+  PushPreviewRef,
   StatusPill,
 } from "./types.js";
 
@@ -47,6 +49,8 @@ export interface PluginParts {
   alerts?(): Array<string | Omit<HubAlert, "plugin">>;
   /** What this plugin sends with `pushToEligible`. */
   phoneAlerts?: PhoneAlert[];
+  /** The image for a push's `preview`, or null if there is none. Access is already checked. */
+  pushPreview?(ref: PushPreviewRef, signal?: AbortSignal): Promise<PushPreviewImage | null>;
   /** True when this plugin speaks or announces through `notify`. */
   announces?: boolean;
   pill?(): StatusPill;
