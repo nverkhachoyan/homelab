@@ -77,6 +77,8 @@ export class Blinds {
   private pushCount = 0;
   private motion?: Motion;
   private offlineSince: number | null = null;
+  /** True while the Matter server has explicitly reported this node unavailable. */
+  private serverOffline = false;
 
   constructor(private readonly options: BlindsOptions) {
     this.id = `${options.nodeId}-${options.endpoint}`;
@@ -111,9 +113,10 @@ export class Blinds {
   /** Takes over changes the server pushed, for this endpoint or any other of the node. */
   applyAttributes(attributes: Record<string, unknown>, available?: boolean): void {
     if (available === false) {
+      this.serverOffline = true;
       this.pushCount += 1;
       this.markOffline();
-      this.status = { ...this.status, online: false, moving: false };
+      this.status = { ...this.status, online: false, moving: false, error: undefined };
       return;
     }
     const read = (attribute: string) => attributes[this.path(attribute)];
@@ -124,6 +127,7 @@ export class Blinds {
     const values = [operation, position, target, battery];
     if (available === undefined && values.every((value) => value === null)) return;
 
+    this.serverOffline = false;
     this.pushCount += 1;
     this.offlineSince = null;
     this.status = {
@@ -150,6 +154,8 @@ export class Blinds {
   }
 
   async refresh(): Promise<void> {
+    // While listening, the Matter server manages reconnection and pushes updates when it returns.
+    if (this.serverOffline && this.options.client.isListening?.()) return;
     const pushesBefore = this.pushCount;
     try {
       const values = await retry(() => this.read(Object.values(ATTRIBUTES)));
@@ -157,6 +163,7 @@ export class Blinds {
       const battery = toNumber(values[this.path(ATTRIBUTES.battery)]);
       // Changes pushed in the meantime are newer than this reading.
       if (pushesBefore !== this.pushCount) return;
+      this.serverOffline = false;
       this.offlineSince = null;
       this.status = {
         ...this.status,
@@ -194,6 +201,7 @@ export class Blinds {
     try {
       // Repeating a command is harmless, unless a newer one such as "stop" has replaced it.
       await retry(() => this.send(command), isLatest);
+      this.serverOffline = false;
     } catch (err) {
       if (isLatest()) throw err;
     }
